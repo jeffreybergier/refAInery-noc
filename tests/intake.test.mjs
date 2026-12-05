@@ -43,17 +43,22 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
       const response = await fetch(base + path, { headers });
       assert.equal(response.status, 401);
       assert.equal(response.headers.get('www-authenticate'), 'Bearer');
+      assert.equal(response.headers.get('referrer-policy'), path === '/' ? 'same-origin' : 'no-referrer');
     }
   }
   assert.equal((await fetch(`${base}/api/status?token=${first}`)).status, 401);
-  const login = await fetch(base + '/login', { method: 'POST', headers: { Origin: base,
+  const signIn = origin => fetch(base + '/login', { method: 'POST', headers: { Origin: origin,
     'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: new URLSearchParams({ pat: first }), redirect: 'manual' });
+  assert.equal((await signIn('null')).status, 403, 'opaque origins cannot sign in');
+  const login = await signIn(base);
   assert.equal(login.status, 303);
   const cookie = login.headers.get('set-cookie');
   assert.match(cookie, /HttpOnly; SameSite=Strict/);
   assert.ok(!cookie.includes(first));
   const headers = { Cookie: cookie.split(';')[0] };
-  assert.equal((await fetch(base, { headers })).status, 200);
+  const desk = await fetch(base, { headers });
+  assert.equal(desk.status, 200);
+  assert.equal(desk.headers.get('referrer-policy'), 'same-origin');
   assert.equal((await fetch(base + '/assets/desk.js', { headers })).status, 200);
   assert.equal((await fetch(base + '/api/status', { headers })).status, 503);
   const mutation = { ...headers, Origin: base, 'Content-Type': 'application/json', 'X-Refainery-Request': 'submit' };

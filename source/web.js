@@ -24,6 +24,8 @@ export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', public
     res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     const send = (status, body, mime = 'application/json; charset=utf-8') => {
       if (status === 401) res.setHeader('WWW-Authenticate', 'Bearer');
+      // no-referrer also suppresses the Origin needed for same-origin browser POSTs.
+      if (mime === html) res.setHeader('Referrer-Policy', 'same-origin');
       res.writeHead(status, { 'Content-Type': mime });
       res.end(mime.startsWith('application/json') ? JSON.stringify(body) : body);
     };
