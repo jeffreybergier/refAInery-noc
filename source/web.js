@@ -7,7 +7,7 @@ import { createSessionFeed, cursorPattern, sessionKey } from './session-feed.js'
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
-const scripts = ['desk', 'session-ui', 'session-detail', 'sessions', 'session-queue', 'config-view'];
+const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-queue', 'config-view'];
 const styles = ['refainery', 'sessions', 'session-detail'];
 const javascript = 'text/javascript; charset=utf-8', css = 'text/css; charset=utf-8';
 const files = [
