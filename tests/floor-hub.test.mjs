@@ -90,6 +90,20 @@ test('NOC registers a module over the versioned protocol and round-trips its sta
   assert.deepEqual(await Promise.all([h.status(), h.status()]), [available, available]);
 });
 
+test('a dispatched submit without a reply has unknown outcome, unlike a submit never sent', async t => {
+  const h = await hub(t);
+  const params = { goal: 'fixture', operationId: 'same-id', source: 'web' };
+  assert.deepEqual(await h.call('floor.submit', params), { status: 503 });
+  const peer = await register(t, h);
+  const accepted = h.call('floor.submit', params);
+  const request = await peer.next();
+  assert.equal(request.method, 'floor.submit');
+  assert.deepEqual(request.params, params);
+  peer.ws.terminate();
+  assert.deepEqual(await accepted, { status: 504 });
+  assert.deepEqual(await h.call('floor.submit', params), { status: 503 });
+});
+
 test('NOC rejects an absent, wrong, browser-origin, or wrong-protocol peer before any operation', async t => {
   const h = await hub(t);
   assert.equal((await openPeer(t, h, { authorization: null })).refused, 401, 'no credential');

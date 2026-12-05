@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>refAInery NOC</title>
+<script src="/assets/desk.js" defer></script>
+<h1>refAInery NOC</h1>
+<p id="status" role="status">Checking FLOOR…</p>
+<form id="intake" method="post">
+  <p><label>Root <select name="root" required></select></label>
+  <label>Priority <select name="priority">
+    <option value="user-initiated">Normal</option><option value="user-interactive">Interactive</option><option value="background">Background</option>
+  </select></label></p>
+  <p><label for="goal">Goal</label><br><textarea name="goal" id="goal" rows="6" cols="32" maxlength="65536" required></textarea></p>
+  <button disabled>Submit goal</button>
+</form>
+<p role="status" id="receipt"></p>
+<h2>Active goals</h2>
+<ul id="requests"></ul>
+</html>

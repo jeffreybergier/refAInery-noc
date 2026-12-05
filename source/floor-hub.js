@@ -12,15 +12,16 @@ export async function listenForFloor({ port, key, heartbeat = 5000 }) {
   const server = createServer({ maxHeaderSize: 4096, requestTimeout: 5000, headersTimeout: 5000 },
     (_request, response) => response.writeHead(404, { Connection: 'close' }).end());
   server.setTimeout(5000, socket => socket.destroy());
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: 4096, perMessageDeflate: false,
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024, perMessageDeflate: false,
     handleProtocols: () => protocol });
-  let peer, registered = false, pending, sequence = 0;
+  let peer, registered = false, statusRequest, sequence = 0;
+  const pending = new Map();
 
   function disconnect(socket) {
     if (peer !== socket) return;
     peer = undefined;
     registered = false;
-    pending?.finish(unavailable());
+    for (const request of pending.values()) request.fail();
     socket.terminate();
   }
 
@@ -61,12 +62,11 @@ export async function listenForFloor({ port, key, heartbeat = 5000 }) {
           const reply = message.method !== 'noc.ping' ? { error: { code: -32601, message: 'Method not found' } }
             : 'params' in message ? { error: { code: -32602, message: 'Invalid params' } } : { result: { pong: true } };
           ws.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, ...reply }));
-        } else if (pending?.id === message.id) {
-          const { result } = message;
-          if (result && [result.enabled, result.busy, result.halted].every(value => typeof value === 'boolean')) {
-            pending.finish({ available: true, enabled: result.enabled, busy: result.busy, halted: result.halted });
-          } else disconnect(ws);
-        } else disconnect(ws);
+        } else {
+          const request = pending.get(message.id);
+          if (request && Object.hasOwn(message, 'result') !== Object.hasOwn(message, 'error')) request.receive(message);
+          else disconnect(ws);
+        }
       });
     });
   });
@@ -75,20 +75,35 @@ export async function listenForFloor({ port, key, heartbeat = 5000 }) {
     server.once('error', reject);
     server.listen(port, '127.0.0.1', () => { server.off('error', reject); resolve(); });
   });
+  function call(method, params) {
+    const socket = peer;
+    if (!socket || !registered || pending.size >= 64) return Promise.resolve({ status: 503 });
+    const id = `noc-${++sequence}`;
+    const { promise, resolve } = Promise.withResolvers();
+    const timeout = setTimeout(() => disconnect(socket), 2000);
+    const finish = value => { clearTimeout(timeout); pending.delete(id); resolve(value); };
+    pending.set(id, {
+      fail: () => finish({ status: method === 'floor.submit' ? 504 : 503 }),
+      receive({ result, error }) {
+        if (method === 'floor.status' && (!result || ![result.enabled, result.busy, result.halted].every(v => typeof v === 'boolean'))) {
+          disconnect(socket); return;
+        }
+        const status = error?.data?.status;
+        finish(error === undefined ? { result } : { status: [400, 404, 409, 503].includes(status) ? status : 502 });
+      },
+    });
+    socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), error => {
+      if (error) disconnect(socket);
+    });
+    return promise;
+  }
   return {
     port: server.address().port,
+    call,
     status() {
-      const socket = peer;
-      if (!socket || !registered) return Promise.resolve(unavailable());
-      if (pending) return pending.result;
-      const id = `noc-${++sequence}`;
-      const { promise, resolve } = Promise.withResolvers();
-      const timeout = setTimeout(() => disconnect(socket), 2000);
-      pending = { id, result: promise, finish(value) { clearTimeout(timeout); pending = undefined; resolve(value); } };
-      socket.send(JSON.stringify({ jsonrpc: '2.0', id, method: 'floor.status' }), error => {
-        if (error) disconnect(socket);
-      });
-      return promise;
+      return statusRequest ??= call('floor.status').then(({ result }) => result ? { available: true,
+        enabled: result.enabled, busy: result.busy, halted: result.halted } : unavailable())
+        .finally(() => { statusRequest = undefined; });
     },
     async close() {
       if (peer) disconnect(peer);

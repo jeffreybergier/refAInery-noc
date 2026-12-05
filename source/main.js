@@ -1,6 +1,10 @@
 import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { listenForFloor } from './floor-hub.js';
+import { listenForControl } from './control.js';
+import { createPatStore, readVaultPats } from './pats.js';
+import { listenForWeb } from './web.js';
 
 async function loadKey(path) {
   try {
@@ -17,16 +21,38 @@ async function loadKey(path) {
   } catch { throw new Error('FLOOR module key must be a private, owned file containing 64 lowercase hex digits.'); }
 }
 
+const close = [];
+async function stop() { await Promise.allSettled(close.map(fn => fn())); }
+
 try {
   const path = process.env.REFAINERY_FLOOR_MODULE_KEY_FILE;
   const port = Number(process.env.REFAINERY_NOC_MODULE_PORT ?? 8011);
   if (!path || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('NOC requires a FLOOR module key file and a valid module port.');
   }
+  const { REFAINERY_OP_VAULT: vault, REFAINERY_OP_ITEM: item, CREDENTIALS_DIRECTORY: credentialDir,
+    REFAINERY_NOC_TLS_KEY_FILE: keyFile, REFAINERY_NOC_TLS_CERT_FILE: certFile, XDG_RUNTIME_DIR: runtimeDir } = process.env;
+  const webPort = Number(process.env.REFAINERY_NOC_WEB_PORT ?? 8012);
+  const host = process.env.REFAINERY_NOC_WEB_BIND ?? '127.0.0.1';
+  const socket = process.env.REFAINERY_NOC_CONTROL_SOCKET ?? (runtimeDir && join(runtimeDir, 'refainery-noc', 'control.sock'));
+  if (!vault || !item || !credentialDir || !socket || !Number.isInteger(webPort) || webPort < 1 || webPort > 65535 ||
+      Boolean(keyFile) !== Boolean(certFile)) throw new Error('Invalid NOC web, control socket, TLS, or vault configuration.');
+  const tls = keyFile && { key: await readFile(keyFile), cert: await readFile(certFile) };
+  const pats = createPatStore(() => readVaultPats(vault, item, credentialDir), {
+    onError: () => console.error('refAInery NOC: PAT refresh failed; retaining the last successful snapshot.'),
+  });
+  close.push(pats.close);
+  await pats.refresh();
   const hub = await listenForFloor({ port, key: await loadKey(path) });
-  console.log(`refAInery NOC: internal module listener on 127.0.0.1:${hub.port}`);
-  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void hub.close());
+  close.push(hub.close);
+  const web = await listenForWeb({ hub, pats, port: webPort, host, tls, publicOrigin: process.env.REFAINERY_NOC_PUBLIC_ORIGIN });
+  close.push(web.close);
+  const control = await listenForControl({ path: socket, hub, pats });
+  close.push(control.close);
+  console.log(`refAInery NOC: internal module listener on 127.0.0.1:${hub.port}; web on ${web.host}:${web.port}`);
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void stop());
 } catch (error) {
+  await stop();
   console.error(error instanceof Error ? error.message : 'NOC startup failed.');
   process.exitCode = 1;
 }

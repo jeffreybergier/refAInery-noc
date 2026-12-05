@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { request } from 'node:https';
+import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { checkServerIdentity } from 'node:tls';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { listenForControl } from '../source/control.js';
+import { createPatStore } from '../source/pats.js';
+import { listenForWeb } from '../source/web.js';
+
+const first = `rfn_${'1'.repeat(64)}`, second = `rfn_${'2'.repeat(64)}`;
+const bearer = pat => ({ Authorization: `Bearer ${pat}` });
+async function sandbox(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'noc-intake-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('browser login, assets, mutation checks and revocation use the same PAT snapshot', async t => {
+  let reads = 0, tokens = [first, second], dispatched = 0;
+  const pats = createPatStore(() => { reads++; if (!tokens) throw new Error('offline'); return tokens; });
+  t.after(pats.close);
+  await pats.refresh();
+  const hub = {
+    status: async () => ({ available: false }),
+    async call(method, body) {
+      dispatched++;
+      assert.equal(method, 'floor.submit');
+      assert.equal(body.source, 'web');
+      return { status: 504 };
+    },
+  };
+  const web = await listenForWeb({ port: 0, hub, pats });
+  t.after(web.close);
+  const base = `http://127.0.0.1:${web.port}`;
+  for (const path of ['/', '/assets/desk.js', '/api/status', '/api/roots', '/api/requests']) {
+    for (const headers of [{}, bearer('bad')]) {
+      const response = await fetch(base + path, { headers });
+      assert.equal(response.status, 401);
+      assert.equal(response.headers.get('www-authenticate'), 'Bearer');
+    }
+  }
+  assert.equal((await fetch(`${base}/api/status?token=${first}`)).status, 401);
+  const login = await fetch(base + '/login', { method: 'POST', headers: { Origin: base,
+    'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: new URLSearchParams({ pat: first }), redirect: 'manual' });
+  assert.equal(login.status, 303);
+  const cookie = login.headers.get('set-cookie');
+  assert.match(cookie, /HttpOnly; SameSite=Strict/);
+  assert.ok(!cookie.includes(first));
+  const headers = { Cookie: cookie.split(';')[0] };
+  assert.equal((await fetch(base, { headers })).status, 200);
+  assert.equal((await fetch(base + '/assets/desk.js', { headers })).status, 200);
+  assert.equal((await fetch(base + '/api/status', { headers })).status, 503);
+  const mutation = { ...headers, Origin: base, 'Content-Type': 'application/json', 'X-Refainery-Request': 'submit' };
+  const send = headers => fetch(base + '/api/requests', { method: 'POST', headers,
+    body: JSON.stringify({ goal: '  Do it\n', root: 'root', operationId: 'stable-1' }) });
+  assert.equal((await send({})).status, 401);
+  assert.equal((await send({ ...mutation, Origin: 'https://wrong.test' })).status, 403);
+  assert.equal((await send({ ...mutation, 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+  assert.equal((await send({ ...mutation, 'X-Refainery-Request': '' })).status, 403);
+  assert.equal((await send({ ...mutation, 'Content-Type': 'text/plain' })).status, 415);
+  assert.equal(dispatched, 0);
+  const unknown = await send(mutation);
+  assert.equal(unknown.status, 504);
+  assert.match((await unknown.json()).error, /outcome unknown/);
+  assert.equal(reads, 1);
+  tokens = null;
+  await pats.refresh();
+  assert.equal((await fetch(base, { headers })).status, 200);
+  tokens = [second];
+  await pats.refresh();
+  assert.equal((await fetch(base, { headers })).status, 401);
+  assert.equal((await fetch(base, { headers: bearer(first) })).status, 401);
+  assert.equal((await fetch(base, { headers: bearer(second) })).status, 200);
+});
+
+test('CLI requires a PAT and refuses unsafe control paths', async t => {
+  const dir = await sandbox(t), path = join(dir, 'private', 'control.sock');
+  const pats = createPatStore(() => [first]);
+  t.after(pats.close);
+  await pats.refresh();
+  let calls = 0;
+  const hub = { status() { calls++; return { available: true }; } };
+  const control = await listenForControl({ path, hub, pats });
+  t.after(control.close);
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  assert.equal((await stat(join(dir, 'private'))).mode & 0o777, 0o700);
+  const cli = pat => new Promise((resolve, reject) => {
+    const socket = connect(path, () => socket.write(`${JSON.stringify({ type: 'status', pat })}\n`));
+    socket.setEncoding('utf8').setTimeout(3000, () => socket.destroy(new Error('Timeout')));
+    let reply = '';
+    socket.on('data', chunk => { reply += chunk; }).on('error', reject).on('end', () => resolve(JSON.parse(reply)));
+  });
+  assert.equal((await cli()).status, 401);
+  assert.equal((await cli(second)).status, 401);
+  assert.equal(calls, 0);
+  assert.equal((await cli(first)).status, 200);
+  assert.equal(calls, 1);
+  const patFile = join(dir, 'client-token');
+  await writeFile(patFile, `${first}\n`, { mode: 0o600 });
+  const { stdout } = await promisify(execFile)(process.execPath,
+    [fileURLToPath(new URL('../source/cli.js', import.meta.url)), 'status', '--pat-file', patFile],
+    { env: { ...process.env, REFAINERY_NOC_CONTROL_SOCKET: path }, timeout: 5000 });
+  assert.deepEqual(JSON.parse(stdout), { available: true });
+  assert.equal(calls, 2);
+  await mkdir(join(dir, 'unsafe'), { mode: 0o755 });
+  await assert.rejects(listenForControl({ path: join(dir, 'unsafe', 'control.sock'), hub, pats }), /Unsafe NOC/);
+  const file = join(dir, 'private', 'occupied');
+  await writeFile(file, 'do not replace');
+  await assert.rejects(listenForControl({ path: file, hub, pats }), { code: 'EADDRINUSE' });
+  assert.equal(await readFile(file, 'utf8'), 'do not replace');
+});
+
+test('wildcard web bind serves a TLS-authenticated request on a second IPv4 address', async t => {
+  const dir = await sandbox(t);
+  const key = join(dir, 'key'), cert = join(dir, 'cert');
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-noenc',
+    '-subj', '/CN=127.0.0.2', '-addext', 'subjectAltName=IP:127.0.0.2', '-keyout', key, '-out', cert], { stdio: 'ignore' });
+  const tls = { key: await readFile(key), cert: await readFile(cert) };
+  const pats = createPatStore(() => [first]);
+  t.after(pats.close);
+  await pats.refresh();
+  const hub = { status: () => ({ available: true }) };
+  await assert.rejects(listenForWeb({ hub, pats, port: 0, host: '0.0.0.0' }), /requires TLS/);
+  const local = await listenForWeb({ hub, pats, port: 0, host: 'localhost' });
+  assert.equal(local.host, '127.0.0.1');
+  t.after(local.close);
+  await assert.rejects(fetch(`http://127.0.0.2:${local.port}`));
+  const origin = 'https://127.0.0.2';
+  const web = await listenForWeb({ hub, pats, port: 0, host: '0.0.0.0', publicOrigin: origin, tls });
+  t.after(web.close);
+  const get = headers => new Promise((resolve, reject) => {
+    request(`${origin}:${web.port}/api/status`, { ca: tls.cert, headers: { Host: '127.0.0.2', ...headers },
+      checkServerIdentity: (_host, cert) => checkServerIdentity('127.0.0.2', cert) }, res => {
+      res.resume(); res.on('end', () => resolve(res.statusCode));
+    }).on('error', reject).end();
+  });
+  assert.equal(await get(), 401);
+  assert.equal(await get({ ...bearer(first), Host: 'wrong.test' }), 403);
+  assert.equal(await get(bearer(first)), 200);
+});

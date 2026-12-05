@@ -10,6 +10,8 @@ Type=simple
 NoNewPrivileges=yes
 WorkingDirectory=%h/Developer/refAInery/refAInery-noc
 UMask=0077
+RuntimeDirectory=refainery-noc
+RuntimeDirectoryMode=0700
 
 # Shared secret with FLOOR for the internal module channel. A plain private file
 # outside the chezmoi-tracked config tree on purpose: systemd hands the same bytes
@@ -25,6 +27,9 @@ Environment=REFAINERY_NOC_MODULE_PORT=8011
 # file is provisioned; presence is local, and a 1Password outage later only stops
 # token refresh, not the module channel.
 # The token is handed to the op subprocess explicitly, never inherited.
+LoadCredentialEncrypted=op-service-account-token:%h/.local/state/refainery/op-service-account-token.cred
+EnvironmentFile=%h/.config/refainery/noc-entry.env
+EnvironmentFile=-%h/.config/refainery/noc-web.env
 UnsetEnvironment=OP_SERVICE_ACCOUNT_TOKEN OP_CONNECT_HOST OP_CONNECT_TOKEN OP_BUNDLE_CLIENT_ID OP_BUNDLE_SECRET_KEY
 
 ExecStart=/usr/bin/node source/main.js
