@@ -77,12 +77,18 @@ counts and a verdict. Re-running the provision script rotates the token, then
 restart NOC. `systemd-creds` can only seal for this machine, so provision on each
 host rather than copying the `.cred`.
 
-The check unit accepts an optional entry to prove the account can read the PAT
-item once it exists:
+The check unit also proves the account can read the token item itself. Which entry
+that is comes from `~/.config/refainery/noc-entry.env` (0600, never committed):
 
 ```sh
-systemctl --user set-environment REFAINERY_OP_PROBE_PATH='op://<vault>/<item>/field'
+REFAINERY_OP_VAULT=<vault>
+REFAINERY_OP_ITEM=<item>
 ```
+
+It counts concealed fields and prints the number, never a value, so the journal
+stays readable. Expect `5 token fields`; the login item's built-in `password`
+field is excluded, and later NOC will treat every other concealed field as one
+token, so field labels are free-form.
 
 Two things to know: systemd treats a missing encrypted credential as fatal even
 with a leading `-` on `LoadCredentialEncrypted=`, so NOC stays down until the file
