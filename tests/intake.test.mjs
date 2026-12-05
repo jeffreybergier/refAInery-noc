@@ -48,8 +48,20 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
     }
   }
   assert.equal((await fetch(`${base}/api/status?token=${first}`)).status, 401);
-  const signIn = origin => fetch(base + '/login', { method: 'POST', headers: { Origin: origin,
-    'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: new URLSearchParams({ pat: first }), redirect: 'manual' });
+  const signIn = (origin, pat = first) => fetch(base + '/login', { method: 'POST', headers: { Origin: origin,
+    'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: new URLSearchParams({ pat }), redirect: 'manual' });
+  const signInPage = await fetch(base);
+  const markup = await signInPage.text();
+  assert.match(markup, /data-bs-theme="dark"/);
+  assert.match(markup, /<label for="pat">Personal access token<\/label>/);
+  assert.match(signInPage.headers.get('content-security-policy'), /style-src 'sha256-[A-Za-z0-9+/]+=*'/);
+  assert.doesNotMatch(markup, /wasn’t accepted/);
+  assert.equal((await fetch(base + '/assets/refainery.css')).status, 401);
+  const invalid = await signIn(base, 'do-not-echo-this');
+  assert.equal(invalid.status, 401);
+  const rejected = await invalid.text();
+  assert.match(rejected, /role="alert">That token wasn’t accepted/);
+  assert.doesNotMatch(rejected, /do-not-echo-this/);
   assert.equal((await signIn('null')).status, 403, 'opaque origins cannot sign in');
   const login = await signIn(base);
   assert.equal(login.status, 303);

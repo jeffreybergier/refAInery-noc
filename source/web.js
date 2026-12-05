@@ -5,8 +5,6 @@ import { createServer as createSecureServer } from 'node:https';
 import { bodyLimit, failure, intake } from './intake.js';
 import { createSessionFeed, cursorPattern, sessionKey } from './session-feed.js';
 
-const login = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>NOC sign in</title>
-<h1>refAInery NOC</h1><form method="post" action="/login"><label>Personal access token <input name="pat" type="password" required autocomplete="off"></label> <button>Sign in</button></form>`;
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
 const scripts = ['desk', 'session-ui', 'session-detail', 'sessions', 'session-queue', 'config-view'];
@@ -40,6 +38,12 @@ export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', public
     page.content = page.content.toString().replace(/"(\/assets\/[a-zA-Z0-9.-]+)"/g, (tag, path) =>
       assets.has(path) ? `"${path}?v=${assets.get(path).hash}"` : tag);
   }
+  // Use the same theme without exposing the authenticated asset routes.
+  const [loginTemplate, loginCss] = await Promise.all(['login.html', 'login.css'].map(file =>
+    readFile(new URL(`./public/${file}`, import.meta.url), 'utf8')));
+  const loginStyle = `${assets.get('/assets/refainery.css').content}\n${loginCss}`;
+  const loginHash = createHash('sha256').update(loginStyle).digest('base64');
+  const login = loginTemplate.replace('<!--LOGIN_STYLES-->', () => loginStyle);
   const feed = createSessionFeed(hub, pats, feedOptions);
   const server = (tls ? createSecureServer : createServer)({ ...tls, requestTimeout: 10000, headersTimeout: 5000,
     maxHeaderSize: 8192 }, (req, res) => {
@@ -56,6 +60,11 @@ export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', public
       res.end(mime.startsWith('application/json') ? JSON.stringify(body) : body);
     };
     const reject = status => send(status, failure(status).body);
+    function signIn(invalid = false) {
+      res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'sha256-${loginHash}'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`);
+      return send(401, login.replace('<!--LOGIN_ERROR-->', invalid ?
+        '<p class="login-error" role="alert">That token wasn’t accepted. Check it and try again.</p>' : ''), html);
+    }
     async function body(limit) {
       let size = 0;
       const chunks = [];
@@ -88,13 +97,13 @@ export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', public
         if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded') return reject(415);
         const fields = new URLSearchParams(await body(1024));
         const id = pats.login(fields.get('pat'));
-        if (!id) return send(401, login, html);
+        if (!id) return signIn(true);
         const secure = https || tls || authority.startsWith('localhost:');
         res.writeHead(303, { Location: '/', 'Set-Cookie': `rfn_session=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800${secure ? '; Secure' : ''}` }).end();
         return;
       }
       if (!authenticate()) {
-        return expected && ['/', '/sessions', '/goals'].includes(path) && req.method === 'GET' ? send(401, login, html) : reject(401);
+        return expected && ['/', '/sessions', '/goals'].includes(path) && req.method === 'GET' ? signIn() : reject(401);
       }
       if (!expected || (req.headers.origin && req.headers.origin !== expected) ||
           ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site'])) return reject(403);

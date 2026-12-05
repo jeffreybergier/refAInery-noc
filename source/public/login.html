@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Sign in · refAInery NOC</title>
+    <link rel="icon" href="data:,">
+    <style><!--LOGIN_STYLES--></style>
+  </head>
+  <body class="login-page">
+    <header class="site-header">
+      <div class="login-brand">
+        <span class="brand-mark" aria-hidden="true">r/</span><span class="wordmark">ref<span>AI</span>nery</span>
+      </div>
+    </header>
+    <main class="login-main">
+      <section class="login-card" aria-labelledby="login-title">
+        <h1 id="login-title">Sign in to NOC</h1>
+        <p>Use your refAInery personal access token to continue.</p>
+        <!--LOGIN_ERROR-->
+        <form method="post" action="/login">
+          <label for="pat">Personal access token</label>
+          <input id="pat" name="pat" type="password" required autocomplete="off" spellcheck="false">
+          <button type="submit">Sign in</button>
+        </form>
+      </section>
+    </main>
+  </body>
+</html>
