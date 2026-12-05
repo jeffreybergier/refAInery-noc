@@ -27,15 +27,18 @@ are moved here one route family at a time.
 
 ```sh
 npm ci
-install -m 600 /dev/null ~/.config/refainery/floor-module.key   # then paste 64 hex chars
-REFAINERY_FLOOR_MODULE_KEY_FILE=~/.config/refainery/floor-module.key npm start
+install -d -m 700 ~/.config/secrets/refainery
+openssl rand -hex 32 > ~/.config/secrets/refainery/floor-module.key   # 0600
+systemctl --user enable --now refainery-noc.service
 ```
 
 `REFAINERY_NOC_MODULE_PORT` defaults to `8011` and the listener always binds
-`127.0.0.1`. The key file must be a regular file owned by the service user with
-no group or other bits; a symlink is refused. Generate one with
-`openssl rand -hex 32`. FLOOR reads the same file, so a shared key is the whole
-provisioning step for now.
+`127.0.0.1`. FLOOR reads the same module key file. The key must be a regular file
+owned by the service user with no group or other bits; a symlink is refused.
+
+The unit loads one encrypted credential, so it will not start before you
+[provision it](#credential-provisioning). Both refAInery units are installed as
+chezmoi symlinks and are deliberately not enabled until the credential exists.
 
 ## Module contract
 
@@ -55,25 +58,54 @@ readers share one in-flight request.
 
 ## Credential provisioning
 
-Two different credentials will exist here, and they are provisioned differently:
+### 1Password service account (installed, needs the token)
 
-- **Internal module key** (implemented). One per NOC↔FLOOR pair, not a user
-  secret. Deliver it as a systemd encrypted credential
-  (`LoadCredentialEncrypted=`) and point `REFAINERY_FLOOR_MODULE_KEY_FILE` at
-  `$CREDENTIALS_DIRECTORY`; the loader's ownership and mode checks already accept
-  what systemd mounts.
-- **Client personal access tokens** (planned, `RF-SYS-071`). About ten PATs live
-  in a 1Password vault item that the service's 1Password service account can
-  read. Each PAT is issued to one client or device and is independently
-  revocable while all of them identify the same single user. NOC reads the vault
-  item, never the other way round: no token in a URL, none in a log, none in a
-  diagnostic, and no bypass for loopback, the CLI socket, the LAN, or Tailscale.
-  Revoking means deleting the entry from the vault; NOC re-reads the item on a
-  bounded interval and on reload, so a revoked token stops authenticating and
-  its open streams close without restarting the process for other clients
-  (`RF-SYS-071` requires revocation to end access on active streams).
+`refainery-noc.service` loads `op-service-account-token` from
+`~/.local/state/refainery/op-service-account-token.cred`, a credential encrypted
+to this machine's host key plus TPM2 and scoped to your user. Provision it once,
+with the token on the clipboard or piped in:
 
-The service account token itself must reach the unit the same way it did for the
-legacy `refainery-start@` unit — an encrypted systemd credential with
-`UnsetEnvironment=OP_SERVICE_ACCOUNT_TOKEN` so it never lands in a child
-environment — and must never be copied into repository or vault-adjacent config.
+```sh
+scripts/provision-op-credential.sh              # reads the clipboard or prompts
+systemctl --user start --wait refainery-op-credential-check.service
+journalctl --user -u refainery-op-credential-check.service -o cat -n 4
+```
+
+The token is never written unencrypted and never printed: it goes from the
+clipboard straight into `systemd-creds`, and the check reports only character
+counts and a verdict. Re-running the provision script rotates the token, then
+restart NOC. `systemd-creds` can only seal for this machine, so provision on each
+host rather than copying the `.cred`.
+
+The check unit accepts an optional entry to prove the account can read the PAT
+item once it exists:
+
+```sh
+systemctl --user set-environment REFAINERY_OP_PROBE_PATH='op://<vault>/<item>/field'
+```
+
+Two things to know: systemd treats a missing encrypted credential as fatal even
+with a leading `-` on `LoadCredentialEncrypted=`, so NOC stays down until the file
+exists; and the unit is left `linked` rather than enabled until then, so a missing
+credential can never fail the login target.
+
+### Client personal access tokens (planned, `RF-SYS-071`)
+
+About ten PATs will live in one 1Password item that this service account can read.
+Each token belongs to one client or device, and all of them identify the same
+single user. NOC reads the item once, refreshes it on a timer, and keeps the last
+good snapshot, so a 1Password outage or a slow round trip never sits in the path
+of a request. Nothing is revoked through NOC: delete the token in 1Password and it
+stops authenticating at the next refresh. No token in a URL, a log, a diagnostic,
+or a cached response, and no bypass for loopback, the CLI socket, the LAN, or
+Tailscale.
+
+A request with no acceptable bearer token gets **401** with
+`WWW-Authenticate: Bearer`, not 503 or 501: 503 already means "coordinator not
+ready" here, and a browser cannot tell a revoked token from an outage otherwise.
+Origin and Host rejections keep their existing **403**.
+
+The module key stays a plain private file rather than a vault entry: it is a pair
+secret between two processes on one machine, and if each read the vault at its own
+moment a rotation would leave one side holding a stale key mid-connection. Keeping
+it out of 1Password also means a vault outage never interrupts accepted work.

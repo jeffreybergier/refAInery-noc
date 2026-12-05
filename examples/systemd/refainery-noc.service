@@ -1,0 +1,38 @@
+[Unit]
+Description=refAInery NOC (web, CLI, and internal module hub)
+# Fail cleanly instead of looping forever if a provisioned credential disappears.
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+Documentation=file:%h/Developer/refAInery/refAInery-noc/README.md
+
+[Service]
+Type=simple
+NoNewPrivileges=yes
+WorkingDirectory=%h/Developer/refAInery/refAInery-noc
+UMask=0077
+
+# Shared secret with FLOOR for the internal module channel. A plain private file
+# outside the chezmoi-tracked config tree on purpose: systemd hands the same bytes
+# to both units, so a rotation cannot leave one side holding a stale key.
+Environment=REFAINERY_FLOOR_MODULE_KEY_FILE=%h/.config/secrets/refainery/floor-module.key
+Environment=REFAINERY_NOC_MODULE_PORT=8011
+
+# 1Password service account token for reading the NOC personal access tokens.
+# Encrypted to this account and TPM2 (systemd-creds encrypt --user --with-key=
+# host+tpm2), so it decrypts only on this machine and only for this user, and it
+# is opened only into $CREDENTIALS_DIRECTORY. systemd treats a missing encrypted
+# credential as fatal even with a leading '-', so NOC will not start until the
+# file is provisioned; presence is local, and a 1Password outage later only stops
+# token refresh, not the module channel.
+# The token is handed to the op subprocess explicitly, never inherited.
+UnsetEnvironment=OP_SERVICE_ACCOUNT_TOKEN OP_CONNECT_HOST OP_CONNECT_TOKEN OP_BUNDLE_CLIENT_ID OP_BUNDLE_SECRET_KEY
+
+ExecStart=/usr/bin/node source/main.js
+Restart=on-failure
+RestartSec=5s
+# Let NOC close module connections, then take the whole cgroup.
+KillMode=mixed
+TimeoutStopSec=30s
+
+[Install]
+WantedBy=default.target
