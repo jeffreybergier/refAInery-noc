@@ -9,13 +9,15 @@ for `RF-SYS-044`..`RF-SYS-051` and `RF-SYS-071`.
 
 ## What exists today
 
-NOC has a PAT-gated Goal Desk and a session browser at `/sessions`. The desk
-handles durable goal submission and cancellation; the browser preserves native
+After PAT sign-in, NOC opens the session browser (`/`, also at `/sessions`).
+The Goal Desk at `/goals` handles durable goal submission and cancellation.
+The session browser preserves native
 session branches, transcript filters and paging, inline Pi images, statistics,
 read receipts, live updates, ordinary-session follow-ups, and read-only Settings.
 The private Unix socket serves goal operations with a PAT on every request.
 Legacy FLOOR still serves production until cutover. Run an isolated headless
-FLOOR alongside NOC to try the session browser.
+FLOOR alongside NOC to load preview data. If no headless FLOOR is connected,
+NOC shows an unavailable message instead of an empty session list.
 
 The separate internal module listener accepts one peer per configured role.
 FLOOR connects over `ws://127.0.0.1:<port>/modules/floor` (`refainery.module.v2`).

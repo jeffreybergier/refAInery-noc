@@ -55,9 +55,14 @@ async function refresh() {
     root.value = options.includes(selected) ? selected : catalog.defaultRoot;
     requests.replaceChildren(...active.map(row => {
       const li = document.createElement('li');
-      li.textContent = `${row.status}: ${row.title} (${row.id}) `;
+      li.className = 'list-group-item d-flex align-items-start justify-content-between gap-3';
+      const label = document.createElement('span');
+      label.className = 'text-break';
+      label.textContent = `${row.status}: ${row.title} (${row.id})`;
+      li.append(label);
       const cancel = document.createElement('button');
       cancel.type = 'button';
+      cancel.className = 'btn btn-sm btn-outline-danger';
       cancel.textContent = 'Cancel';
       cancel.addEventListener('click', () => {
         if (!pending && !sending) void command({ type: 'cancel', id: row.id });

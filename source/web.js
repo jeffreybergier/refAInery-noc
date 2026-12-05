@@ -13,7 +13,7 @@ const scripts = ['desk', 'session-ui', 'session-detail', 'sessions', 'session-qu
 const styles = ['refainery', 'sessions', 'session-detail'];
 const javascript = 'text/javascript; charset=utf-8', css = 'text/css; charset=utf-8';
 const files = [
-  ['/', './public/index.html', html], ['/sessions', './public/sessions.html', html],
+  ['/goals', './public/index.html', html], ['/sessions', './public/sessions.html', html],
   ['detail', './public/session-detail.html', html],
   ['/assets/bootstrap.min.css', '../node_modules/bootstrap/dist/css/bootstrap.min.css', css],
   ...scripts.map(name => [`/assets/${name}.js`, `./public/${name}.js`, javascript]),
@@ -93,12 +93,14 @@ export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', public
         res.writeHead(303, { Location: '/', 'Set-Cookie': `rfn_session=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800${secure ? '; Secure' : ''}` }).end();
         return;
       }
-      if (!authenticate()) return expected && path === '/' && req.method === 'GET' ? send(401, login, html) : reject(401);
+      if (!authenticate()) {
+        return expected && ['/', '/sessions', '/goals'].includes(path) && req.method === 'GET' ? send(401, login, html) : reject(401);
+      }
       if (!expected || (req.headers.origin && req.headers.origin !== expected) ||
           ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site'])) return reject(403);
       const readMethod = req.method === 'GET' || req.method === 'HEAD';
       if (readMethod) {
-        const asset = assets.get(/^\/sessions\/[a-f0-9]{64}$/.test(path) ? 'detail' : path);
+        const asset = assets.get(path === '/' ? '/sessions' : /^\/sessions\/[a-f0-9]{64}$/.test(path) ? 'detail' : path);
         if (asset && path !== 'detail') {
           if (asset.hash) {
             const etag = `"${asset.hash}"`;
@@ -123,7 +125,9 @@ export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', public
         if (path === '/api/pi-sessions') {
           const list = await feed.list();
           if (!authenticate()) return reject(401);
-          return list ? send(200, list) : reject(503);
+          return list ? send(200, list) : send(503, { error: hub.floorConnected?.() === false ?
+            'No headless FLOOR is connected to NOC. Sessions and goals are unavailable until FLOOR connects.' :
+            'NOC could not load session data from FLOOR. Retrying…' });
         }
       }
       const readReceipt = path === '/api/pi-sessions/read' || session?.[2] === 'read';

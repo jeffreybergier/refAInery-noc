@@ -1,6 +1,6 @@
 const list = byId('sessions'), listStatus = byId('list-status'), search = byId('session-search');
 const managed = byId('managed-only'), unreadOnly = byId('unread-only');
-const refresh = byId('session-refresh'), markAll = byId('mark-all-read');
+const refresh = byId('session-refresh'), markAll = byId('mark-all-read'), unavailable = byId('session-unavailable');
 let sessions = [], liveVersion = 0, connected = () => false;
 const items = new Map(), rows = new Map();
 
@@ -31,7 +31,7 @@ function sessionRow(item) {
       try { await markSessionRead(item.key); }
       catch (error) { listStatus.textContent = error.message; }
       finally { mark.disabled = false; }
-      if (!connected()) void updateSessionList().catch(() => {});
+      if (!connected()) void updateSessionList();
     });
     actions.append(mark);
   }
@@ -44,6 +44,7 @@ function sessionRow(item) {
 }
 
 function renderList() {
+  if (!unavailable.hidden) return;
   const focused = document.activeElement;
   const focusedRow = list.contains(focused) ? focused.closest('.session-row') : null;
   const focusKey = focusedRow?.dataset.key;
@@ -91,6 +92,8 @@ function applySessions(upserts, removals = []) {
     changed = true;
   }
   if (changed) sessions = [...items.values()].sort((a, b) => b.modified - a.modified || a.key.localeCompare(b.key));
+  unavailable.hidden = true;
+  list.hidden = listStatus.hidden = false;
   if (changed || !listStatus.dataset.loaded) renderList();
   listStatus.dataset.loaded = 'true';
   if (changed) window.dispatchEvent(new Event('refainery-sessions'));
@@ -103,8 +106,16 @@ function applySnapshot(next) {
 
 async function updateSessionList() {
   const version = liveVersion;
-  const { sessions: next } = await read('/api/pi-sessions');
-  if (version === liveVersion) applySnapshot(next);
+  try {
+    const { sessions: next } = await read('/api/pi-sessions');
+    if (version === liveVersion) applySnapshot(next);
+  } catch (error) {
+    if (version !== liveVersion) return;
+    unavailable.textContent = error.message;
+    unavailable.hidden = false;
+    list.hidden = listStatus.hidden = markAll.hidden = true;
+    delete listStatus.dataset.loaded;
+  }
 }
 
 // @relation(RF-SW-FLOOR-062, scope=range_end)
@@ -112,7 +123,6 @@ async function updateSessionList() {
 async function reload() {
   refresh.disabled = true;
   try { await updateSessionList(); }
-  catch (error) { listStatus.textContent = error.message; delete listStatus.dataset.loaded; }
   finally { refresh.disabled = false; }
 }
 
@@ -159,7 +169,7 @@ if (!redirectLegacySession()) {
     },
     queue: queueEvent,
   }, () => {
-    void updateSessionList().catch(() => {});
+    void updateSessionList();
     window.dispatchEvent(new Event('refainery-queue-fallback'));
   });
   // @relation(RF-SW-FLOOR-062, scope=range_end)

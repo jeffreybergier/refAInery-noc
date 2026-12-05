@@ -44,7 +44,7 @@ for (const type of ['submit', 'cancel']) {
     if (type === 'submit') {
       first.form.elements.goal.value = '  Exact goal\n🎯  ';
       first.submit();
-    } else first.requests.children[0].children[0].click();
+    } else first.requests.children[0].children.find(control => control.type === 'button').click();
     await setImmediate();
     assert.match(first.receipt.textContent, /outcome unknown/);
     assert.equal(attempts.length, 1);

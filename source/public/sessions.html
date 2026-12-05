@@ -23,12 +23,13 @@
         </a>
         <div class="d-flex align-items-center gap-2">
           <button id="open-config" class="btn btn-outline-secondary" type="button" aria-label="Active configuration">&#9881; Settings</button>
-          <a class="btn btn-submit" href="/">Goal Desk</a>
+          <a class="btn btn-submit" href="/goals">Goal Desk</a>
         </div>
       </div>
     </header>
     <main id="main" class="container-xl py-4">
       <h1 class="display-6 fw-semibold">Pi sessions</h1>
+      <p id="session-unavailable" class="alert alert-warning" role="status" hidden></p>
       <p class="text-body-secondary mb-4">Browse saved Pi conversations. <strong>Unread</strong> marks sessions with
         entries saved since you last opened them; <strong>Managed</strong> marks sessions created by refAInery.</p>
       <!-- @relation(RF-SW-FLOOR-064, scope=range_start, role=Implementation) -->
