@@ -1,0 +1,24 @@
+{
+  "name": "refainery-noc",
+  "version": "0.1.0",
+  "description": "refAInery NOC: the user-facing web, CLI, and internal module hub.",
+  "scripts": {
+    "test": "node --test",
+    "start": "node source/main.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jeffreybergier/refAInery-noc.git"
+  },
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/jeffreybergier/refAInery-noc/issues"
+  },
+  "dependencies": {
+    "ws": "8.23.1"
+  },
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "private": true
+}

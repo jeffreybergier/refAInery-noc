@@ -1,0 +1,175 @@
+// NOC's internal module listener: the versioned FLOOR handshake, credential and
+// protocol gating, requests in both directions while another request is
+// outstanding, and unavailable-not-empty reporting when the peer is lost.
+// These exercise the NOC boundary only; the hub deliberately exposes no client route.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
+import WebSocket from 'ws';
+import { listenForFloor } from '../source/floor-hub.js';
+
+const protocol = 'refainery.module.v1';
+const key = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+const status = { enabled: true, busy: false, halted: false };
+const available = { available: true, ...status };
+
+async function hub(t, options = {}) {
+  const h = await listenForFloor({ port: 0, key, heartbeat: 100, ...options });
+  t.after(() => h.close());
+  return h;
+}
+
+/** A module peer. Its reader is the only consumer of the socket; use serve() for a fake FLOOR. */
+export async function openPeer(t, h, { protocol: offered = protocol, authorization = `Bearer ${key}`, origin } = {}) {
+  const headers = {};
+  if (authorization !== null) headers.Authorization = authorization;
+  if (origin !== undefined) headers.Origin = origin;
+  const ws = new WebSocket(`ws://127.0.0.1:${h.port}/modules/floor`, offered, { headers });
+  t.after(() => ws.terminate());
+  const buffered = [], waiting = [];
+  let closed = false;
+  ws.on('error', () => {}); // A refused or torn-down peer is asserted through its events.
+  ws.on('message', raw => {
+    const message = JSON.parse(raw.toString());
+    if (waiting.length) waiting.shift()(message); else buffered.push(message);
+  });
+  ws.on('close', () => { closed = true; for (const wake of waiting.splice(0)) wake(null); });
+  const peer = {
+    ws,
+    send: value => ws.send(JSON.stringify(value)),
+    next: () => buffered.length ? Promise.resolve(buffered.shift())
+      : closed ? Promise.resolve(null) : new Promise(resolve => waiting.push(resolve)),
+  };
+  const outcome = await Promise.race([
+    new Promise(resolve => ws.once('open', () => resolve('open'))),
+    new Promise(resolve => ws.once('unexpected-response', (request, response) => {
+      request.destroy(); resolve(response.statusCode);
+    })),
+  ]);
+  return outcome === 'open' ? peer : { refused: outcome };
+}
+
+/** Complete the handshake required before any module operation is applied. */
+async function register(t, h, options) {
+  const peer = await openPeer(t, h, options);
+  if (peer.refused) throw new Error(`peer was refused with HTTP ${peer.refused}`);
+  peer.send({ jsonrpc: '2.0', id: 'module-register', method: 'noc.register' });
+  assert.deepEqual(await peer.next(),
+    { jsonrpc: '2.0', id: 'module-register', result: { registered: true } },
+    'NOC acknowledges the module protocol before applying operations');
+  return peer;
+}
+
+/** Fake FLOOR: answers NOC requests, optionally withholding floor.status, and records its own replies. */
+function serve(peer, { withhold = false, result = status } = {}) {
+  const served = [], responses = [], held = [];
+  let paused = withhold;
+  (async () => {
+    for (;;) {
+      const message = await peer.next();
+      if (!message) return;
+      if (message.method === 'floor.status') {
+        served.push(message.method);
+        if (paused) held.push(message.id); else peer.send({ jsonrpc: '2.0', id: message.id, result });
+      } else if (typeof message.method === 'string') {
+        peer.send({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } });
+      } else if (message.result || message.error) responses.push(message);
+    }
+  })();
+  return { served, responses,
+    withhold: () => { paused = true; },
+    release: () => { paused = false; for (const id of held.splice(0)) peer.send({ jsonrpc: '2.0', id, result }); } };
+}
+
+test('NOC registers a module over the versioned protocol and round-trips its status', async t => {
+  const h = await hub(t);
+  const peer = await register(t, h);
+  serve(peer);
+  assert.deepEqual(await h.status(), available);
+  // Concurrent callers share one in-flight request rather than duplicating work downstream.
+  assert.deepEqual(await Promise.all([h.status(), h.status()]), [available, available]);
+});
+
+test('NOC rejects an absent, wrong, browser-origin, or wrong-protocol peer before any operation', async t => {
+  const h = await hub(t);
+  assert.equal((await openPeer(t, h, { authorization: null })).refused, 401, 'no credential');
+  assert.equal((await openPeer(t, h, { authorization: 'Bearer nope' })).refused, 401, 'wrong credential');
+  assert.equal((await openPeer(t, h, { origin: 'http://127.0.0.1:8000' })).refused, 401,
+    'a browser origin is not a module peer');
+  assert.equal((await openPeer(t, h, { protocol: 'refainery.module.v0' })).refused, 400,
+    'an incompatible protocol version is rejected');
+  assert.equal((await openPeer(t, h, { protocol: 'chat' })).refused, 400,
+    'a foreign subprotocol is not the module contract');
+  assert.deepEqual(await h.status(), { available: false }, 'no rejected peer became a module');
+});
+
+test('NOC refuses a second module claiming the FLOOR role', async t => {
+  const h = await hub(t);
+  const incumbent = await register(t, h);
+  serve(incumbent);
+  assert.equal((await openPeer(t, h)).refused, 409, 'one authoritative FLOOR peer at a time');
+  assert.deepEqual(await h.status(), available, 'the incumbent keeps serving');
+});
+
+test('NOC reports a missing or lost module as unavailable, never as empty state', async t => {
+  const h = await hub(t);
+  assert.deepEqual(await h.status(), { available: false }, 'nothing is connected yet');
+  const peer = await register(t, h);
+  serve(peer, { withhold: true });
+  const inFlight = h.status();
+  peer.ws.terminate();
+  assert.deepEqual(await inFlight, { available: false }, 'a lost reply resolves instead of hanging');
+  assert.deepEqual(await h.status(), { available: false }, 'last known state is not presented as current');
+});
+
+test('either peer can send while a request is outstanding', async t => {
+  const h = await hub(t);
+  const peer = await register(t, h);
+  const floor = serve(peer, { withhold: true });
+  const held = h.status();
+  peer.send({ jsonrpc: '2.0', id: 'floor-1', method: 'noc.ping' });
+  for (let waits = 0; floor.responses.length === 0 && waits < 100; waits += 1) await delay(10);
+  assert.deepEqual(floor.responses[0], { jsonrpc: '2.0', id: 'floor-1', result: { pong: true } },
+    'the module-initiated request completes while NOC waits for its own reply');
+  floor.release();
+  assert.deepEqual(await held, available);
+  assert.deepEqual(floor.served, ['floor.status'], 'the outstanding request is answered exactly once');
+});
+
+test('NOC drops a peer that breaks the framing or handshake contract', async t => {
+  const h = await hub(t);
+  const peer = await register(t, h);
+  peer.ws.send('not json');
+  await new Promise(resolve => peer.ws.once('close', resolve));
+  assert.deepEqual(await h.status(), { available: false });
+
+  const rude = await openPeer(t, h);
+  if (rude.refused) throw new Error(`peer was refused with HTTP ${rude.refused}`);
+  rude.send({ jsonrpc: '2.0', id: 'early', method: 'noc.ping' });
+  await new Promise(resolve => rude.ws.once('close', resolve));
+  assert.deepEqual(await h.status(), { available: false }, 'an unregistered peer applied no operation');
+});
+
+test('NOC keeps the module connection live with periodic pings', async t => {
+  const h = await hub(t);
+  const peer = await register(t, h);
+  const pings = [];
+  peer.ws.on('ping', () => pings.push(1));
+  for (let waits = 0; pings.length < 2 && waits < 100; waits += 1) await delay(10);
+  assert.ok(pings.length >= 2, `observed ${pings.length} keepalive pings`);
+});
+
+test('NOC serves no user-facing HTTP route', async t => {
+  const h = await hub(t);
+  for (const path of ['/', '/api/status', '/api/requests', '/sessions', '/modules/floor']) {
+    const response = await fetch(`http://127.0.0.1:${h.port}${path}`);
+    assert.equal(response.status, 404, `${path} is not a NOC client surface`);
+    await response.text();
+  }
+});
+
+test('NOC refuses to start without a usable module key', async t => {
+  for (const bad of ['short', '', 'z'.repeat(64), 'A'.repeat(64)]) {
+    await assert.rejects(listenForFloor({ port: 0, key: bad }), /module key/);
+  }
+});
