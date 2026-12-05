@@ -1,24 +1,37 @@
 const list = byId('sessions'), listStatus = byId('list-status'), search = byId('session-search');
 const managed = byId('managed-only'), unreadOnly = byId('unread-only');
 const refresh = byId('session-refresh'), markAll = byId('mark-all-read'), unavailable = byId('session-unavailable');
-let sessions = [], liveVersion = 0, connected = () => false;
+let sessions = [], liveVersion = 0, connected = () => false, requests = new Map();
 const items = new Map(), rows = new Map();
 
 // @relation(RF-SW-FLOOR-061, scope=range_start, role=Implementation)
 function sessionRow(item) {
-  const row = element('article', null, 'session-row');
+  const run = !!item.managed && !isChildSession(item);
+  const child = isChildSession(item);
+  const row = element('article', null, `session-row${child ? ' session-row--child' : run ? ' session-row--run' : ''}`);
+  if (child) row.style.marginLeft = `calc((var(--child-indent) - .75rem) * ${item.managed.depth ?? 1})`;
   row.dataset.key = item.key;
   const identity = element('div', null, 'session-identity');
-  const heading = element('h2', null, 'h6 mb-1');
+  const heading = element('h2', null, run ? 'h5 mb-1' : 'h6 mb-1');
   const link = element('a', item.title, 'session-link stretched-link');
   link.href = sessionURL(item.key);
   heading.append(link);
-  identity.append(heading, element('small', item.cwd, 'text-body-secondary'));
+  identity.append(heading, child ? element('small', agentLabel(item), 'text-body-secondary')
+    : element('small', item.cwd, 'text-body-secondary'));
 
   const metadata = element('div', null, 'session-metadata');
   // @relation(RF-SW-FLOOR-063, scope=line, role=Implementation)
   if (item.unread) metadata.append(unreadBadge());
-  metadata.append(sessionBadge(item.managed), modifiedTime(item.modified));
+  // @relation(RF-SW-FLOOR-085, scope=range_start, role=Implementation)
+  if (child) {
+    if (item.managed.status) metadata.append(statusChip(item.managed.status, false));
+  } else {
+    metadata.append(sessionBadge(item.managed));
+    const request = item.managed?.requestId && requests.get(item.managed.requestId);
+    if (request) metadata.append(statusChip(request.status, true));
+  }
+  // @relation(RF-SW-FLOOR-085, scope=range_end)
+  metadata.append(modifiedTime(item.modified));
 
   const actions = element('div', null, 'session-actions');
   // @relation(RF-SW-FLOOR-063, scope=range_start, role=Implementation)
@@ -43,6 +56,37 @@ function sessionRow(item) {
   return row;
 }
 
+// @relation(RF-SW-FLOOR-085, scope=range_start, role=Implementation)
+function statusChip(status, live) {
+  const label = jobStatusLabels[status] ?? String(status).replace(/[-_]/g, ' ');
+  return element('span', label, `badge session-status session-status-${status}` +
+    `${live && (status === 'running' || status === 'waiting') ? ' session-status-live' : ''}`);
+}
+
+function runCard(unit) {
+  const wrap = element('div', null, 'session-run');
+  const card = sessionRow(unit.item);
+  const toggle = element('button', `${unit.children.length} subagent${unit.children.length === 1 ? '' : 's'}`,
+    'btn btn-sm btn-outline-secondary session-children-toggle');
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', String(!!unit.open));
+  toggle.setAttribute('aria-label', `${unit.open ? 'Collapse' : 'Expand'} ${unit.children.length} spawned agent transcripts`);
+  toggle.addEventListener('click', () => {
+    unit.open ? expandedRuns.delete(unit.id) : expandedRuns.add(unit.id);
+    renderList();
+  });
+  card.querySelector('.session-metadata').append(toggle);
+  wrap.append(card);
+  if (unit.open) {
+    const box = element('div', null, 'session-children');
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'Spawned agent transcripts');
+    box.append(...unit.children.map(child => sessionRow(child)));
+    wrap.append(box);
+  }
+  return wrap;
+}
+
 function renderList() {
   if (!unavailable.hidden) return;
   const focused = document.activeElement;
@@ -50,36 +94,47 @@ function renderList() {
   const focusKey = focusedRow?.dataset.key;
   const query = search.value.trim().toLowerCase();
   const visible = sessions.filter(item => (!managed.checked || item.managed) && (!unreadOnly.checked || item.unread) &&
-    `${item.title} ${item.cwd}`.toLowerCase().includes(query));
-  listStatus.textContent = statusText(sessions, visible);
+    sessionSearchable(item, query));
+  const units = runUnits(visible, query);
+  const shown = units.reduce((count, unit) => count + 1 + (unit.children.length && unit.open ? unit.children.length : 0), 0);
+  listStatus.textContent = statusText(sessions, visible, shown);
   // @relation(RF-SW-FLOOR-063, scope=line, role=Implementation)
   markAll.hidden = !sessions.some(item => item.unread);
-  const keys = new Set(visible.map(item => item.key));
-  for (const [key, row] of rows) if (!keys.has(key)) {
+  const ids = new Set(units.map(unit => unit.id));
+  for (const [id, row] of rows) if (!ids.has(id)) {
     row.node.remove();
-    rows.delete(key);
+    rows.delete(id);
   }
   let next = list.firstElementChild;
-  for (const item of visible) {
-    let row = rows.get(item.key);
-    if (!row || row.item !== item) {
-      const node = sessionRow(item);
+  for (const unit of units) {
+    const signature = JSON.stringify([unit.open, unit.item, unit.children]);
+    let row = rows.get(unit.id);
+    if (!row || row.signature !== signature) {
+      const node = unit.children.length ? runCard(unit) : sessionRow(unit.item);
       if (row) {
         if (row.node === next) next = node;
         row.node.replaceWith(node);
       }
-      row = { item, node };
-      rows.set(item.key, row);
+      row = { signature, node };
+      rows.set(unit.id, row);
     }
     if (row.node !== next) list.insertBefore(row.node, next);
     next = row.node.nextElementSibling;
   }
   if (focusKey && document.activeElement !== focused) {
-    const row = rows.get(focusKey)?.node;
+    const row = rows.get(focusKey)?.node ?? [...rows.values()].find(row => row.node.contains(focused))?.node;
     (row?.querySelector(focused.matches('button') ? 'button' : 'a') ?? row?.querySelector('a') ?? search).focus({ preventScroll: true });
   }
 }
 
+function applyRequests(next) {
+  requests = new Map(next.map(item => [item.id, item]));
+  if (listStatus.dataset.loaded) renderList();
+}
+
+window.addEventListener('refainery-queue', event => applyRequests(event.detail));
+read('/api/requests').then(applyRequests).catch(() => {});
+// @relation(RF-SW-FLOOR-085, scope=range_end)
 // @relation(RF-SW-FLOOR-061, scope=range_end)
 
 // @relation(RF-SW-FLOOR-062, scope=range_start, role=Implementation)
