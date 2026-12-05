@@ -2,7 +2,13 @@ import { timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
 
-const protocol = 'refainery.module.v1';
+const protocol = 'refainery.module.v2';
+const validReceipt = {
+  'floor.submit': result => typeof result?.requestId === 'string' && /^request-[\w-]+$/.test(result.requestId) &&
+    result.runId === null && result.status === 'queued',
+  'floor.cancel': (result, params) => typeof result?.requestId === 'string' && result.requestId === params?.requestId &&
+    result.cancellationAccepted === true,
+};
 const unavailable = () => ({ available: false });
 
 /** Internal module listener only. No browser, CLI, or external status endpoint. */
@@ -82,14 +88,16 @@ export async function listenForFloor({ port, key, heartbeat = 5000 }) {
     const { promise, resolve } = Promise.withResolvers();
     const timeout = setTimeout(() => disconnect(socket), 2000);
     const finish = value => { clearTimeout(timeout); pending.delete(id); resolve(value); };
+    const check = Object.hasOwn(validReceipt, method) ? validReceipt[method] : undefined;
     pending.set(id, {
-      fail: () => finish({ status: method === 'floor.submit' ? 504 : 503 }),
+      fail: () => finish({ status: check ? 504 : 503 }),
       receive({ result, error }) {
         if (method === 'floor.status' && (!result || ![result.enabled, result.busy, result.halted].every(v => typeof v === 'boolean'))) {
           disconnect(socket); return;
         }
+        if (error === undefined && check && !check(result, params)) { disconnect(socket); return; }
         const status = error?.data?.status;
-        finish(error === undefined ? { result } : { status: [400, 404, 409, 503].includes(status) ? status : 502 });
+        finish(error === undefined ? { result } : { status: [400, 404, 409, 503, 504].includes(status) ? status : check ? 504 : 502 });
       },
     });
     socket.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), error => {

@@ -64,24 +64,27 @@ export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', public
       }
       if (!authenticate()) return expected && path === '/' && req.method === 'GET' ? send(401, login, html) : reject(401);
       if (!expected) return reject(403);
+      const state = /^\/api\/request-state\/(request-[\w-]+)$/.exec(path);
+      const cancellation = /^\/api\/requests\/(request-[\w-]+)\/cancel$/.exec(path);
       if (req.method === 'GET') {
         if (path === '/') return send(200, page, html);
         if (path === '/assets/desk.js') return send(200, script, 'text/javascript; charset=utf-8');
         const detail = /^\/api\/requests\/(request-[\w-]+)$/.exec(path);
-        const route = detail ? 'requests' : routes.get(path);
+        const route = state ? 'request-state' : detail ? 'requests' : routes.get(path);
         if (!route) return reject(404);
-        const result = await intake(hub, route, { id: detail?.[1] }, 'web');
+        const result = await intake(hub, route, { id: state?.[1] ?? detail?.[1] }, 'web');
         return send(result.status, detail && result.status === 200 ? result.body[0] : result.body);
       }
-      if (path === '/api/requests' && req.method === 'POST') {
-        if (!sameOrigin || req.headers['x-refainery-request'] !== 'submit') return reject(403);
+      if ((path === '/api/requests' || cancellation) && req.method === 'POST') {
+        const type = cancellation ? 'cancel' : 'submit';
+        if (!sameOrigin || req.headers['x-refainery-request'] !== type) return reject(403);
         if (req.headers['content-type'] !== 'application/json') return reject(415);
         let params;
         try { params = JSON.parse(await body(bodyLimit)); }
         catch (error) { return reject(error.status ?? 400); }
         // A PAT may have been revoked while the body was arriving.
         if (!authenticate()) return reject(401);
-        const result = await intake(hub, 'submit', params, 'web');
+        const result = await intake(hub, type, cancellation ? { id: cancellation[1], operationId: params?.operationId } : params, 'web');
         return send(result.status, result.body);
       }
       reject(404);

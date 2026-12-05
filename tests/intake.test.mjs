@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { request } from 'node:https';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -84,13 +85,53 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
   assert.equal((await fetch(base, { headers: bearer(second) })).status, 200);
 });
 
+test('web cancellation is PAT-gated and requires same-origin JSON and an operation ID', async t => {
+  const pats = createPatStore(() => [first]);
+  t.after(pats.close);
+  await pats.refresh();
+  const calls = [];
+  const hub = { call(method, params) {
+    calls.push([method, params]);
+    return { result: { requestId: params.requestId, cancellationAccepted: true } };
+  } };
+  const web = await listenForWeb({ hub, pats, port: 0 });
+  t.after(web.close);
+  const base = `http://127.0.0.1:${web.port}`;
+  const valid = { ...bearer(first), Origin: base, 'X-RefAInery-Request': 'cancel', 'Content-Type': 'application/json' };
+  const cancel = (headers, operationId = 'cancel-1') => new Promise((resolve, reject) => {
+    httpRequest(`${base}/api/requests/request-test/cancel`, { method: 'POST', headers }, res => {
+      let body = '';
+      res.on('data', chunk => { body += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
+      res.on('error', reject);
+    }).on('error', reject).end(JSON.stringify({ operationId }));
+  });
+  assert.equal((await cancel({ ...valid, Authorization: '' })).status, 401);
+  for (const headers of [{ Host: 'bad.test' }, { Origin: 'http://bad.test' },
+    { 'X-RefAInery-Request': 'submit' }, { 'Sec-Fetch-Site': 'cross-site' }]) {
+    assert.equal((await cancel({ ...valid, ...headers })).status, 403, Object.keys(headers)[0]);
+  }
+  assert.equal((await cancel({ ...valid, 'Content-Type': 'text/plain' })).status, 415);
+  assert.equal((await cancel(valid, '')).status, 400);
+  assert.deepEqual(calls, []);
+  const accepted = await cancel(valid);
+  assert.equal(accepted.status, 202);
+  assert.deepEqual(accepted.body, { requestId: 'request-test', cancellationAccepted: true });
+  assert.deepEqual(calls, [['floor.cancel', { requestId: 'request-test', operationId: 'cancel-1' }]]);
+});
+
 test('CLI requires a PAT and refuses unsafe control paths', async t => {
   const dir = await sandbox(t), path = join(dir, 'private', 'control.sock');
   const pats = createPatStore(() => [first]);
   t.after(pats.close);
   await pats.refresh();
   let calls = 0;
-  const hub = { status() { calls++; return { available: true }; } };
+  const hub = { status() { calls++; return { available: true }; }, call(method, params) {
+    calls++;
+    assert.equal(method, 'floor.cancel');
+    assert.deepEqual(params, { requestId: 'request-test', operationId: 'cancel-1' });
+    return { result: { requestId: params.requestId, cancellationAccepted: true } };
+  } };
   const control = await listenForControl({ path, hub, pats });
   t.after(control.close);
   assert.equal((await stat(path)).mode & 0o777, 0o600);
@@ -113,6 +154,12 @@ test('CLI requires a PAT and refuses unsafe control paths', async t => {
     { env: { ...process.env, REFAINERY_NOC_CONTROL_SOCKET: path }, timeout: 5000 });
   assert.deepEqual(JSON.parse(stdout), { available: true });
   assert.equal(calls, 2);
+  const cancelled = await promisify(execFile)(process.execPath,
+    [fileURLToPath(new URL('../source/cli.js', import.meta.url)), 'cancel', '--pat-file', patFile,
+      '--id', 'request-test', '--operation-id', 'cancel-1'],
+    { env: { ...process.env, REFAINERY_NOC_CONTROL_SOCKET: path }, timeout: 5000 });
+  assert.deepEqual(JSON.parse(cancelled.stdout), { requestId: 'request-test', cancellationAccepted: true });
+  assert.equal(calls, 3);
   await mkdir(join(dir, 'unsafe'), { mode: 0o755 });
   await assert.rejects(listenForControl({ path: join(dir, 'unsafe', 'control.sock'), hub, pats }), /Unsafe NOC/);
   const file = join(dir, 'private', 'occupied');

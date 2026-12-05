@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
 import { listenForFloor } from '../source/floor-hub.js';
 
-const protocol = 'refainery.module.v1';
+const protocol = 'refainery.module.v2';
 const key = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 const status = { enabled: true, busy: false, halted: false };
 const available = { available: true, ...status };
@@ -104,13 +104,25 @@ test('a dispatched submit without a reply has unknown outcome, unlike a submit n
   assert.deepEqual(await h.call('floor.submit', params), { status: 503 });
 });
 
+test('a cancellation without a valid application receipt is not acknowledged', async t => {
+  const h = await hub(t);
+  const params = { requestId: 'request-target', operationId: 'cancel-id' };
+  assert.deepEqual(await h.call('floor.cancel', params), { status: 503 });
+  const peer = await register(t, h);
+  const pending = h.call('floor.cancel', params);
+  const request = await peer.next();
+  assert.deepEqual(request.params, params);
+  peer.send({ jsonrpc: '2.0', id: request.id, result: { requestId: 'request-other', cancellationAccepted: true } });
+  assert.deepEqual(await pending, { status: 504 });
+});
+
 test('NOC rejects an absent, wrong, browser-origin, or wrong-protocol peer before any operation', async t => {
   const h = await hub(t);
   assert.equal((await openPeer(t, h, { authorization: null })).refused, 401, 'no credential');
   assert.equal((await openPeer(t, h, { authorization: 'Bearer nope' })).refused, 401, 'wrong credential');
   assert.equal((await openPeer(t, h, { origin: 'http://127.0.0.1:8000' })).refused, 401,
     'a browser origin is not a module peer');
-  assert.equal((await openPeer(t, h, { protocol: 'refainery.module.v0' })).refused, 400,
+  assert.equal((await openPeer(t, h, { protocol: 'refainery.module.v1' })).refused, 400,
     'an incompatible protocol version is rejected');
   assert.equal((await openPeer(t, h, { protocol: 'chat' })).refused, 400,
     'a foreign subprotocol is not the module contract');

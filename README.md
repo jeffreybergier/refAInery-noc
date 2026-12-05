@@ -10,14 +10,16 @@ for `RF-SYS-044`..`RF-SYS-051` and `RF-SYS-071`.
 ## What exists today
 
 NOC has a PAT-gated intake preview: sign in, view FLOOR readiness and eligible
-roots, submit goals, and view active requests. Its private Unix socket serves
-these same operations with a PAT on every request. The legacy FLOOR interface
-still serves production until cutover; cancellation, transcript browsing, and
+roots, submit or cancel goals, and view active requests. Its private Unix socket
+serves these same operations with a PAT on every request. The legacy FLOOR
+interface still serves production until cutover; transcript browsing and
 resumable client sync have not moved yet.
 
 The separate internal module listener accepts one FLOOR peer over
-`ws://127.0.0.1:<port>/modules/floor` (`refainery.module.v1`). A normal HTTP GET
-on the module port always returns 404.
+`ws://127.0.0.1:<port>/modules/floor` (`refainery.module.v2`). A normal HTTP GET
+on the module port always returns 404. Upgrade the preview NOC and headless FLOOR
+together: version 1 peers cannot provide the version 2 durable receipts and are
+refused.
 
 ## Run it
 
@@ -71,16 +73,32 @@ Keep the PAT file private (0600) and pass the pathname, not the token:
 node source/cli.js status --pat-file /path/to/private-pat
 node source/cli.js roots --pat-file /path/to/private-pat
 node source/cli.js requests --pat-file /path/to/private-pat
-node source/cli.js submit --pat-file /path/to/private-pat --goal-file goal.txt --operation-id "$(uuidgen)"
+operation_id=$(uuidgen) # Save this value for retries before running the command.
+node source/cli.js submit --pat-file /path/to/private-pat --goal-file goal.txt --operation-id "$operation_id"
+node source/cli.js request-state --pat-file /path/to/private-pat --id request-EXAMPLE
+cancel_id=$(uuidgen) # Use a different ID for a new operation.
+node source/cli.js cancel --pat-file /path/to/private-pat --id request-EXAMPLE --operation-id "$cancel_id"
 ```
 
-Keep the operation ID and exact input when retrying an uncertain submission.
-The HTTP API uses `GET /api/status`, `GET /api/roots`, `GET /api/requests`,
-`GET /api/requests/:id`, and `POST /api/requests`. POST requires same-origin
-checks, `X-RefAInery-Request: submit`, and `application/json` with `goal`,
-`operationId`, and optional `root` and `priority`. Successful submit is 202;
-`504` means the outcome is unknown, while a disconnected FLOOR before dispatch
-returns 503.
+Retry an uncertain command with the **same operation ID and exact input**. The
+browser keeps one pending command (including its input, but not its PAT) in the
+current tab's session storage so it can be retried after a reload. It does not
+retry automatically.
+
+| HTTP route | Contract |
+| --- | --- |
+| `GET /api/status`, `GET /api/roots` | FLOOR readiness and eligible roots. |
+| `GET /api/requests`, `GET /api/requests/:id` | Active request summaries only. |
+| `GET /api/request-state/:id` | Current authoritative state for a known request, including terminal states; 503 if unavailable. |
+| `POST /api/requests` | `X-RefAInery-Request: submit`; JSON `{ goal, operationId, root?, priority? }`. |
+| `POST /api/requests/:id/cancel` | `X-RefAInery-Request: cancel`; JSON `{ operationId }`. |
+
+Both POSTs require PAT authentication, same-origin checks and `application/json`.
+A 202 is an acceptance receipt, not proof that execution started or stopped.
+A 504 means the outcome is unknown; use the same ID and input to resolve it.
+A 503 means FLOOR was not available to accept this attempt; it does not resolve
+an earlier unknown outcome. The active list is not a receipt and a request's
+absence from it does not mean the command was rejected.
 
 ## Module contract
 
@@ -91,7 +109,9 @@ returns 503.
 | NOC → FLOOR | `floor.status` | Authoritative `{ enabled, busy, halted }` for the running coordinator. |
 | NOC → FLOOR | `floor.roots` | `{ defaultRoot, roots }`, containing only eligible root IDs. |
 | NOC → FLOOR | `floor.requests` | Optional `{ id }`; returns active summaries with normalized, truncated titles, never full goal text. |
-| NOC → FLOOR | `floor.submit` | `{ goal, root?, priority?, operationId, source }`; returns `{ requestId, runId, status }` after FLOOR records acceptance. `source` is set by NOC (`web` or `cli`). |
+| NOC → FLOOR | `floor.requestState` | `{ id }`; returns `{ id, status, runId, cancelRequested }` for an active or terminal request, or 404 if FLOOR is available and the ID does not exist. |
+| NOC → FLOOR | `floor.submit` | `{ goal, root?, priority?, operationId, source }` → `{ requestId, runId: null, status: "queued" }`. `source` is set by NOC (`web` or `cli`). |
+| NOC → FLOOR | `floor.cancel` | `{ requestId, operationId }` → `{ requestId, cancellationAccepted: true }`. This records the cancellation intent; it does not assert the request stopped. |
 
 The handshake deadline is 3 seconds in both directions, a missed WebSocket ping
 or a malformed frame drops the peer, and NOC answers `409` to a second peer
@@ -99,11 +119,24 @@ claiming the FLOOR role. While a module is disconnected, `status()` resolves
 `{ available: false }`: NOC never presents a last-known value as current and
 never substitutes an empty result for unavailability
 ([`RF-SYS-050`](../refAInery-spec/requirements/noc-system.sdoc)). Concurrent
-readers share one in-flight status request. FLOOR validates submissions and owns
-its persistent retry key (`source` plus `operationId`); mismatched content is a
-conflict. This slice reuses its existing submission semantics: returning an
-immutable original acceptance and durable cancellation replay under
-`RF-SYS-048`–`049` are not complete.
+readers share one in-flight status request. After reconnect, reads query FLOOR
+again; they do not need any missed updates to see a terminal state.
+
+For `RF-SYS-048`–`049`, FLOOR commits the receipt in the same SQLite transaction
+as the queue insertion or cancellation intent, before replying. Operation IDs
+are shared across both methods and all NOC clients. A matching retry returns the
+original receipt even across a FLOOR restart or a switch between web and CLI;
+the first submission retains its original intake source. For submissions,
+exact content means the literal goal and the supplied root and priority (omitted
+is distinct from explicit). For cancellation it means the target request ID.
+A different command or payload for the same ID is a 409. An ID for a command
+that was never durably accepted has no receipt and can be retried.
+
+**Retry window:** accepted IDs do not expire while the same FLOOR database is
+retained. Restoring an older backup or replacing the database is outside that
+window. The schema upgrade reserves older submission keys so an uncertain
+version 1 submission cannot be applied a second time, but those keys cannot
+replay a v2 receipt; inspect the existing request before resubmitting.
 
 ## Credential provisioning
 
