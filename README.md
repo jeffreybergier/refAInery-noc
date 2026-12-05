@@ -68,8 +68,10 @@ Two different credentials will exist here, and they are provisioned differently:
   revocable while all of them identify the same single user. NOC reads the vault
   item, never the other way round: no token in a URL, none in a log, none in a
   diagnostic, and no bypass for loopback, the CLI socket, the LAN, or Tailscale.
-  Revoking means removing the entry from the vault and reloading NOC, since the
-  running process holds no per-token state of its own.
+  Revoking means deleting the entry from the vault; NOC re-reads the item on a
+  bounded interval and on reload, so a revoked token stops authenticating and
+  its open streams close without restarting the process for other clients
+  (`RF-SYS-071` requires revocation to end access on active streams).
 
 The service account token itself must reach the unit the same way it did for the
 legacy `refainery-start@` unit — an encrypted systemd credential with
