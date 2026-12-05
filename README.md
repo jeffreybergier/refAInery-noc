@@ -9,17 +9,19 @@ for `RF-SYS-044`..`RF-SYS-051` and `RF-SYS-071`.
 
 ## What exists today
 
-NOC has a PAT-gated intake preview: sign in, view FLOOR readiness and eligible
-roots, submit or cancel goals, and view active requests. Its private Unix socket
-serves these same operations with a PAT on every request. The legacy FLOOR
-interface still serves production until cutover; transcript browsing and
-resumable client sync have not moved yet.
+NOC has a PAT-gated Goal Desk and a session browser at `/sessions`. The desk
+handles durable goal submission and cancellation; the browser preserves native
+session branches, transcript filters and paging, inline Pi images, statistics,
+read receipts, live updates, ordinary-session follow-ups, and read-only Settings.
+The private Unix socket serves goal operations with a PAT on every request.
+Legacy FLOOR still serves production until cutover. Run an isolated headless
+FLOOR alongside NOC to try the session browser.
 
-The separate internal module listener accepts one FLOOR peer over
-`ws://127.0.0.1:<port>/modules/floor` (`refainery.module.v2`). A normal HTTP GET
-on the module port always returns 404. Upgrade the preview NOC and headless FLOOR
-together: version 1 peers cannot provide the version 2 durable receipts and are
-refused.
+The separate internal module listener accepts one peer per configured role.
+FLOOR connects over `ws://127.0.0.1:<port>/modules/floor` (`refainery.module.v2`).
+A normal HTTP GET on the module port always returns 404. Version 1 peers cannot
+provide v2 durable receipts and are refused. Use updated NOC and headless FLOOR
+checkouts for the session RPCs; a v2 FLOOR without them only supports intake.
 
 ## Run it
 
@@ -104,18 +106,37 @@ absence from it does not mean the command was rejected.
 
 | Direction | Message | Meaning |
 | --- | --- | --- |
-| FLOOR → NOC | `noc.register` | First frame after the socket opens. Nothing is applied until it is acknowledged with `{ "registered": true }`. |
-| FLOOR → NOC | `noc.ping` | Liveness probe that answers `{ "pong": true }`. |
+| Module → NOC | `noc.register` | First request without params. Nothing is applied until NOC returns `{ "registered": true }`. Updated NOC also returns `notifications: true`. |
+| Module → NOC | `noc.ping` | Liveness probe that answers `{ "pong": true }`. |
 | NOC → FLOOR | `floor.status` | Authoritative `{ enabled, busy, halted }` for the running coordinator. |
 | NOC → FLOOR | `floor.roots` | `{ defaultRoot, roots }`, containing only eligible root IDs. |
 | NOC → FLOOR | `floor.requests` | Optional `{ id }`; returns active summaries with normalized, truncated titles, never full goal text. |
 | NOC → FLOOR | `floor.requestState` | `{ id }`; returns `{ id, status, runId, cancelRequested }` for an active or terminal request, or 404 if FLOOR is available and the ID does not exist. |
 | NOC → FLOOR | `floor.submit` | `{ goal, root?, priority?, operationId, source }` → `{ requestId, runId: null, status: "queued" }`. `source` is set by NOC (`web` or `cli`). |
 | NOC → FLOOR | `floor.cancel` | `{ requestId, operationId }` → `{ requestId, cancellationAccepted: true }`. This records the cancellation intent; it does not assert the request stopped. |
+| NOC → FLOOR | `floor.sessionSnapshot` | No params. Returns `{ rows: [{ session, revision }], requests }` for the current session and active-goal projections. The revision is opaque and changes when the transcript, read receipt, or related job/follow-up/rollup state changes. |
+| NOC → FLOOR | `floor.sessionMonitor` | Boolean: start or stop FLOOR's session-directory watcher. FLOOR also tears the watcher down when NOC disconnects. |
+| NOC → FLOOR | `floor.sessionOperation` | `{ op, key?, query?, prompt? }`; `op` is `detail`, `statistics`, `responses`, `read`, `prompt`, or `config`. `read` without a key marks all; `prompt` returns `{ accepted: true }` after Pi starts, not a durable receipt. `query` supplies the validated branch/filter/page options or config refresh flag. |
+| FLOOR → NOC | `floor.sessionsChanged` | Notification with no params (if advertised at registration). It requests a fresh snapshot; periodic reconciliation also catches missed notifications. |
+| Module → NOC | `noc.call` | Request `{ to, method, params? }`; NOC relays only granted routes. The result is the recipient's result, or a JSON-RPC error with `data.status` (403 for denied, 503 for unavailable before dispatch, 504 for lost durable replies). |
+| Module → NOC | `noc.publish` | Best-effort notification `{ to, name, data? }`; NOC delivers only granted events. |
+| NOC → Module | `noc.event` | Best-effort notification `{ from, name, data? }`; NOC supplies `from` from the authenticated connection (or `noc` for NOC-originated notifications). |
 
 The handshake deadline is 3 seconds in both directions, a missed WebSocket ping
 or a malformed frame drops the peer, and NOC answers `409` to a second peer
-claiming the FLOOR role. While a module is disconnected, `status()` resolves
+claiming a role. Operations and notifications are bounded to 512 KiB; replies
+may be up to 32 MiB for transcript pages with inline media. Notifications can
+be sent while requests are outstanding and are not replayed. Module operations
+use `-32602` for invalid parameters, `-32601` for unknown methods, or `-32000`
+with a safe status for application errors.
+
+Optional `REFAINERY_NOC_MODULE_ROUTES_FILE` points to JSON containing
+`moduleKeyFiles` (role → path to a private 64-hex key, distinct from every other
+role) and `routes` (exact, directional `methods` and/or `events` grants).
+For example, `{"moduleKeyFiles":{"fixture":"/private/fixture.key"},"routes":[{"from":"floor","to":"fixture","methods":["fixture.lookup"],"events":["floor.changed"]}]}`.
+Without this configuration, only FLOOR registers and no inter-module routes are
+allowed. The listener remains on IPv4 loopback. Modules exchange data only
+through their NOC connection; the hub does not mount module state. While a module is disconnected, `status()` resolves
 `{ available: false }`: NOC never presents a last-known value as current and
 never substitutes an empty result for unavailability
 ([`RF-SYS-050`](../refAInery-spec/requirements/noc-system.sdoc)). Concurrent
@@ -137,6 +158,48 @@ retained. Restoring an older backup or replacing the database is outside that
 window. The schema upgrade reserves older submission keys so an uncertain
 version 1 submission cannot be applied a second time, but those keys cannot
 replay a v2 receipt; inspect the existing request before resubmitting.
+
+## Session HTTP and synchronization
+
+The PAT-gated `/api/pi-sessions` returns saved session summaries. Detail at
+`/api/pi-sessions/:key` supports `tip`, `offset`, `tier`, `order`, `errors`,
+`usage`, and the branch-specific `after` cursor. Hidden tiers are filtered in
+FLOOR before data crosses the module interface. Saved inline images come with
+the filtered detail, not from a filesystem route; remote transcript images
+are not fetched. The detail also exposes `statistics` and `statistics/responses`.
+Settings use `/api/config` (`?refresh=1` to re-probe Pi). Same-origin POSTs
+use `X-RefAInery-Request: read` for `/api/pi-sessions[/<key>]/read`, or
+`X-RefAInery-Request: submit` with JSON `{ "prompt": "…" }` for
+`/api/pi-sessions/:key/prompt`. If a follow-up reply is lost, check its session
+before trying again. All durable transcript and read state lives in FLOOR.
+
+The browser's `/api/pi-sessions/events` (or `?key=<session key>`) starts with
+a fresh baseline each time. Browser monitoring stops after the last viewer
+leaves. Once a sync client has opened a feed, that feed needs its own
+reconciliation between connections so a saved cursor can resume even when no
+browser is open. For a separate client with local storage, use
+**`GET /api/sync`** with a PAT bearer header (or a PAT-bound browser cookie):
+
+- With no cursor, the event stream starts with `snapshot`, whose `{ cursor,
+  sessions, requests }` is one consistent projection. `sessions` contains
+  `{ session, revision }` rows. Full transcript pages and settings are read
+  separately; a changed revision tells a client to re-fetch a cached detail.
+- Connect with `?cursor=<last-durably-applied-cursor>` to receive only `change`
+  events after that cursor, followed by live changes on the same stream. Each
+  event carries `{ cursor, upserts, removals, requests? }`: apply session
+  upserts by key, delete removals, and replace the full active list if
+  `requests` is present. Sort sessions by `modified` (descending) then `key`.
+- Commit the local projection and cursor together. On interruption, reconnect
+  with the cursor from local storage, not the last event you received. NOC
+  deliberately does not use an EventSource `Last-Event-ID` as proof of a
+  durable save.
+- On `reset`, the next `snapshot` replaces the local projection. The feed
+  retains up to 256 changes or 16 MiB in memory; a NOC restart, an observation
+  gap while FLOOR is unavailable, or an expired cursor requires a reset.
+  When FLOOR is unavailable, NOC ends existing streams and returns 503 to new
+  ones, never an empty baseline. The ordered feed records NOC's observed
+  session and active-goal projections, not every raw Pi event or transient
+  coordinator state between reconciliations.
 
 ## Credential provisioning
 
@@ -177,9 +240,8 @@ Each PAT belongs to one client or device, and all identify the same single user.
 NOC reads the item at startup and every ten minutes, keeping the last good
 snapshot on refresh failure. If it has never loaded a snapshot, it denies
 requests. Delete a field in 1Password to revoke its PAT and invalidate its
-browser sessions at the next successful refresh. Live streams are not yet
-served in this slice. NOC stores no PAT in URLs, logs, diagnostics, or cached
-responses. The CLI socket, loopback, the LAN, and Tailscale do not bypass auth.
+browser sessions and end active browser or sync streams at the next successful
+refresh. NOC stores no PAT in URLs, logs, diagnostics, or cached responses. The CLI socket, loopback, the LAN, and Tailscale do not bypass auth.
 
 A request with no acceptable bearer token gets **401** with
 `WWW-Authenticate: Bearer`, not 503 or 501: 503 already means "coordinator not
@@ -190,3 +252,14 @@ The module key stays a plain private file rather than a vault entry: it is a pai
 secret between two processes on one machine, and if each read the vault at its own
 moment a rotation would leave one side holding a stale key mid-connection. Keeping
 it out of 1Password also means a vault outage never interrupts accepted work.
+
+## Verification
+
+`npm test` covers PAT-gated and revocable streams, independent saved cursors
+and reset, asset revalidation, and two-module routing while a reply is held.
+In a sibling `refAInery-floor` checkout with dependencies installed, run
+`node --test tests/noc-hub-integration.test.mjs` for the assembled preview.
+Set `REFAINERY_TEST_CHROMIUM` to a Chromium executable to also exercise browser
+sign-in, Settings, a filtered transcript with inline media, and reconnect on a
+narrow viewport. FLOOR's `npm run test:host` exercises NOC follow-ups and a run
+that completes while NOC is stopped, using an offline loopback provider.

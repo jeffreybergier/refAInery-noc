@@ -1,27 +1,53 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import { bodyLimit, failure, intake } from './intake.js';
+import { createSessionFeed, cursorPattern, sessionKey } from './session-feed.js';
 
 const login = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>NOC sign in</title>
 <h1>refAInery NOC</h1><form method="post" action="/login"><label>Personal access token <input name="pat" type="password" required autocomplete="off"></label> <button>Sign in</button></form>`;
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
+const scripts = ['desk', 'session-ui', 'session-detail', 'sessions', 'session-queue', 'config-view'];
+const styles = ['refainery', 'sessions', 'session-detail'];
+const javascript = 'text/javascript; charset=utf-8', css = 'text/css; charset=utf-8';
+const files = [
+  ['/', './public/index.html', html], ['/sessions', './public/sessions.html', html],
+  ['detail', './public/session-detail.html', html],
+  ['/assets/bootstrap.min.css', '../node_modules/bootstrap/dist/css/bootstrap.min.css', css],
+  ...scripts.map(name => [`/assets/${name}.js`, `./public/${name}.js`, javascript]),
+  ...styles.map(name => [`/assets/${name}.css`, `./public/${name}.css`, css]),
+];
+const sessionRoute = /^\/api\/pi-sessions\/([a-f0-9]{64})(?:\/(statistics(?:\/responses)?|read|prompt))?$/;
+const queryKeys = new Map([
+  ['/api/config', ['refresh']], ['/api/pi-sessions/events', ['key']], ['/api/sync', ['cursor']],
+  ['detail', ['offset', 'tip', 'tier', 'order', 'errors', 'usage', 'after']], ['statistics/responses', ['offset']],
+]);
 
-export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }) {
+export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, feedOptions }) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
   if (host === 'localhost') host = '127.0.0.1';
   if (!['127.0.0.1', '0.0.0.0'].includes(host)) throw new Error('Invalid NOC web bind address.');
   if (host === '0.0.0.0' && (!tls || !origin)) throw new Error('Network bind requires TLS and an HTTPS public origin.');
-  const page = await readFile(new URL('./public/index.html', import.meta.url));
-  const script = await readFile(new URL('./public/desk.js', import.meta.url));
+  const assets = new Map(await Promise.all(files.map(async ([route, file, mime]) => {
+    const content = await readFile(new URL(file, import.meta.url));
+    const hash = route.startsWith('/assets/') ? createHash('sha256').update(content).digest('hex') : undefined;
+    return [route, { content, mime, hash }];
+  })));
+  for (const page of assets.values()) if (page.mime === html) {
+    page.content = page.content.toString().replace(/"(\/assets\/[a-zA-Z0-9.-]+)"/g, (tag, path) =>
+      assets.has(path) ? `"${path}?v=${assets.get(path).hash}"` : tag);
+  }
+  const feed = createSessionFeed(hub, pats, feedOptions);
   const server = (tls ? createSecureServer : createServer)({ ...tls, requestTimeout: 10000, headersTimeout: 5000,
     maxHeaderSize: 8192 }, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     const send = (status, body, mime = 'application/json; charset=utf-8') => {
       if (status === 401) res.setHeader('WWW-Authenticate', 'Bearer');
       // no-referrer also suppresses the Origin needed for same-origin browser POSTs.
@@ -41,7 +67,13 @@ export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', public
       return Buffer.concat(chunks).toString('utf8');
     }
     async function handle() {
-      const path = req.url ?? '/';
+      const [path, query = ''] = (req.url ?? '/').split(/\?(.*)/s, 2);
+      if (query.length > 4096) return reject(400);
+      const session = sessionRoute.exec(path);
+      const params = new URLSearchParams(query);
+      const allowed = assets.get(path)?.hash ? ['v'] : queryKeys.get(path) ?? (session && queryKeys.get(session[2] ?? 'detail')) ?? [];
+      if ([...params].some(([name, value]) => /rfn_[a-f0-9]{64}/i.test(value) || !allowed?.includes(name))) return reject(401);
+      if ([...params.keys()].some(name => params.getAll(name).length !== 1)) return reject(400);
       const authority = req.headers.host;
       const local = authority === `127.0.0.1:${server.address().port}` || authority === `localhost:${server.address().port}`;
       const https = !!origin && authority === origin.host;
@@ -51,7 +83,6 @@ export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', public
       const auth = req.headers.authorization;
       const cookie = /(?:^|;\s*)rfn_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
       const authenticate = () => auth === undefined ? pats.session(cookie) : pats.authenticate(/^Bearer (\S+)$/i.exec(auth)?.[1]);
-      if (path.includes('?')) return reject(401);
       if (path === '/login' && req.method === 'POST') {
         if (!sameOrigin) return reject(403);
         if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded') return reject(415);
@@ -63,12 +94,71 @@ export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', public
         return;
       }
       if (!authenticate()) return expected && path === '/' && req.method === 'GET' ? send(401, login, html) : reject(401);
-      if (!expected) return reject(403);
+      if (!expected || (req.headers.origin && req.headers.origin !== expected) ||
+          ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site'])) return reject(403);
+      const readMethod = req.method === 'GET' || req.method === 'HEAD';
+      if (readMethod) {
+        const asset = assets.get(/^\/sessions\/[a-f0-9]{64}$/.test(path) ? 'detail' : path);
+        if (asset && path !== 'detail') {
+          if (asset.hash) {
+            const etag = `"${asset.hash}"`;
+            res.setHeader('ETag', etag);
+            res.setHeader('Cache-Control', params.get('v') === asset.hash ?
+              'private, max-age=31536000, immutable' : 'private, max-age=0, must-revalidate');
+            if (req.headers['if-none-match']?.split(/\s*,\s*/).some(value => value === etag || value === `W/${etag}` || value === '*')) {
+              res.writeHead(304).end();
+              return;
+            }
+          }
+          return send(200, asset.content, asset.mime);
+        }
+        if (path === '/api/pi-sessions/events' || path === '/api/sync') {
+          const key = params.get('key'), saved = params.get('cursor');
+          if ((key !== null && !sessionKey.test(key)) || (saved !== null && !cursorPattern.test(saved))) return reject(400);
+          if (req.method === 'HEAD') return hub.floorConnected?.() ? send(200, '', 'text/event-stream; charset=utf-8') : reject(503);
+          const status = await feed.connect(res, authenticate, { kind: path === '/api/sync' ? 'sync' : 'browser', key, saved });
+          if (status) return reject(status);
+          return;
+        }
+        if (path === '/api/pi-sessions') {
+          const list = await feed.list();
+          if (!authenticate()) return reject(401);
+          return list ? send(200, list) : reject(503);
+        }
+      }
+      const readReceipt = path === '/api/pi-sessions/read' || session?.[2] === 'read';
+      const followup = session?.[2] === 'prompt';
+      if ((readMethod && (path === '/api/config' || (session && !readReceipt && !followup))) ||
+          (req.method === 'POST' && (readReceipt || followup))) {
+        let op = path === '/api/config' ? 'config' : session?.[2] ?? 'detail', prompt;
+        if (session?.[2] === 'statistics/responses') op = 'responses';
+        if (req.method === 'POST') {
+          op = followup ? 'prompt' : 'read';
+          if (!sameOrigin || req.headers['x-refainery-request'] !== (followup ? 'submit' : 'read')) return reject(403);
+          if (followup) {
+            if (req.headers['content-type'] !== 'application/json') return reject(415);
+            let data;
+            try { data = JSON.parse(await body(bodyLimit)); } catch (e) { return reject(e.status ?? 400); }
+            if (!data || Object.keys(data).length !== 1 || typeof data.prompt !== 'string') return reject(400);
+            prompt = data.prompt;
+          } else req.resume();
+        }
+        if (!authenticate()) return reject(401);
+        if (op === 'config') {
+          if (req.method === 'HEAD') return hub.floorConnected?.() ? send(200, {}) : reject(503);
+          res.setTimeout(45000);
+        }
+        const { result, status, detail } = await hub.call('floor.sessionOperation', { op, key: session?.[1], query, prompt });
+        if (!authenticate()) return reject(401);
+        if (status) {
+          if (followup && [502, 504].includes(status)) return send(504, { error: 'Follow-up outcome unknown. Check the transcript before sending again.' });
+          return detail ? send(status, { error: detail }) : reject(status);
+        }
+        return send(followup ? 202 : 200, result);
+      }
       const state = /^\/api\/request-state\/(request-[\w-]+)$/.exec(path);
       const cancellation = /^\/api\/requests\/(request-[\w-]+)\/cancel$/.exec(path);
-      if (req.method === 'GET') {
-        if (path === '/') return send(200, page, html);
-        if (path === '/assets/desk.js') return send(200, script, 'text/javascript; charset=utf-8');
+      if (readMethod) {
         const detail = /^\/api\/requests\/(request-[\w-]+)$/.exec(path);
         const route = state ? 'request-state' : detail ? 'requests' : routes.get(path);
         if (!route) return reject(404);
@@ -91,7 +181,11 @@ export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', public
     }
     void handle().catch(error => { if (!res.headersSent && !res.destroyed) reject(error.status ?? 500); });
   });
-  server.setTimeout(10000, socket => socket.destroy());
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
-  return { host, port: server.address().port, close: () => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }) };
+  server.setTimeout(20000, socket => socket.destroy());
+  try {
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
+  } catch (error) { feed.close(); throw error; }
+  return { host, port: server.address().port, close: () => new Promise(resolve => {
+    feed.close(); server.close(resolve); server.closeAllConnections();
+  }) };
 }

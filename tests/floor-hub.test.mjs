@@ -20,11 +20,11 @@ async function hub(t, options = {}) {
 }
 
 /** A module peer. Its reader is the only consumer of the socket; use serve() for a fake FLOOR. */
-export async function openPeer(t, h, { protocol: offered = protocol, authorization = `Bearer ${key}`, origin } = {}) {
+export async function openPeer(t, h, { protocol: offered = protocol, authorization = `Bearer ${key}`, origin, role = 'floor' } = {}) {
   const headers = {};
   if (authorization !== null) headers.Authorization = authorization;
   if (origin !== undefined) headers.Origin = origin;
-  const ws = new WebSocket(`ws://127.0.0.1:${h.port}/modules/floor`, offered, { headers });
+  const ws = new WebSocket(`ws://127.0.0.1:${h.port}/modules/${role}`, offered, { headers });
   t.after(() => ws.terminate());
   const buffered = [], waiting = [];
   let closed = false;
@@ -55,7 +55,7 @@ async function register(t, h, options) {
   if (peer.refused) throw new Error(`peer was refused with HTTP ${peer.refused}`);
   peer.send({ jsonrpc: '2.0', id: 'module-register', method: 'noc.register' });
   assert.deepEqual(await peer.next(),
-    { jsonrpc: '2.0', id: 'module-register', result: { registered: true } },
+    { jsonrpc: '2.0', id: 'module-register', result: { registered: true, notifications: true } },
     'NOC acknowledges the module protocol before applying operations');
   return peer;
 }
@@ -160,6 +160,42 @@ test('either peer can send while a request is outstanding', async t => {
   floor.release();
   assert.deepEqual(await held, available);
   assert.deepEqual(floor.served, ['floor.status'], 'the outstanding request is answered exactly once');
+});
+
+test('NOC mediates two modules and passes requests, replies and updates while a reply is held', { timeout: 5000 }, async t => {
+  const fixtureKey = '2'.repeat(64);
+  const h = await hub(t, { modules: { fixture: fixtureKey }, routes: [
+    { from: 'floor', to: 'fixture', methods: ['fixture.lookup'], events: ['floor.changed'] },
+    { from: 'fixture', to: 'floor', events: ['fixture.changed'] },
+  ] });
+  assert.deepEqual(await openPeer(t, h, { role: 'fixture' }), { refused: 401 });
+  const other = { role: 'fixture', authorization: `Bearer ${fixtureKey}` };
+  assert.deepEqual(await openPeer(t, h, { ...other, protocol: 'refainery.module.v1' }), { refused: 400 });
+  const floor = await register(t, h), fixture = await register(t, h, other);
+  const send = (peer, data) => peer.send({ jsonrpc: '2.0', ...data });
+  const held = h.status();
+  const pending = await floor.next();
+  assert.equal(pending.method, 'floor.status');
+  send(floor, { id: 'reverse', method: 'noc.call', params: { to: 'fixture', method: 'fixture.lookup', params: { id: 3 } } });
+  const relayed = await fixture.next();
+  assert.equal(relayed.method, 'fixture.lookup');
+  assert.deepEqual(relayed.params, { id: 3 });
+  send(fixture, { id: relayed.id, result: { value: 7 } });
+  assert.deepEqual(await floor.next(), { jsonrpc: '2.0', id: 'reverse', result: { value: 7 } });
+  send(floor, { method: 'noc.publish', params: { to: 'fixture', name: 'floor.changed', data: 1 } });
+  send(fixture, { method: 'noc.publish', params: { to: 'floor', name: 'fixture.changed', data: 2 } });
+  assert.deepEqual(await fixture.next(), { jsonrpc: '2.0', method: 'noc.event', params: { from: 'floor', name: 'floor.changed', data: 1 } });
+  assert.deepEqual(await floor.next(), { jsonrpc: '2.0', method: 'noc.event', params: { from: 'fixture', name: 'fixture.changed', data: 2 } });
+  assert(h.notify('floor', 'noc.changed', 3));
+  assert.deepEqual(await floor.next(), { jsonrpc: '2.0', method: 'noc.event', params: { from: 'noc', name: 'noc.changed', data: 3 } });
+  send(floor, { id: pending.id, result: status });
+  assert.deepEqual(await held, available);
+  send(fixture, { id: 'denied', method: 'noc.call', params: { to: 'floor', method: 'floor.status' } });
+  assert.equal((await fixture.next()).error.data.status, 403);
+  await h.close();
+  assert.equal(await floor.next(), null);
+  assert.equal(await fixture.next(), null);
+  assert.deepEqual(await h.callModule('fixture', 'fixture.lookup'), { status: 503 });
 });
 
 test('NOC drops a peer that breaks the framing or handshake contract', async t => {

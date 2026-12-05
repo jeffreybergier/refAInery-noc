@@ -43,7 +43,11 @@ try {
   });
   close.push(pats.close);
   await pats.refresh();
-  const hub = await listenForFloor({ port, key: await loadKey(path) });
+  const routingFile = process.env.REFAINERY_NOC_MODULE_ROUTES_FILE;
+  const routing = routingFile ? JSON.parse(await readFile(routingFile, 'utf8')) : {};
+  const modules = Object.fromEntries(await Promise.all(Object.entries(routing.moduleKeyFiles ?? {})
+    .map(async ([role, file]) => [role, await loadKey(file)])));
+  const hub = await listenForFloor({ port, key: await loadKey(path), modules, routes: routing.routes });
   close.push(hub.close);
   const web = await listenForWeb({ hub, pats, port: webPort, host, tls, publicOrigin: process.env.REFAINERY_NOC_PUBLIC_ORIGIN });
   close.push(web.close);

@@ -23,7 +23,8 @@ export async function readVaultPats(vault, item, credentialsDirectory) {
 
 export function createPatStore(load, { interval = 10 * 60_000, onError = () => {}, now = Date.now } = {}) {
   let pats = new Set(), pending, stopped = false;
-  const sessions = new Map();
+  const sessions = new Map(), listeners = new Set();
+  const changed = () => { for (const listener of listeners) listener(); };
   function refresh() {
     if (stopped) return Promise.resolve();
     return pending ??= Promise.resolve().then(load).then(values => {
@@ -33,6 +34,7 @@ export function createPatStore(load, { interval = 10 * 60_000, onError = () => {
       for (const [id, session] of sessions) {
         if (!pats.has(session.pat) || session.until <= now()) sessions.delete(id);
       }
+      changed();
     }).catch(() => { if (!stopped) onError(); }).finally(() => { pending = undefined; });
   }
   const timer = setInterval(refresh, interval).unref();
@@ -43,6 +45,7 @@ export function createPatStore(load, { interval = 10 * 60_000, onError = () => {
   }
   return {
     refresh, authenticate,
+    onChange(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     login(value) {
       const pat = authenticate(value);
       if (!pat) return undefined;
@@ -57,6 +60,6 @@ export function createPatStore(load, { interval = 10 * 60_000, onError = () => {
       if (session && session.until > now() && pats.has(session.pat)) return session.pat;
       sessions.delete(key);
     },
-    close() { stopped = true; clearInterval(timer); pats.clear(); sessions.clear(); },
+    close() { stopped = true; clearInterval(timer); pats.clear(); sessions.clear(); changed(); listeners.clear(); },
   };
 }
