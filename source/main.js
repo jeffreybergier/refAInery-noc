@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { listenForFloor } from './floor-hub.js';
 import { listenForControl } from './control.js';
 import { createPatStore, readVaultPats } from './pats.js';
-import { listenForWeb } from './web.js';
+import { listenForWebListeners } from './web.js';
 
 async function loadKey(path) {
   try {
@@ -33,10 +33,14 @@ try {
   const { REFAINERY_OP_VAULT: vault, REFAINERY_OP_ITEM: item, CREDENTIALS_DIRECTORY: credentialDir,
     REFAINERY_NOC_TLS_KEY_FILE: keyFile, REFAINERY_NOC_TLS_CERT_FILE: certFile, XDG_RUNTIME_DIR: runtimeDir } = process.env;
   const webPort = Number(process.env.REFAINERY_NOC_WEB_PORT ?? 8012);
+  const localPort = Number(process.env.REFAINERY_NOC_LOCAL_WEB_PORT ?? 8013);
   const host = process.env.REFAINERY_NOC_WEB_BIND ?? '127.0.0.1';
   const socket = process.env.REFAINERY_NOC_CONTROL_SOCKET ?? (runtimeDir && join(runtimeDir, 'refainery-noc', 'control.sock'));
   if (!vault || !item || !credentialDir || !socket || !Number.isInteger(webPort) || webPort < 1 || webPort > 65535 ||
       Boolean(keyFile) !== Boolean(certFile)) throw new Error('Invalid NOC web, control socket, TLS, or vault configuration.');
+  if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535 || localPort === webPort) {
+    throw new Error('NOC requires a valid local web port distinct from the PAT-protected port.');
+  }
   const tls = keyFile && { key: await readFile(keyFile), cert: await readFile(certFile) };
   const pats = createPatStore(() => readVaultPats(vault, item, credentialDir), {
     onError: () => console.error('refAInery NOC: PAT refresh failed; retaining the last successful snapshot.'),
@@ -49,11 +53,13 @@ try {
     .map(async ([role, file]) => [role, await loadKey(file)])));
   const hub = await listenForFloor({ port, key: await loadKey(path), modules, routes: routing.routes });
   close.push(hub.close);
-  const web = await listenForWeb({ hub, pats, port: webPort, host, tls, publicOrigin: process.env.REFAINERY_NOC_PUBLIC_ORIGIN });
-  close.push(web.close);
+  const listeners = await listenForWebListeners({ hub, pats, port: webPort, localPort, host, tls,
+    publicOrigin: process.env.REFAINERY_NOC_PUBLIC_ORIGIN });
+  close.push(listeners.close);
   const control = await listenForControl({ path: socket, hub, pats });
   close.push(control.close);
-  console.log(`refAInery NOC: internal module listener on 127.0.0.1:${hub.port}; web on ${web.host}:${web.port}`);
+  const { web, local } = listeners;
+  console.log(`refAInery NOC: internal module listener on 127.0.0.1:${hub.port}; PAT web on ${web.host}:${web.port}; local web on ${local.host}:${local.port}`);
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void stop());
 } catch (error) {
   await stop();

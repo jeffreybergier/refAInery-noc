@@ -48,9 +48,16 @@ fixtures and demonstrates real web and CLI submissions without a live provider.
 
 ### Web bind and port
 
-The browser preview defaults to `http://localhost:8012/` (IPv4 loopback). Set
-`REFAINERY_NOC_WEB_PORT` to choose a different port and `REFAINERY_NOC_WEB_BIND`
-to select `localhost` (alias for `127.0.0.1`) or `0.0.0.0`. The example unit reads web settings from
+On the NOC host, open `http://127.0.0.1:8013/goals` for PAT-free local access.
+This HTTP listener is bound only to `127.0.0.1`, trusts local processes rather
+than a specific OS user, and still enforces Host, Origin, and mutation checks.
+`REFAINERY_NOC_LOCAL_WEB_PORT` can change its port; do not expose or proxy it
+through SSH forwarding, Tailscale Serve, or a reverse proxy.
+
+The separate PAT-protected listener defaults to `http://localhost:8012/`
+(IPv4 loopback). It requires a PAT even for clients on the NOC host, as does
+the Unix-socket CLI. Set `REFAINERY_NOC_WEB_PORT` to choose a different port
+and `REFAINERY_NOC_WEB_BIND` to select `localhost` (alias for `127.0.0.1`) or `0.0.0.0`. The example unit reads web settings from
 `~/.config/refainery/noc-web.env` if present; restart NOC after editing it.
 For direct access on all IPv4 interfaces, use a trusted TLS certificate and key:
 

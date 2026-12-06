@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { listenForControl } from '../source/control.js';
 import { createPatStore } from '../source/pats.js';
-import { listenForWeb } from '../source/web.js';
+import { listenForWeb, listenForWebListeners } from '../source/web.js';
 
 const first = `rfn_${'1'.repeat(64)}`, second = `rfn_${'2'.repeat(64)}`;
 const bearer = pat => ({ Authorization: `Bearer ${pat}` });
@@ -187,7 +187,7 @@ test('CLI requires a PAT and refuses unsafe control paths', async t => {
   assert.equal(await readFile(file, 'utf8'), 'do not replace');
 });
 
-test('wildcard web bind serves a TLS-authenticated request on a second IPv4 address', async t => {
+test('PAT-free loopback and PAT-protected network listeners enforce separate access policies', async t => {
   const dir = await sandbox(t);
   const key = join(dir, 'key'), cert = join(dir, 'cert');
   execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-noenc',
@@ -196,22 +196,60 @@ test('wildcard web bind serves a TLS-authenticated request on a second IPv4 addr
   const pats = createPatStore(() => [first]);
   t.after(pats.close);
   await pats.refresh();
-  const hub = { status: () => ({ available: true }) };
+  let cancelled = 0;
+  const hub = { status: () => ({ available: true }), async call(method, params) {
+    if (method === 'floor.sessionSnapshot') return { result: { rows: [], requests: [] } };
+    assert.equal(method, 'floor.cancel');
+    cancelled++;
+    return { result: { requestId: params.requestId, cancellationAccepted: true } };
+  } };
   await assert.rejects(listenForWeb({ hub, pats, port: 0, host: '0.0.0.0' }), /requires TLS/);
   const local = await listenForWeb({ hub, pats, port: 0, host: 'localhost' });
   assert.equal(local.host, '127.0.0.1');
   t.after(local.close);
   await assert.rejects(fetch(`http://127.0.0.2:${local.port}`));
   const origin = 'https://127.0.0.2';
-  const web = await listenForWeb({ hub, pats, port: 0, host: '0.0.0.0', publicOrigin: origin, tls });
-  t.after(web.close);
-  const get = headers => new Promise((resolve, reject) => {
-    request(`${origin}:${web.port}/api/status`, { ca: tls.cert, headers: { Host: '127.0.0.2', ...headers },
+  const listeners = await listenForWebListeners({ hub, pats, port: 0, localPort: 0, host: '0.0.0.0', publicOrigin: origin, tls });
+  t.after(listeners.close);
+  const localURL = `http://127.0.0.1:${listeners.local.port}`;
+  const networkPort = listeners.web.port;
+  const cancelPath = '/api/requests/request-test/cancel', body = JSON.stringify({ operationId: 'local-cancel' });
+  const mutation = { 'Content-Type': 'application/json', 'X-RefAInery-Request': 'cancel' };
+  const network = ({ path = '/api/status', headers, data } = {}) => new Promise((resolve, reject) => {
+    request({ hostname: '127.0.0.2', localAddress: '127.0.0.1', port: networkPort, path,
+      method: data ? 'POST' : 'GET', ca: tls.cert, headers: { Host: '127.0.0.2', ...headers },
       checkServerIdentity: (_host, cert) => checkServerIdentity('127.0.0.2', cert) }, res => {
       res.resume(); res.on('end', () => resolve(res.statusCode));
-    }).on('error', reject).end();
+    }).on('error', reject).end(data);
   });
-  assert.equal(await get(), 401);
-  assert.equal(await get({ ...bearer(first), Host: 'wrong.test' }), 403);
-  assert.equal(await get(bearer(first)), 200);
+  assert.equal(await network(), 401);
+  assert.equal(await network({ headers: { ...bearer(first), Host: 'wrong.test' } }), 403);
+  assert.equal(await network({ headers: bearer(first) }), 200);
+  assert.equal(await network({ path: cancelPath, headers: { ...mutation, Origin: origin }, data: body }), 401);
+  assert.equal(cancelled, 0);
+
+  assert.notEqual(listeners.local.port, networkPort);
+  await assert.rejects(fetch(`http://127.0.0.2:${listeners.local.port}/goals`));
+  assert.equal((await fetch(`${localURL}/goals`)).status, 200);
+  assert.equal((await fetch(`${localURL}/api/status`)).status, 200);
+  const stream = await fetch(`${localURL}/api/pi-sessions/events`);
+  assert.equal(stream.status, 200);
+  const reader = stream.body.getReader();
+  assert.match(Buffer.from((await reader.read()).value).toString(), /event: snapshot/);
+  await reader.cancel();
+  const cancel = (headers = {}) => fetch(localURL + cancelPath, { method: 'POST',
+    headers: { ...mutation, Origin: localURL, ...headers }, body });
+  const wrongHost = await new Promise((resolve, reject) => {
+    httpRequest(localURL + cancelPath, { method: 'POST', headers: { ...mutation, Host: 'wrong.test', Origin: localURL } }, res => {
+      res.resume(); res.on('end', () => resolve(res.statusCode));
+    }).on('error', reject).end(body);
+  });
+  assert.equal(wrongHost, 403);
+  assert.equal((await cancel({ Origin: 'http://wrong.test' })).status, 403);
+  assert.equal((await cancel({ 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+  assert.equal((await cancel({ 'X-RefAInery-Request': 'submit' })).status, 403);
+  assert.equal((await cancel({ 'Content-Type': 'text/plain' })).status, 415);
+  assert.equal(cancelled, 0);
+  assert.equal((await cancel()).status, 202);
+  assert.equal(cancelled, 1);
 });

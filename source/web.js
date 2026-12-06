@@ -23,7 +23,36 @@ const queryKeys = new Map([
   ['detail', ['offset', 'tip', 'tier', 'order', 'errors', 'usage', 'after']], ['statistics/responses', ['offset']],
 ]);
 
-export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, feedOptions }) {
+export async function listenForWeb(options) {
+  const feed = createSessionFeed(options.hub, options.pats, options.feedOptions);
+  try {
+    const web = await listen(options, feed, false);
+    return { ...web, close: () => { feed.close(); return web.close(); } };
+  } catch (error) { feed.close(); throw error; }
+}
+
+export async function listenForWebListeners({ localPort, ...options }) {
+  if (!Number.isInteger(localPort) || localPort < 0 || localPort > 65535 || (localPort !== 0 && localPort === options.port)) {
+    throw new Error('The local NOC listener requires its own port.');
+  }
+  // Both listeners share one feed: FLOOR has a single monitoring switch and
+  // browser and sync clients must observe the same revisions regardless of port.
+  const feed = createSessionFeed(options.hub, options.pats, options.feedOptions);
+  const listeners = [];
+  const close = async () => {
+    feed.close();
+    await Promise.all(listeners.map(listener => listener.close()));
+  };
+  try {
+    const web = await listen(options, feed, false);
+    listeners.push(web);
+    const local = await listen({ hub: options.hub, port: localPort }, feed, true);
+    listeners.push(local);
+    return { web, local, close };
+  } catch (error) { await close(); throw error; }
+}
+
+async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }, feed, localOnly) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
   if (host === 'localhost') host = '127.0.0.1';
@@ -44,7 +73,6 @@ export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', public
   const loginStyle = `${assets.get('/assets/refainery.css').content}\n${loginCss}`;
   const loginHash = createHash('sha256').update(loginStyle).digest('base64');
   const login = loginTemplate.replace('<!--LOGIN_STYLES-->', () => loginStyle);
-  const feed = createSessionFeed(hub, pats, feedOptions);
   const server = (tls ? createSecureServer : createServer)({ ...tls, requestTimeout: 10000, headersTimeout: 5000,
     maxHeaderSize: 8192 }, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -84,15 +112,16 @@ export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', public
       if ([...params].some(([name, value]) => /rfn_[a-f0-9]{64}/i.test(value) || !allowed?.includes(name))) return reject(401);
       if ([...params.keys()].some(name => params.getAll(name).length !== 1)) return reject(400);
       const authority = req.headers.host;
-      const local = authority === `127.0.0.1:${server.address().port}` || authority === `localhost:${server.address().port}`;
+      const local = authority === `127.0.0.1:${server.address().port}` || (!localOnly && authority === `localhost:${server.address().port}`);
       const https = !!origin && authority === origin.host;
       const expected = https ? origin.origin : local && host === '127.0.0.1' ? `${tls ? 'https' : 'http'}://${authority}` : undefined;
       const sameOrigin = expected && req.headers.origin === expected &&
         (!req.headers['sec-fetch-site'] || req.headers['sec-fetch-site'] === 'same-origin');
       const auth = req.headers.authorization;
       const cookie = /(?:^|;\s*)rfn_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
-      const authenticate = () => auth === undefined ? pats.session(cookie) : pats.authenticate(/^Bearer (\S+)$/i.exec(auth)?.[1]);
+      const authenticate = () => localOnly || (auth === undefined ? pats.session(cookie) : pats.authenticate(/^Bearer (\S+)$/i.exec(auth)?.[1]));
       if (path === '/login' && req.method === 'POST') {
+        if (localOnly) return reject(404);
         if (!sameOrigin) return reject(403);
         if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded') return reject(415);
         const fields = new URLSearchParams(await body(1024));
@@ -195,10 +224,8 @@ export async function listenForWeb({ hub, pats, port, host = '127.0.0.1', public
     void handle().catch(error => { if (!res.headersSent && !res.destroyed) reject(error.status ?? 500); });
   });
   server.setTimeout(20000, socket => socket.destroy());
-  try {
-    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
-  } catch (error) { feed.close(); throw error; }
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
   return { host, port: server.address().port, close: () => new Promise(resolve => {
-    feed.close(); server.close(resolve); server.closeAllConnections();
+    server.close(resolve); server.closeAllConnections();
   }) };
 }
