@@ -17,7 +17,7 @@ RuntimeDirectoryMode=0700
 # outside the chezmoi-tracked config tree on purpose: systemd hands the same bytes
 # to both units, so a rotation cannot leave one side holding a stale key.
 Environment=REFAINERY_FLOOR_MODULE_KEY_FILE=%h/.config/secrets/refainery/floor-module.key
-Environment=REFAINERY_NOC_MODULE_PORT=8011
+Environment=REFAINERY_NOC_MODULE_PORT=8001
 
 # 1Password service account token for reading the NOC personal access tokens.
 # Encrypted to this account and TPM2 (systemd-creds encrypt --user --with-key=

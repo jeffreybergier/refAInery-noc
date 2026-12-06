@@ -187,6 +187,33 @@ test('CLI requires a PAT and refuses unsafe control paths', async t => {
   assert.equal(await readFile(file, 'utf8'), 'do not replace');
 });
 
+test('loopback proxy upstream uses the external HTTPS origin and still requires a PAT', async t => {
+  const pats = createPatStore(() => [first]);
+  t.after(pats.close);
+  await pats.refresh();
+  const origin = 'https://noc.example.test';
+  const hub = { status: () => ({ available: true }) };
+  const listeners = await listenForWebListeners({ hub, pats, port: 0, localPort: 0, publicOrigin: origin });
+  t.after(listeners.close);
+  const upstream = `http://127.0.0.1:${listeners.web.port}`;
+  const throughProxy = (path, headers, body) => new Promise((resolve, reject) => {
+    httpRequest(upstream + path, { method: body ? 'POST' : 'GET',
+      headers: { Host: new URL(origin).host, ...headers } }, res => {
+      res.resume();
+      res.on('end', () => resolve(res));
+    }).on('error', reject).end(body);
+  });
+  assert.equal((await throughProxy('/api/status')).statusCode, 401);
+  const loginHeaders = { Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded' };
+  const credentials = new URLSearchParams({ pat: first }).toString();
+  assert.equal((await throughProxy('/login', { ...loginHeaders, Origin: upstream }, credentials)).statusCode, 403);
+  const login = await throughProxy('/login', loginHeaders, credentials);
+  assert.equal(login.statusCode, 303);
+  const [cookie] = login.headers['set-cookie'];
+  assert.match(cookie, /; Secure(?:;|$)/);
+  assert.equal((await throughProxy('/api/status', { Cookie: cookie.split(';')[0] })).statusCode, 200);
+});
+
 test('PAT-free loopback and PAT-protected network listeners enforce separate access policies', async t => {
   const dir = await sandbox(t);
   const key = join(dir, 'key'), cert = join(dir, 'cert');

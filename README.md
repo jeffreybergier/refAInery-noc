@@ -35,7 +35,7 @@ install -d -m 700 ~/.config/secrets/refainery
 systemctl --user enable --now refainery-noc.service
 ```
 
-`REFAINERY_NOC_MODULE_PORT` defaults to `8011` and the listener always binds
+`REFAINERY_NOC_MODULE_PORT` defaults to `8001` and the listener always binds
 `127.0.0.1`. FLOOR reads the same module key file. The key must be a regular file
 owned by the service user with no group or other bits; a symlink is refused.
 
@@ -48,7 +48,7 @@ fixtures and demonstrates real web and CLI submissions without a live provider.
 
 ### Web bind and port
 
-On the NOC host, open `http://127.0.0.1:8013/goals` for PAT-free local access.
+On the NOC host, open `http://127.0.0.1:8000/goals` for PAT-free local access.
 This HTTP listener is bound only to `127.0.0.1`, trusts local processes rather
 than a specific OS user, and still enforces Host, Origin, and mutation checks.
 `REFAINERY_NOC_LOCAL_WEB_PORT` can change its port; do not expose or proxy it
@@ -70,9 +70,22 @@ REFAINERY_NOC_TLS_KEY_FILE=/absolute/path/to/privkey.pem
 ```
 
 The HTTPS origin must match the browser URL (including a non-default port).
-For an HTTPS reverse proxy on the same machine, leave the bind at loopback,
-set `REFAINERY_NOC_PUBLIC_ORIGIN` to the external origin, and preserve the
-external `Host`. The internal module listener never changes its loopback bind.
+For production Tailscale Serve, use the PAT-protected backend on loopback and
+let Tailscale terminate HTTPS. In the systemd web environment, set:
+
+```ini
+REFAINERY_NOC_WEB_BIND=127.0.0.1
+REFAINERY_NOC_WEB_PORT=8012
+REFAINERY_NOC_LOCAL_WEB_PORT=8000
+REFAINERY_NOC_PUBLIC_ORIGIN=https://noc.example.ts.net
+```
+
+Replace the hostname with the host's tailnet DNS name and leave NOC's TLS key
+and certificate unset for this HTTP upstream. Configure Tailscale Serve (not
+Funnel) with `tailscale serve --bg --https=443 http://127.0.0.1:8012`.
+Preserve the public `Host`; never proxy the PAT-free port. FLOOR connects to
+the authenticated module hub on `127.0.0.1:8001`. Reserve `8002` and up for
+additional private module-specific listeners.
 
 ### CLI preview
 

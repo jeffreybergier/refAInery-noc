@@ -26,20 +26,20 @@ async function stop() { await Promise.allSettled(close.map(fn => fn())); }
 
 try {
   const path = process.env.REFAINERY_FLOOR_MODULE_KEY_FILE;
-  const port = Number(process.env.REFAINERY_NOC_MODULE_PORT ?? 8011);
+  const port = Number(process.env.REFAINERY_NOC_MODULE_PORT ?? 8001);
   if (!path || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('NOC requires a FLOOR module key file and a valid module port.');
   }
   const { REFAINERY_OP_VAULT: vault, REFAINERY_OP_ITEM: item, CREDENTIALS_DIRECTORY: credentialDir,
     REFAINERY_NOC_TLS_KEY_FILE: keyFile, REFAINERY_NOC_TLS_CERT_FILE: certFile, XDG_RUNTIME_DIR: runtimeDir } = process.env;
   const webPort = Number(process.env.REFAINERY_NOC_WEB_PORT ?? 8012);
-  const localPort = Number(process.env.REFAINERY_NOC_LOCAL_WEB_PORT ?? 8013);
+  const localPort = Number(process.env.REFAINERY_NOC_LOCAL_WEB_PORT ?? 8000);
   const host = process.env.REFAINERY_NOC_WEB_BIND ?? '127.0.0.1';
   const socket = process.env.REFAINERY_NOC_CONTROL_SOCKET ?? (runtimeDir && join(runtimeDir, 'refainery-noc', 'control.sock'));
   if (!vault || !item || !credentialDir || !socket || !Number.isInteger(webPort) || webPort < 1 || webPort > 65535 ||
       Boolean(keyFile) !== Boolean(certFile)) throw new Error('Invalid NOC web, control socket, TLS, or vault configuration.');
-  if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535 || localPort === webPort) {
-    throw new Error('NOC requires a valid local web port distinct from the PAT-protected port.');
+  if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535 || new Set([localPort, webPort, port]).size !== 3) {
+    throw new Error('NOC requires distinct valid ports for the local web, PAT-protected web, and module listeners.');
   }
   const tls = keyFile && { key: await readFile(keyFile), cert: await readFile(certFile) };
   const pats = createPatStore(() => readVaultPats(vault, item, credentialDir), {
