@@ -37,6 +37,12 @@ const boundText = row => {
   return parts.join(' · ');
 };
 // @relation(RF-SW-FLOOR-177, scope=range_end)
+const recoveryText = ({ status, piAbortRecovery: recovery }) => {
+  if (recovery?.reason !== 'unexpected-pi-abort') return '';
+  const agents = recovery.agents.join(', ');
+  return status === 'interrupted' ? `Pi abort recovery did not complete (${agents}); see the transcript for last progress.`
+    : `Recovering (${recovery.attempt}/${recovery.limit}) after an unexpected Pi abort (${agents}).`;
+};
 const pendingKey = 'refainery.noc.pending.v2';
 const watchKey = 'refainery.noc.watching';
 const labels = { submit: ['Retry same goal', 'Goal accepted'], cancel: ['Retry cancellation', 'Cancellation accepted'],
@@ -103,7 +109,7 @@ async function refresh() {
           // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
           const bound = boundText(watched);
           requestState.textContent = `${tracked}: ${status}${cancelRequested && status !== 'cancelled' ? ' (cancellation requested)' : ''}` +
-            (bound ? ` · ${bound}` : '');
+            [bound, recoveryText(watched)].filter(Boolean).map(text => ` · ${text}`).join('');
           deliveries(steeringState, steering);
         }
       } else requestState.textContent = `${tracked}: ${state.status === 404 ? 'not found' : 'state unavailable'}`;
@@ -134,7 +140,7 @@ async function refresh() {
       // @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation)
       const bound = document.createElement('div');
       bound.className = 'small text-body-secondary';
-      bound.textContent = boundText(row);
+      bound.textContent = [boundText(row), recoveryText(row)].filter(Boolean).join(' · ');
       // @relation(RF-SW-FLOOR-177, scope=range_end)
       const actions = document.createElement('div');
       actions.className = 'd-flex flex-wrap gap-2';
