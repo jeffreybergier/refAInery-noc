@@ -69,11 +69,22 @@
           <button class="btn btn-submit" disabled>Submit goal</button>
           <p id="receipt" role="status" class="mb-0 mt-2 text-break"></p>
           <p id="request-state" role="status" class="mb-0 text-body-secondary text-break"></p>
+          <div id="steering-state" class="mt-2 small"></div>
         </form>
         <section aria-labelledby="active-title">
           <h3 id="active-title" class="h5 mt-4">Active goals</h3>
           <ul id="requests" class="list-group"></ul>
         </section>
+        <dialog id="steer-dialog" class="border rounded-3 p-3 bg-body text-body" aria-labelledby="steer-title">
+          <form id="steer-form" method="dialog">
+            <h3 id="steer-title" class="h5">Steer managed job</h3>
+            <p id="steer-target" class="text-break"></p>
+            <label for="steer-message" class="form-label">Instruction for the root and its unfinished subagents</label>
+            <textarea id="steer-message" class="form-control mb-3" rows="4" maxlength="4096" required></textarea>
+            <button type="submit" class="btn btn-submit">Send instruction</button>
+            <button type="button" id="steer-dismiss" class="btn btn-outline-secondary">Dismiss</button>
+          </form>
+        </dialog>
       </section>
       <section id="session-panel" aria-label="Session list">
         <div class="session-toolbar border rounded-3 p-3 mb-3">

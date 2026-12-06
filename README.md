@@ -10,8 +10,12 @@ for `RF-SYS-044`..`RF-SYS-051` and `RF-SYS-071`.
 ## What exists today
 
 After PAT sign-in, NOC opens the session browser (`/`, also at `/sessions`).
-The Goal Desk is the first tab there and handles durable goal submission and
-cancellation; the legacy `/goals` URL redirects to `/`.
+The Goal Desk is the first tab there and handles durable goal submission,
+cancellation, and steering; the legacy `/goals` URL redirects to `/`.
+**Steer** directs the root and unfinished subagents assigned at that moment.
+**Wrap up** lets running tools finish, skips unstarted subagents, and asks the
+root to submit early. The Desk shows delivery per agent; acceptance is not
+delivery or a completed goal.
 The session browser preserves native
 session branches, transcript filters and paging, inline Pi images, statistics,
 read receipts, live updates, ordinary-session follow-ups, and read-only Settings.
@@ -134,9 +138,10 @@ absence from it does not mean the command was rejected.
 | NOC → FLOOR | `floor.status` | Authoritative `{ enabled, busy, halted }` for the running coordinator. |
 | NOC → FLOOR | `floor.roots` | `{ defaultRoot, roots }`, containing only eligible root IDs. |
 | NOC → FLOOR | `floor.requests` | Optional `{ id }`; returns active summaries with normalized, truncated titles, never full goal text. |
-| NOC → FLOOR | `floor.requestState` | `{ id }`; returns `{ id, status, runId, cancelRequested }` for an active or terminal request, or 404 if FLOOR is available and the ID does not exist. |
+| NOC → FLOOR | `floor.requestState` | `{ id }`; returns status for an active or terminal request, or 404 for an unknown ID. Both request views include `canSteer`, `canWrapUp`, and `steering` (per-operation target IDs, titles, and delivery states, without message text). |
 | NOC → FLOOR | `floor.submit` | `{ goal, root?, priority?, operationId, source }` → `{ requestId, runId: null, status: "queued" }`. `source` is set by NOC (`web` or `cli`). |
 | NOC → FLOOR | `floor.cancel` | `{ requestId, operationId }` → `{ requestId, cancellationAccepted: true }`. This records the cancellation intent; it does not assert the request stopped. |
+| NOC → FLOOR | `floor.steer` | `{ requestId, operationId, kind, message? }` → `{ requestId, operationId, kind, steeringAccepted: true }`. `kind` is `steer` (1–4096 characters, not all whitespace) or `wrap-up` (no message). Retry uncertain outcomes with identical input and operation ID. |
 | NOC → FLOOR | `floor.sessionSnapshot` | No params. Returns `{ rows: [{ session, revision }], requests }` for the current session and active-goal projections. The revision is opaque and changes when the transcript, read receipt, or related job/follow-up/rollup state changes. |
 | NOC → FLOOR | `floor.sessionMonitor` | Boolean: start or stop FLOOR's session-directory watcher. FLOOR also tears the watcher down when NOC disconnects. |
 | NOC → FLOOR | `floor.sessionOperation` | `{ op, key?, query?, prompt? }`; `op` is `detail`, `statistics`, `responses`, `read`, `prompt`, or `config`. `read` without a key marks all; `prompt` returns `{ accepted: true }` after Pi starts, not a durable receipt. `query` supplies the validated branch/filter/page options or config refresh flag. |

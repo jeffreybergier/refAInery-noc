@@ -7,26 +7,55 @@ const requests = document.querySelector('#requests');
 const receipt = document.querySelector('#receipt');
 const statusLine = document.querySelector('#status');
 const requestState = document.querySelector('#request-state');
+const steeringState = document.querySelector('#steering-state');
+const dialog = document.querySelector('#steer-dialog');
+const steerMessage = document.querySelector('#steer-message');
 const pendingKey = 'refainery.noc.pending.v2';
-let pending, watching, sending = false, ready = false, refreshing = false;
-try { pending = JSON.parse(sessionStorage.getItem(pendingKey)) ?? undefined; } catch { /* No recoverable pending command. */ }
+const watchKey = 'refainery.noc.watching';
+const labels = { submit: ['Retry same goal', 'Goal accepted'], cancel: ['Retry cancellation', 'Cancellation accepted'],
+  steer: ['Retry steering', 'Steering accepted'], 'wrap-up': ['Retry Wrap up', 'Wrap up accepted'] };
+let pending, watching, steeringTarget, sending = false, ready = false, refreshing = false, refreshAgain = false;
+try {
+  pending = JSON.parse(sessionStorage.getItem(pendingKey)) ?? undefined;
+  const saved = sessionStorage.getItem(watchKey);
+  if (/^request-[\w-]+$/.test(saved ?? '')) watching = saved;
+} catch { /* No recoverable pending command. */ }
 if (pending) {
   if (pending.type === 'submit') {
     form.elements.goal.value = pending.body.goal;
     form.elements.priority.value = pending.body.priority;
   }
-  receipt.textContent = `No confirmed outcome. Retry the saved ${pending.type === 'cancel' ? 'cancellation' : 'submission'}. Operation: ${pending.body.operationId}`;
+  receipt.textContent = `No confirmed outcome. ${labels[pending.type][0]} using operation ${pending.body.operationId}.`;
 }
 
 function controls() {
   for (const field of [root, form.elements.priority, form.elements.goal]) field.disabled = !!pending;
-  button.textContent = pending ? pending.type === 'cancel' ? 'Retry cancellation' : 'Retry same goal' : 'Submit goal';
+  button.textContent = pending ? labels[pending.type][0] : 'Submit goal';
+  button.formNoValidate = !!pending;
   button.disabled = sending || (!pending && !ready);
-  for (const cancel of requests.querySelectorAll('button')) cancel.disabled = !!pending || sending;
+  for (const action of requests.querySelectorAll('button')) action.disabled = !!pending || sending;
+}
+
+function watch(id) {
+  watching = id;
+  try { sessionStorage.setItem(watchKey, id); } catch { /* Tracking still works in this page. */ }
+  requestState.textContent = `${id}: checking state…`;
+  steeringState.replaceChildren();
+}
+
+function deliveries(container, operations = []) {
+  container.replaceChildren(...operations.map(operation => {
+    const line = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = `${operation.kind === 'wrap-up' ? 'Wrap up' : 'Steering'}: `;
+    line.append(title, operation.targets.map(agent => `${agent.title} (${agent.id}): ${agent.skipped && agent.state !== 'delivered'
+      ? 'skipped before start' : agent.state.replaceAll('-', ' ')}`).join(' · '));
+    return line;
+  }));
 }
 
 async function refresh() {
-  if (refreshing) return;
+  if (refreshing) { refreshAgain = true; return; }
   refreshing = true;
   const tracked = watching;
   try {
@@ -36,8 +65,11 @@ async function refresh() {
     if ([health, roots, goals, state].some(response => response?.status === 401)) { location.reload(); return; }
     if (tracked && watching === tracked) {
       if (state.ok) {
-        const { status, cancelRequested } = await state.json();
-        requestState.textContent = `${tracked}: ${status}${cancelRequested && status !== 'cancelled' ? ' (cancellation requested)' : ''}`;
+        const { status, cancelRequested, steering } = await state.json();
+        if (watching === tracked) {
+          requestState.textContent = `${tracked}: ${status}${cancelRequested && status !== 'cancelled' ? ' (cancellation requested)' : ''}`;
+          deliveries(steeringState, steering);
+        }
       } else requestState.textContent = `${tracked}: ${state.status === 404 ? 'not found' : 'state unavailable'}`;
     }
     if (!health.ok) throw new Error();
@@ -57,19 +89,43 @@ async function refresh() {
     root.value = options.includes(selected) ? selected : catalog.defaultRoot;
     requests.replaceChildren(...active.map(row => {
       const li = document.createElement('li');
-      li.className = 'list-group-item d-flex align-items-start justify-content-between gap-3';
+      li.className = 'list-group-item';
+      const header = document.createElement('div');
+      header.className = 'd-flex flex-wrap align-items-start justify-content-between gap-2';
       const label = document.createElement('span');
       label.className = 'text-break';
       label.textContent = `${row.status}: ${row.title} (${row.id})`;
-      li.append(label);
-      const cancel = document.createElement('button');
-      cancel.type = 'button';
-      cancel.className = 'btn btn-sm btn-outline-danger';
-      cancel.textContent = 'Cancel';
-      cancel.addEventListener('click', () => {
-        if (!pending && !sending) void command({ type: 'cancel', id: row.id });
+      const actions = document.createElement('div');
+      actions.className = 'd-flex flex-wrap gap-2';
+      const action = (label, style, run) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `btn btn-sm ${style}`;
+        button.textContent = label;
+        button.setAttribute('aria-label', `${label}: ${row.title}`);
+        button.addEventListener('click', () => { if (!pending && !sending) run(button); });
+        actions.append(button);
+      };
+      if (row.canSteer) action('Steer', 'btn-outline-primary', button => {
+        steeringTarget = row.id;
+        steerMessage.value = '';
+        document.querySelector('#steer-target').textContent = row.title;
+        dialog.showModal();
+        dialog.addEventListener('close', () => {
+          (button.isConnected ? button : form.querySelector('button')).focus();
+        }, { once: true });
       });
-      li.append(cancel);
+      if (row.canWrapUp) action('Wrap up', 'btn-outline-warning', () => {
+        if (window.confirm('Ask this job to submit early? Running tools can finish, but unstarted subagents will be skipped.')) {
+          void command({ type: 'wrap-up', id: row.id });
+        }
+      });
+      action('Cancel', 'btn-outline-danger', () => void command({ type: 'cancel', id: row.id }));
+      header.append(label, actions);
+      const progress = document.createElement('div');
+      progress.className = 'small text-break';
+      deliveries(progress, row.steering);
+      li.append(header, progress);
       return li;
     }));
     if (!active.length) requests.textContent = 'No active goals.';
@@ -79,7 +135,11 @@ async function refresh() {
     requests.textContent = 'Active goals unavailable.';
     if (tracked && watching === tracked) requestState.textContent = `${tracked}: state unavailable`;
     ready = false;
-  } finally { refreshing = false; controls(); }
+  } finally {
+    refreshing = false;
+    controls();
+    if (refreshAgain) { refreshAgain = false; void refresh(); }
+  }
 }
 
 async function command(next) {
@@ -94,15 +154,17 @@ async function command(next) {
   sending = true;
   controls();
   try {
-    const response = await fetch(type === 'cancel' ? `/api/requests/${id}/cancel` : '/api/requests', { method: 'POST',
+    const response = await fetch(type === 'submit' ? '/api/requests' : `/api/requests/${id}/${type}`, { method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-refAInery-Request': type }, body: JSON.stringify(body) });
+    if (response.status === 401) { location.reload(); return; }
     const data = await response.json();
-    if (response.ok && data.requestId && (type === 'submit' || data.cancellationAccepted === true)) {
+    const accepted = type === 'submit' || (type === 'cancel' ? data.cancellationAccepted === true
+      : data.steeringAccepted === true && data.operationId === body.operationId && data.kind === type);
+    if (response.ok && data.requestId && (type === 'submit' || data.requestId === id) && accepted) {
       sessionStorage.removeItem(pendingKey);
       pending = undefined;
-      watching = data.requestId;
-      requestState.textContent = `${watching}: checking state…`;
-      receipt.textContent = `${type === 'cancel' ? 'Cancellation accepted' : 'Goal accepted'}: ${data.requestId}`;
+      watch(data.requestId);
+      receipt.textContent = `${labels[type][1]}: ${data.requestId}`;
       if (type === 'submit') form.elements.goal.value = '';
     } else if ([400, 404, 409].includes(response.status)) {
       sessionStorage.removeItem(pendingKey);
@@ -112,6 +174,15 @@ async function command(next) {
   } catch { receipt.textContent = `Command outcome unknown. Retry the saved command. Operation: ${body.operationId}`; }
   finally { sending = false; controls(); void refresh(); }
 }
+
+document.querySelector('#steer-dismiss').addEventListener('click', () => dialog.close());
+document.querySelector('#steer-form').addEventListener('submit', event => {
+  event.preventDefault();
+  if (pending || sending || !steerMessage.value.trim()) return;
+  const message = steerMessage.value;
+  dialog.close();
+  void command({ type: 'steer', id: steeringTarget, body: { message } });
+});
 
 form.addEventListener('submit', event => {
   event.preventDefault();

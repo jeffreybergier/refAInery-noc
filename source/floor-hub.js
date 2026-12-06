@@ -9,6 +9,8 @@ const validReceipt = {
     result.runId === null && result.status === 'queued',
   'floor.cancel': (result, params) => typeof result?.requestId === 'string' && result.requestId === params?.requestId &&
     result.cancellationAccepted === true,
+  'floor.steer': (result, params) => result?.steeringAccepted === true && result.requestId === params?.requestId &&
+    result.operationId === params?.operationId && result.kind === params?.kind,
 };
 const unavailable = () => ({ available: false });
 const error = (code, message, status) => ({ error: { code, message, ...(status && { data: { status } }) } });

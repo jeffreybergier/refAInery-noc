@@ -150,6 +150,38 @@ test('web cancellation is PAT-gated and requires same-origin JSON and an operati
   assert.deepEqual(calls, [['floor.cancel', { requestId: 'request-test', operationId: 'cancel-1' }]]);
 });
 
+test('steering and wrap-up are protected mutations with bounded input', async t => {
+  const pats = createPatStore(() => [first]);
+  t.after(pats.close);
+  await pats.refresh();
+  const forwarded = [];
+  const web = await listenForWeb({ pats, port: 0, hub: { call(method, payload) {
+    forwarded.push([method, payload]);
+    return { result: { ...payload, steeringAccepted: true } };
+  } } });
+  t.after(web.close);
+  const base = `http://127.0.0.1:${web.port}`;
+  const send = (action, body, overrides) => fetch(`${base}/api/requests/request-test/${action}`, {
+    method: 'POST', headers: { ...bearer(first), Origin: base, 'Content-Type': 'application/json',
+      'X-RefAInery-Request': action, ...overrides }, body: JSON.stringify(body),
+  });
+  const input = { operationId: 'change', message: '  Change direction.  ' };
+  assert.equal((await send('steer', input, { Authorization: '' })).status, 401);
+  assert.equal((await send('steer', input, { Origin: 'http://elsewhere.test' })).status, 403);
+  assert.equal((await send('wrap-up', { operationId: 'wrap' }, { 'X-RefAInery-Request': 'steer' })).status, 403);
+  for (const message of [undefined, '', '  ', 'x'.repeat(4097)]) {
+    assert.equal((await send('steer', { ...input, message })).status, 400);
+  }
+  assert.equal((await send('wrap-up', input)).status, 400);
+  assert.equal(forwarded.length, 0);
+  assert.equal((await send('steer', input)).status, 202);
+  assert.equal((await send('wrap-up', { operationId: 'wrap' })).status, 202);
+  assert.deepEqual(forwarded, [
+    ['floor.steer', { requestId: 'request-test', kind: 'steer', ...input }],
+    ['floor.steer', { requestId: 'request-test', kind: 'wrap-up', operationId: 'wrap', message: undefined }],
+  ]);
+});
+
 test('CLI requires a PAT and refuses unsafe control paths', async t => {
   const dir = await sandbox(t), path = join(dir, 'private', 'control.sock');
   const pats = createPatStore(() => [first]);

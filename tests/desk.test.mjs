@@ -8,32 +8,39 @@ import test from 'node:test';
 const script = await readFile(new URL('../source/public/desk.js', import.meta.url), 'utf8');
 
 function loadDesk(storage, post) {
-  const element = () => ({ value: '', children: [], addEventListener(name, callback) { this[name] = callback; },
-    append(node) { this.children.push(node); }, replaceChildren(...nodes) { this.children = nodes; },
-    querySelectorAll() { return this.children.flatMap(node => node.children); } });
+  const element = () => ({ value: '', children: [], addEventListener(name, callback) { this[name === 'close' ? 'closeCallback' : name] = callback; },
+    append(...nodes) { this.children.push(...nodes); }, replaceChildren(...nodes) { this.children = nodes; },
+    querySelectorAll() { return this.children.flatMap(node => node?.type === 'button' ? [node] : node?.querySelectorAll?.() ?? []); },
+    showModal() { this.open = true; }, close() { this.open = false; this['closeCallback']?.(); }, focus() {}, setAttribute() {} });
   const form = element(), requests = element(), receipt = element();
   const button = element();
   form.querySelector = () => button;
   form.elements = { goal: element(), root: element(), priority: { value: 'background' } };
-  const dom = { '#intake': form, '#requests': requests, '#receipt': receipt, '#status': element(), '#request-state': element() };
+  const dom = { '#intake': form, '#requests': requests, '#receipt': receipt, '#status': element(), '#request-state': element(),
+    '#steering-state': element(), '#steer-dialog': element(), '#steer-target': element(), '#steer-message': element(),
+    '#steer-dismiss': element(), '#steer-form': element() };
   const response = body => ({ ok: true, status: 200, json: async () => body });
   const fetch = async (path, options) => {
     if (options?.method === 'POST') {
-      assert.equal(storage.size, 1, 'the command is saved before network dispatch');
+      assert.ok(storage.has('refainery.noc.pending.v2'), 'the command is saved before network dispatch');
       return post(path, structuredClone(options));
     }
     if (path === '/api/status') return response({ enabled: true });
     if (path === '/api/roots') return response({ defaultRoot: 'root', roots: ['root'] });
-    if (path === '/api/requests') return response([{ id: 'request-live', status: 'running', title: 'Running' }]);
-    return response({ status: 'cancelled' });
+    if (path === '/api/requests') return response([{ id: 'request-live', status: 'running', title: 'Running', canSteer: true, canWrapUp: true }]);
+    return response({ status: 'running', steering: [{ kind: 'wrap-up', targets: [{ id: 'agent-002', title: 'Child',
+      state: 'not-delivered', skipped: true }] }] });
   };
   runInNewContext(script, { document: { querySelector: id => dom[id], createElement: element }, crypto: { randomUUID },
     sessionStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value),
-      removeItem: key => storage.delete(key) }, fetch, setInterval() {}, Option: function (text, value) { Object.assign(this, { text, value }); } });
-  return { form, requests, button, receipt, submit: () => form.submit({ preventDefault() {} }) };
+      removeItem: key => storage.delete(key) }, fetch, window: { confirm: () => true },
+    setInterval() {}, Option: function (text, value) { Object.assign(this, { text, value }); } });
+  return { form, button, receipt, dom, action: title => requests.querySelectorAll().find(control => control.textContent === title).click(),
+    submit: () => form.submit({ preventDefault() {} }) };
 }
 
-for (const type of ['submit', 'cancel']) {
+for (const [type, action, retry] of [['submit', null, 'Retry same goal'], ['cancel', 'Cancel', 'Retry cancellation'],
+  ['steer', 'Steer', 'Retry steering'], ['wrap-up', 'Wrap up', 'Retry Wrap up']]) {
   test(`browser ${type} retries the exact saved command after reload`, async () => {
     const storage = new Map(), attempts = [];
     const first = loadDesk(storage, (path, options) => {
@@ -44,24 +51,35 @@ for (const type of ['submit', 'cancel']) {
     if (type === 'submit') {
       first.form.elements.goal.value = '  Exact goal\n🎯  ';
       first.submit();
-    } else first.requests.children[0].children.find(control => control.type === 'button').click();
+    } else {
+      first.action(action);
+      if (type === 'steer') {
+        assert.equal(first.dom['#steer-dialog'].open, true);
+        first.dom['#steer-message'].value = '  Change plan\n🎯  ';
+        first.dom['#steer-form'].submit({ preventDefault() {} });
+      }
+    }
     await setImmediate();
     assert.match(first.receipt.textContent, /outcome unknown/);
     assert.equal(attempts.length, 1);
     const payload = JSON.parse(attempts[0].body);
     assert.ok(payload.operationId);
     if (type === 'submit') assert.equal(payload.goal, '  Exact goal\n🎯  ');
-    else assert.equal(attempts[0].path, '/api/requests/request-live/cancel');
+    else assert.equal(attempts[0].path, `/api/requests/request-live/${type}`);
+    if (type === 'steer') assert.equal(payload.message, '  Change plan\n🎯  ');
 
     const reloaded = loadDesk(storage, (path, options) => {
       attempts.push({ path, ...options });
-      return { ok: true, status: 202, json: async () => ({ requestId: 'request-live', cancellationAccepted: true }) };
+      return { ok: true, status: 202, json: async () => ({ requestId: 'request-live', cancellationAccepted: true,
+        steeringAccepted: true, kind: type, operationId: payload.operationId }) };
     });
-    assert.equal(reloaded.button.textContent, type === 'submit' ? 'Retry same goal' : 'Retry cancellation');
+    assert.equal(reloaded.button.textContent, retry);
     reloaded.submit();
     await setImmediate();
     assert.deepEqual(attempts, [attempts[0], attempts[0]]);
     assert.match(reloaded.receipt.textContent, /accepted: request-live/);
-    assert.equal(storage.size, 0);
+    assert.equal(storage.has('refainery.noc.pending.v2'), false);
+    assert.equal(storage.get('refainery.noc.watching'), 'request-live');
+    assert.match(reloaded.dom['#steering-state'].children[0].children[1], /Child .*skipped before start/);
   });
 }

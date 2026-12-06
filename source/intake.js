@@ -24,6 +24,12 @@ export async function intake(hub, type, params, source) {
     if (!requestId(params?.id) || !operationKey(params?.operationId)) return failure(400);
     method = 'floor.cancel';
     payload = { requestId: params.id, operationId: params.operationId };
+  } else if (type === 'steer' || type === 'wrap-up') {
+    const { id, operationId, message } = params ?? {};
+    if (!requestId(id) || !operationKey(operationId) || (type === 'steer'
+      ? typeof message !== 'string' || !message.trim() || message.length > 4096 : message !== undefined)) return failure(400);
+    method = 'floor.steer';
+    payload = { requestId: id, operationId, kind: type, message };
   } else if (type === 'submit') {
     const { goal, root, priority, operationId } = params ?? {};
     if (typeof goal !== 'string' || !goal.trim() || goal.length > 65536 ||
@@ -33,7 +39,7 @@ export async function intake(hub, type, params, source) {
     method = 'floor.submit';
     payload = { goal, root, priority, operationId, source };
   } else return failure(400);
-  const durable = type === 'submit' || type === 'cancel';
+  const durable = ['submit', 'cancel', 'steer', 'wrap-up'].includes(type);
   try {
     const { status, result } = await hub.call(method, payload);
     return status ? failure(status) : { status: durable ? 202 : 200, body: result };

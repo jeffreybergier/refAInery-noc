@@ -202,7 +202,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         return send(followup ? 202 : 200, result);
       }
       const state = /^\/api\/request-state\/(request-[\w-]+)$/.exec(path);
-      const cancellation = /^\/api\/requests\/(request-[\w-]+)\/cancel$/.exec(path);
+      const action = /^\/api\/requests\/(request-[\w-]+)\/(cancel|steer|wrap-up)$/.exec(path);
       if (readMethod) {
         const detail = /^\/api\/requests\/(request-[\w-]+)$/.exec(path);
         const route = state ? 'request-state' : detail ? 'requests' : routes.get(path);
@@ -210,8 +210,8 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         const result = await intake(hub, route, { id: state?.[1] ?? detail?.[1] }, 'web');
         return send(result.status, detail && result.status === 200 ? result.body[0] : result.body);
       }
-      if ((path === '/api/requests' || cancellation) && req.method === 'POST') {
-        const type = cancellation ? 'cancel' : 'submit';
+      if ((path === '/api/requests' || action) && req.method === 'POST') {
+        const type = action?.[2] ?? 'submit';
         if (!sameOrigin || req.headers['x-refainery-request'] !== type) return reject(403);
         if (req.headers['content-type'] !== 'application/json') return reject(415);
         let params;
@@ -219,7 +219,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         catch (error) { return reject(error.status ?? 400); }
         // A PAT may have been revoked while the body was arriving.
         if (!authenticate()) return reject(401);
-        const result = await intake(hub, type, cancellation ? { id: cancellation[1], operationId: params?.operationId } : params, 'web');
+        const result = await intake(hub, type, action ? { ...params, id: action[1] } : params, 'web');
         return send(result.status, result.body);
       }
       reject(404);
