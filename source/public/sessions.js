@@ -17,7 +17,12 @@ const scopeButtons = [...document.querySelectorAll('[data-scope]')];
 const deskButton = document.querySelector('[data-view="desk"]');
 const deskPanel = byId('goal-desk'), sessionPanel = byId('session-panel');
 let scope = 'managed', deskOpen = false;
-try {
+const tabPattern = /^(desk|managed|pi|all)$/;
+const tabParam = new URLSearchParams(location.search).get('tab');
+if (tabPattern.test(tabParam ?? '')) {
+  deskOpen = tabParam === 'desk';
+  if (!deskOpen) scope = tabParam;
+} else try {
   const saved = localStorage.getItem('refainery-session-scope');
   if (scopeButtons.some(button => button.dataset.scope === saved)) scope = saved;
   deskOpen = localStorage.getItem('refainery-session-view') === 'desk';
@@ -33,11 +38,20 @@ function showView(desk) {
   try { localStorage.setItem('refainery-session-view', desk ? 'desk' : 'sessions'); } catch { /* Still switch the current view. */ }
 }
 showView(deskOpen);
-deskButton.addEventListener('click', () => showView(true));
+const rememberTab = tab => {
+  const url = new URL(location.href);
+  url.searchParams.set('tab', tab);
+  history.replaceState(history.state, '', url);
+};
+deskButton.addEventListener('click', () => {
+  showView(true);
+  rememberTab('desk');
+});
 for (const button of scopeButtons) button.addEventListener('click', () => {
   scope = button.dataset.scope;
   showView(false);
   try { localStorage.setItem('refainery-session-scope', scope); } catch { /* Still switch the current view. */ }
+  rememberTab(scope);
   renderList();
 });
 

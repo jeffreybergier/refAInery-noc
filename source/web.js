@@ -19,6 +19,7 @@ const files = [
 ];
 const sessionRoute = /^\/api\/pi-sessions\/([a-f0-9]{64})(?:\/(statistics(?:\/responses)?|read|prompt))?$/;
 const queryKeys = new Map([
+  ['/', ['tab']], ['/sessions', ['tab']],
   ['/api/config', ['refresh']], ['/api/pi-sessions/events', ['key']], ['/api/sync', ['cursor']],
   ['detail', ['offset', 'tip', 'tier', 'order', 'errors', 'usage', 'after']], ['statistics/responses', ['offset']],
 ]);

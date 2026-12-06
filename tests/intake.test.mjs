@@ -86,6 +86,10 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
   assert.equal(desk.status, 303);
   assert.equal(desk.headers.get('location'), '/');
   assert.equal((await fetch(base + '/goals', { headers })).url, `${base}/`);
+  assert.equal((await fetch(`${base}/?tab=desk`, { headers })).status, 200, 'the tab parameter is allowed on pages');
+  assert.equal((await fetch(`${base}/sessions?tab=desk`, { headers })).status, 200);
+  assert.equal((await fetch(`${base}/?tab=desk&tab=pi`, { headers })).status, 400);
+  assert.equal((await fetch(`${base}/?tab=${'x'.repeat(200)}`, { headers })).status, 200, 'unknown values are still the plain page');
   assert.equal((await fetch(base + '/assets/desk.js', { headers })).status, 200);
   assert.equal((await fetch(base + '/api/status', { headers })).status, 503);
   const mutation = { ...headers, Origin: base, 'Content-Type': 'application/json', 'X-Refainery-Request': 'submit' };
