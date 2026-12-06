@@ -7,7 +7,7 @@ import test from 'node:test';
 
 const script = await readFile(new URL('../source/public/desk.js', import.meta.url), 'utf8');
 
-function loadDesk(storage, post) {
+function loadDesk(storage, post, { active, watched } = {}) {
   const element = () => ({ value: '', children: [], addEventListener(name, callback) { this[name === 'close' ? 'closeCallback' : name] = callback; },
     append(...nodes) { this.children.push(...nodes); }, replaceChildren(...nodes) { this.children = nodes; },
     querySelectorAll() { return this.children.flatMap(node => node?.type === 'button' ? [node] : node?.querySelectorAll?.() ?? []); },
@@ -27,8 +27,8 @@ function loadDesk(storage, post) {
     }
     if (path === '/api/status') return response({ enabled: true });
     if (path === '/api/roots') return response({ defaultRoot: 'root', roots: ['root'] });
-    if (path === '/api/requests') return response([{ id: 'request-live', status: 'running', title: 'Running', canSteer: true, canWrapUp: true, timeBound: '4h', timeBoundRemainingMs: 5_400_000, timeBoundTriggered: false }]);
-    return response({ status: 'running', steering: [{ kind: 'wrap-up', targets: [{ id: 'agent-002', title: 'Child',
+    if (path === '/api/requests') return response(active ?? [{ id: 'request-live', status: 'running', title: 'Running', canSteer: true, canWrapUp: true, timeBound: '4h', timeBoundRemainingMs: 5_400_000, timeBoundTriggered: false }]);
+    return response(watched ?? { status: 'running', steering: [{ kind: 'wrap-up', targets: [{ id: 'agent-002', title: 'Child',
       state: 'not-delivered', skipped: true }] }] });
   };
   runInNewContext(script, { document: { querySelector: id => dom[id], createElement: element }, crypto: { randomUUID },
@@ -102,5 +102,19 @@ test('goal desk submits the selected time bound and shows the remaining budget o
   assert.equal(attempts.length, 1);
   assert.equal(attempts[0].body.timeBound, '4h');
   assert.match(desk.receipt.textContent, /accepted: request-bounded/);
+});
+test('goal desk distinguishes soft Wrap up, grace countdown, and time-bound cancellation', async () => {
+  const storage = new Map([['refainery.noc.watching', 'request-live']]);
+  const row = { id: 'request-live', status: 'running', title: 'Running', timeBound: '2h' };
+  const desk = loadDesk(storage, null, {
+    active: [{ ...row, timeBoundStage: 'warning', timeBoundRemainingMs: 29 * 60_000 },
+      { ...row, id: 'request-grace', timeBoundStage: 'grace', timeBoundRemainingMs: 0, timeBoundCancelRemainingMs: 10 * 60_000 }],
+    watched: { ...row, status: 'cancelled', cancelRequested: true, cancellationReason: 'time-bound' },
+  });
+  await setImmediate();
+  const [warning, grace] = desk.dom['#requests'].children;
+  assert.match(warning.children[1].textContent, /29m left · soft Wrap up/);
+  assert.match(grace.children[1].textContent, /hard Wrap up · forced cancellation: 10m left/);
+  assert.match(desk.dom['#request-state'].textContent, /cancelled after time bound/);
 });
 // @relation(RF-SW-FLOOR-177, scope=range_end, role=Test)

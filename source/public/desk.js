@@ -18,11 +18,24 @@ const remaining = ms => {
   const minutes = Math.ceil(ms / 60_000);
   return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m left` : `${minutes}m left`;
 };
-// A row from /api/requests or /api/request-state carries timeBound, timeBoundRemainingMs, and timeBoundTriggered.
-const boundText = row => row.timeBound
-  ? `${row.timeBound === 'unbound' ? 'unbound' : `${boundNames[row.timeBound] ?? row.timeBound} bound`}${
-    row.timeBound !== 'unbound' && Number.isFinite(row.timeBoundRemainingMs) ? ` · ${remaining(row.timeBoundRemainingMs)}` : ''}`
-  : '';
+const boundText = row => {
+  if (!row.timeBound) return '';
+  if (row.timeBound === 'unbound') return 'unbound';
+  const parts = [`${boundNames[row.timeBound] ?? row.timeBound} bound`];
+  if (row.cancellationReason === 'time-bound') parts.push('cancelled after time bound');
+  else if (row.timeBoundStage === 'grace') {
+    parts.push('hard Wrap up');
+    if (Number.isFinite(row.timeBoundCancelRemainingMs)) {
+      parts.push(row.timeBoundCancelRemainingMs > 0
+        ? `forced cancellation: ${remaining(row.timeBoundCancelRemainingMs)}` : 'forced cancellation due');
+    }
+  } else if (Number.isFinite(row.timeBoundRemainingMs)) {
+    parts.push(remaining(row.timeBoundRemainingMs));
+    if (row.timeBoundStage === 'warning') parts.push('soft Wrap up');
+    else if (row.timeBoundTriggered) parts.push('expired; wrapping up'); // older FLOOR
+  }
+  return parts.join(' · ');
+};
 // @relation(RF-SW-FLOOR-177, scope=range_end)
 const pendingKey = 'refainery.noc.pending.v2';
 const watchKey = 'refainery.noc.watching';
@@ -90,7 +103,7 @@ async function refresh() {
           // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
           const bound = boundText(watched);
           requestState.textContent = `${tracked}: ${status}${cancelRequested && status !== 'cancelled' ? ' (cancellation requested)' : ''}` +
-            (bound ? ` · ${bound}${watched.timeBoundTriggered ? '; expired, wrapping up cleanly' : ''}` : '');
+            (bound ? ` · ${bound}` : '');
           deliveries(steeringState, steering);
         }
       } else requestState.textContent = `${tracked}: ${state.status === 404 ? 'not found' : 'state unavailable'}`;
@@ -121,7 +134,7 @@ async function refresh() {
       // @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation)
       const bound = document.createElement('div');
       bound.className = 'small text-body-secondary';
-      bound.textContent = `${boundText(row)}${row.timeBoundTriggered ? ' · expired; wrapping up cleanly' : ''}`;
+      bound.textContent = boundText(row);
       // @relation(RF-SW-FLOOR-177, scope=range_end)
       const actions = document.createElement('div');
       actions.className = 'd-flex flex-wrap gap-2';

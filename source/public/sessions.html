@@ -66,7 +66,7 @@
             <!-- @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation) -->
             <div class="col-sm-4">
               <label for="time-bound" class="form-label">Time bound</label>
-              <select id="time-bound" name="timeBound" class="form-select" title="Wall-clock budget of prompted work. Queue and seat waits never count. When it expires, FLOOR wraps the job up cleanly instead of killing it.">
+              <select id="time-bound" name="timeBound" class="form-select" title="Wall-clock budget of prompted work. Queue and seat waits never count. FLOOR warns at 30 minutes remaining, starts Wrap up at expiry, and cancels unfinished jobs after 15 more wall-clock minutes.">
                 <option value="2h">2 hours</option>
                 <option value="4h">4 hours</option>
                 <option value="8h" selected>8 hours</option>
