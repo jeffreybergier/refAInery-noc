@@ -15,7 +15,7 @@ function loadDesk(storage, post) {
   const form = element(), requests = element(), receipt = element();
   const button = element();
   form.querySelector = () => button;
-  form.elements = { goal: element(), root: element(), priority: { value: 'background' } };
+  form.elements = { goal: element(), root: element(), priority: { value: 'background' }, timeBound: { value: '8h' } };
   const dom = { '#intake': form, '#requests': requests, '#receipt': receipt, '#status': element(), '#request-state': element(),
     '#steering-state': element(), '#steer-dialog': element(), '#steer-target': element(), '#steer-message': element(),
     '#steer-dismiss': element(), '#steer-form': element() };
@@ -27,7 +27,7 @@ function loadDesk(storage, post) {
     }
     if (path === '/api/status') return response({ enabled: true });
     if (path === '/api/roots') return response({ defaultRoot: 'root', roots: ['root'] });
-    if (path === '/api/requests') return response([{ id: 'request-live', status: 'running', title: 'Running', canSteer: true, canWrapUp: true }]);
+    if (path === '/api/requests') return response([{ id: 'request-live', status: 'running', title: 'Running', canSteer: true, canWrapUp: true, timeBound: '4h', timeBoundRemainingMs: 5_400_000, timeBoundTriggered: false }]);
     return response({ status: 'running', steering: [{ kind: 'wrap-up', targets: [{ id: 'agent-002', title: 'Child',
       state: 'not-delivered', skipped: true }] }] });
   };
@@ -83,3 +83,24 @@ for (const [type, action, retry] of [['submit', null, 'Retry same goal'], ['canc
     assert.match(reloaded.dom['#steering-state'].children[0].children[1], /Child .*skipped before start/);
   });
 }
+
+// @relation(RF-SW-FLOOR-177, scope=range_start, role=Test)
+test('goal desk submits the selected time bound and shows the remaining budget on rows', async () => {
+  const storage = new Map(), attempts = [];
+  const desk = loadDesk(storage, (path, options) => {
+    attempts.push({ path, body: JSON.parse(options.body) });
+    return { ok: true, status: 202, json: async () => ({ requestId: 'request-bounded' }) };
+  });
+  await setImmediate();
+  const row = desk.dom['#requests'].children[0];
+  assert.match(row.children[1].textContent, /4 hours bound · 1h 30m left/);
+  assert.doesNotMatch(row.children[1].textContent, /expired/);
+  desk.form.elements.goal.value = 'Bounded goal';
+  desk.form.elements.timeBound.value = '4h';
+  desk.submit();
+  await setImmediate();
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].body.timeBound, '4h');
+  assert.match(desk.receipt.textContent, /accepted: request-bounded/);
+});
+// @relation(RF-SW-FLOOR-177, scope=range_end, role=Test)

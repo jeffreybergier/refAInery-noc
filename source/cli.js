@@ -6,14 +6,14 @@ import { parseArgs } from 'node:util';
 try {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: {
     'pat-file': { type: 'string' }, 'goal-file': { type: 'string' }, root: { type: 'string' },
-    priority: { type: 'string' }, 'operation-id': { type: 'string' }, id: { type: 'string' },
+    priority: { type: 'string' }, 'time-bound': { type: 'string' }, 'operation-id': { type: 'string' }, id: { type: 'string' },
   } });
   const [type] = positionals;
   const durable = type === 'submit' || type === 'cancel';
   if (positionals.length !== 1 || !['status', 'roots', 'requests', 'request-state', 'submit', 'cancel'].includes(type) ||
       !values['pat-file'] || (durable && !values['operation-id']) || (type === 'submit' && !values['goal-file']) ||
       ((type === 'cancel' || type === 'request-state') && !values.id)) throw new Error(
-    'Usage: node source/cli.js status|roots|requests|request-state|submit|cancel --pat-file FILE [--id ID] [--operation-id ID] [--goal-file FILE --root ROOT --priority PRIORITY]');
+    'Usage: node source/cli.js status|roots|requests|request-state|submit|cancel --pat-file FILE [--id ID] [--operation-id ID] [--goal-file FILE --root ROOT --priority PRIORITY --time-bound 2h|4h|8h|unbound]');
   const pat = (await readFile(values['pat-file'], 'utf8')).trim();
   const goal = type === 'submit' ? await readFile(values['goal-file'], 'utf8') : undefined;
   if (goal?.length > 65536) throw new Error('Goal must not exceed 65,536 UTF-16 code units.');
@@ -23,8 +23,9 @@ try {
   const result = await new Promise((resolve, reject) => {
     let reply = '';
     socket.on('error', reject);
+    // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
     socket.on('connect', () => socket.write(`${JSON.stringify({ type, pat, goal, root: values.root,
-      priority: values.priority, operationId: values['operation-id'], id: values.id })}\n`));
+      priority: values.priority, timeBound: values['time-bound'], operationId: values['operation-id'], id: values.id })}\n`));
     socket.on('data', chunk => { reply += chunk; if (reply.length > 512 * 1024) socket.destroy(new Error('Reply too large')); });
     socket.on('end', () => {
       try { resolve(JSON.parse(reply)); } catch { reject(new Error('Invalid reply')); }

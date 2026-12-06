@@ -10,6 +10,20 @@ const requestState = document.querySelector('#request-state');
 const steeringState = document.querySelector('#steering-state');
 const dialog = document.querySelector('#steer-dialog');
 const steerMessage = document.querySelector('#steer-message');
+// @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation)
+const timeBoundField = form.elements.timeBound;
+const boundNames = { '2h': '2 hours', '4h': '4 hours', '8h': '8 hours', unbound: 'unbound' };
+const remaining = ms => {
+  if (!Number.isFinite(ms)) return '';
+  const minutes = Math.ceil(ms / 60_000);
+  return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m left` : `${minutes}m left`;
+};
+// A row from /api/requests or /api/request-state carries timeBound, timeBoundRemainingMs, and timeBoundTriggered.
+const boundText = row => row.timeBound
+  ? `${row.timeBound === 'unbound' ? 'unbound' : `${boundNames[row.timeBound] ?? row.timeBound} bound`}${
+    row.timeBound !== 'unbound' && Number.isFinite(row.timeBoundRemainingMs) ? ` · ${remaining(row.timeBoundRemainingMs)}` : ''}`
+  : '';
+// @relation(RF-SW-FLOOR-177, scope=range_end)
 const pendingKey = 'refainery.noc.pending.v2';
 const watchKey = 'refainery.noc.watching';
 const labels = { submit: ['Retry same goal', 'Goal accepted'], cancel: ['Retry cancellation', 'Cancellation accepted'],
@@ -24,12 +38,15 @@ if (pending) {
   if (pending.type === 'submit') {
     form.elements.goal.value = pending.body.goal;
     form.elements.priority.value = pending.body.priority;
+    // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
+    if (timeBoundField && boundNames[pending.body.timeBound]) timeBoundField.value = pending.body.timeBound;
   }
   receipt.textContent = `No confirmed outcome. ${labels[pending.type][0]} using operation ${pending.body.operationId}.`;
 }
 
 function controls() {
-  for (const field of [root, form.elements.priority, form.elements.goal]) field.disabled = !!pending;
+  // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
+  for (const field of [root, form.elements.priority, timeBoundField, form.elements.goal]) if (field) field.disabled = !!pending;
   button.textContent = pending ? labels[pending.type][0] : 'Submit goal';
   button.formNoValidate = !!pending;
   button.disabled = sending || (!pending && !ready);
@@ -47,7 +64,9 @@ function deliveries(container, operations = []) {
   container.replaceChildren(...operations.map(operation => {
     const line = document.createElement('div');
     const title = document.createElement('strong');
-    title.textContent = `${operation.kind === 'wrap-up' ? 'Wrap up' : 'Steering'}: `;
+    // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
+    title.textContent = `${operation.kind === 'wrap-up' ? 'Wrap up' : 'Steering'}${
+      operation.trigger === 'time-bound' ? ' (time bound expired)' : ''}: `;
     line.append(title, operation.targets.map(agent => `${agent.title} (${agent.id}): ${agent.skipped && agent.state !== 'delivered'
       ? 'skipped before start' : agent.state.replaceAll('-', ' ')}`).join(' · '));
     return line;
@@ -65,9 +84,13 @@ async function refresh() {
     if ([health, roots, goals, state].some(response => response?.status === 401)) { location.reload(); return; }
     if (tracked && watching === tracked) {
       if (state.ok) {
-        const { status, cancelRequested, steering } = await state.json();
+        const watched = await state.json();
+        const { status, cancelRequested, steering } = watched;
         if (watching === tracked) {
-          requestState.textContent = `${tracked}: ${status}${cancelRequested && status !== 'cancelled' ? ' (cancellation requested)' : ''}`;
+          // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
+          const bound = boundText(watched);
+          requestState.textContent = `${tracked}: ${status}${cancelRequested && status !== 'cancelled' ? ' (cancellation requested)' : ''}` +
+            (bound ? ` · ${bound}${watched.timeBoundTriggered ? '; expired, wrapping up cleanly' : ''}` : '');
           deliveries(steeringState, steering);
         }
       } else requestState.textContent = `${tracked}: ${state.status === 404 ? 'not found' : 'state unavailable'}`;
@@ -95,6 +118,11 @@ async function refresh() {
       const label = document.createElement('span');
       label.className = 'text-break';
       label.textContent = `${row.status}: ${row.title} (${row.id})`;
+      // @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation)
+      const bound = document.createElement('div');
+      bound.className = 'small text-body-secondary';
+      bound.textContent = `${boundText(row)}${row.timeBoundTriggered ? ' · expired; wrapping up cleanly' : ''}`;
+      // @relation(RF-SW-FLOOR-177, scope=range_end)
       const actions = document.createElement('div');
       actions.className = 'd-flex flex-wrap gap-2';
       const action = (label, style, run) => {
@@ -125,7 +153,8 @@ async function refresh() {
       const progress = document.createElement('div');
       progress.className = 'small text-break';
       deliveries(progress, row.steering);
-      li.append(header, progress);
+      // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
+      li.append(header, bound, progress);
       return li;
     }));
     if (!active.length) requests.textContent = 'No active goals.';
@@ -186,8 +215,10 @@ document.querySelector('#steer-form').addEventListener('submit', event => {
 
 form.addEventListener('submit', event => {
   event.preventDefault();
+  // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
   if (pending || ready) void command({ type: 'submit', body: { goal: form.elements.goal.value,
-    root: root.value, priority: form.elements.priority.value } });
+    root: root.value, priority: form.elements.priority.value,
+    ...(timeBoundField ? { timeBound: timeBoundField.value } : {}) } });
 });
 
 controls();

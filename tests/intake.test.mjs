@@ -11,6 +11,7 @@ import { checkServerIdentity } from 'node:tls';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { listenForControl } from '../source/control.js';
+import { intake } from '../source/intake.js';
 import { createPatStore } from '../source/pats.js';
 import { listenForWeb, listenForWebListeners } from '../source/web.js';
 
@@ -21,6 +22,30 @@ async function sandbox(t) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
+
+// @relation(RF-SW-FLOOR-177, scope=range_start, role=Test)
+test('submit validates and forwards the optional goal time bound to FLOOR', async () => {
+  const calls = [];
+  const hub = { async call(method, payload) {
+    assert.equal(method, 'floor.submit');
+    calls.push(payload);
+    return { result: { requestId: 'request-1', runId: null, status: 'queued' } };
+  } };
+  for (const timeBound of ['2h', '4h', '8h', 'unbound']) {
+    const result = await intake(hub, 'submit', { goal: 'Bounded goal', operationId: `op-${timeBound}`, timeBound }, 'web');
+    assert.equal(result.status, 202);
+  }
+  assert.deepEqual(calls.map(call => call.timeBound), ['2h', '4h', '8h', 'unbound']);
+  for (const timeBound of ['1h', '6h', '8 ', 8, null, {}]) {
+    assert.equal((await intake(hub, 'submit', { goal: 'g', operationId: 'op-bad', timeBound }, 'web')).status, 400,
+      `time bound ${JSON.stringify(timeBound)} is rejected without dispatch`);
+  }
+  assert.equal(calls.length, 4, 'rejected submissions never reach FLOOR');
+  const omitted = await intake(hub, 'submit', { goal: 'g', operationId: 'op-default' }, 'web');
+  assert.equal(omitted.status, 202);
+  assert.equal(calls.at(-1).timeBound, undefined, 'an omitted bound is defaulted by FLOOR, not NOC');
+});
+// @relation(RF-SW-FLOOR-177, scope=range_end, role=Test)
 
 test('browser login, assets, mutation checks and revocation use the same PAT snapshot', async t => {
   let reads = 0, tokens = [first, second], dispatched = 0;

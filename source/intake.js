@@ -31,13 +31,16 @@ export async function intake(hub, type, params, source) {
     method = 'floor.steer';
     payload = { requestId: id, operationId, kind: type, message };
   } else if (type === 'submit') {
-    const { goal, root, priority, operationId } = params ?? {};
+    // @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation)
+    const { goal, root, priority, timeBound, operationId } = params ?? {};
     if (typeof goal !== 'string' || !goal.trim() || goal.length > 65536 ||
         (root !== undefined && (typeof root !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(root))) ||
         (priority !== undefined && !['user-interactive', 'user-initiated', 'background'].includes(priority)) ||
+        (timeBound !== undefined && !['2h', '4h', '8h', 'unbound'].includes(timeBound)) ||
         !operationKey(operationId)) return failure(400);
     method = 'floor.submit';
-    payload = { goal, root, priority, operationId, source };
+    payload = { goal, root, priority, timeBound, operationId, source };
+    // @relation(RF-SW-FLOOR-177, scope=range_end)
   } else return failure(400);
   const durable = ['submit', 'cancel', 'steer', 'wrap-up'].includes(type);
   try {

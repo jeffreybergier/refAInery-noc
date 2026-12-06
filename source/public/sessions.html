@@ -51,11 +51,11 @@
         <p id="status" class="text-body-secondary" role="status">Checking FLOOR…</p>
         <form id="intake" method="post" class="border rounded-3 p-3 mb-4">
           <div class="row g-3 mb-3">
-            <div class="col-sm-6">
+            <div class="col-sm-4">
               <label for="root" class="form-label">Root</label>
               <select id="root" name="root" class="form-select" required><option value="">Waiting for FLOOR…</option></select>
             </div>
-            <div class="col-sm-6">
+            <div class="col-sm-4">
               <label for="priority" class="form-label">Priority</label>
               <select id="priority" name="priority" class="form-select">
                 <option value="user-initiated">Normal</option>
@@ -63,6 +63,17 @@
                 <option value="background">Background</option>
               </select>
             </div>
+            <!-- @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation) -->
+            <div class="col-sm-4">
+              <label for="time-bound" class="form-label">Time bound</label>
+              <select id="time-bound" name="timeBound" class="form-select" title="Wall-clock budget of prompted work. Queue and seat waits never count. When it expires, FLOOR wraps the job up cleanly instead of killing it.">
+                <option value="2h">2 hours</option>
+                <option value="4h">4 hours</option>
+                <option value="8h" selected>8 hours</option>
+                <option value="unbound">Unbound</option>
+              </select>
+            </div>
+            <!-- @relation(RF-SW-FLOOR-177, scope=range_end) -->
           </div>
           <label for="goal" class="form-label">Goal</label>
           <textarea id="goal" name="goal" class="form-control mb-3" rows="6" maxlength="65536" required></textarea>
