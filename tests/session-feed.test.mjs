@@ -6,7 +6,9 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
+import WebSocket from 'ws';
 import { createPatStore } from '../source/pats.js';
+import { listenForFloor } from '../source/floor-hub.js';
 import { listenForWeb } from '../source/web.js';
 
 const patA = `rfn_${'a'.repeat(64)}`, patB = `rfn_${'b'.repeat(64)}`;
@@ -52,7 +54,7 @@ async function fixture(t) {
     } };
   }
   const change = (rows, requests = []) => { view = rows ? { rows, requests } : undefined; };
-  return { get, stream, change, monitoring, scans: () => scans, async set(rows, requests = []) {
+  return { get, stream, change, monitoring, port: web.port, scans: () => scans, async set(rows, requests = []) {
     change(rows, requests);
     const response = await get('/api/pi-sessions', bearer(patB));
     assert.equal(response.status, rows ? 200 : 503);
@@ -63,6 +65,21 @@ async function fixture(t) {
     assert.equal(response.status, 303);
     return { Cookie: response.headers.get('set-cookie').split(';')[0] };
   }, async revoke() { tokens = [patB]; await pats.refresh(); } };
+}
+
+/** Open a live stream and return its first event, or the refused response. */
+async function openStream(base, headers = bearer(patA)) {
+  const response = await fetch(base + '/api/pi-sessions/events', { headers, signal: AbortSignal.timeout(4000) });
+  if (response.status !== 200) return response;
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  for (;;) {
+    const match = /^event: (\w+)\ndata: (.*)$/m.exec(buffer);
+    if (match) return { status: 200, event: match[1], data: JSON.parse(match[2]), close: () => reader.cancel() };
+    const chunk = await reader.read();
+    if (chunk.done) return { status: 200, event: undefined };
+    buffer += chunk.value;
+  }
 }
 
 function apply(client, item) {
@@ -94,6 +111,171 @@ test('browser monitoring stops with the last viewer and returns a fresh baseline
   assert.deepEqual(await reopened.next(), { event: 'snapshot', data: { sessions: [row(keyA, 'new').session], requests: [] } });
 });
 
+// @relation(RF-SWT-NOC-003, RF-SYST-022, scope=line, role=Test)
+test('the sixty-fifth live stream is refused until a viewer leaves', async t => {
+  const f = await fixture(t);
+  const base = `http://127.0.0.1:${f.port}`;
+  const viewers = [];
+  for (let index = 0; index < 64; index++) {
+    const viewer = await openStream(base);
+    assert.equal(viewer.status, 200, `viewer ${index} is admitted`);
+    assert.equal(viewer.event, 'snapshot', `viewer ${index} receives its baseline frame`);
+    t.after(() => viewer.close().catch(() => {}));
+    viewers.push(viewer);
+  }
+  assert.deepEqual(f.monitoring, [true], 'one monitoring switch covers all 64 registered viewers');
+  const refused = await openStream(base);
+  assert.equal(refused.status, 503, 'the sixty-fifth simultaneous stream is refused instead of started');
+  assert.equal(refused.headers.get('content-type'), 'application/json; charset=utf-8');
+  assert.deepEqual(await refused.json(), { error: 'FLOOR is unavailable or not ready.' }, 'a refused stream carries no event body');
+  await viewers.pop().close();
+  let admitted;
+  for (let tries = 0; !admitted && tries < 100; tries++) {
+    const retry = await openStream(base);
+    if (retry.status === 200 && retry.event === 'snapshot') admitted = retry;
+    else await delay(10);
+  }
+  assert.ok(admitted, 'a slot is granted again once a viewer disconnects');
+  t.after(() => admitted.close().catch(() => {}));
+  assert.deepEqual(f.monitoring, [true], 'releasing one viewer of many stops no monitoring');
+});
+
+// @relation(RF-SWT-NOC-004, RF-SYST-023, scope=line, role=Test)
+test('unavailable FLOOR state is reported instead of an empty session list', async t => {
+  let connected = true, scanFails = false, rows = [];
+  const pats = createPatStore(() => [patA]);
+  await pats.refresh();
+  t.after(pats.close);
+  const hub = {
+    floorConnected: () => connected,
+    setSessionMonitoring() {},
+    call: async () => {
+      if (!connected || scanFails) throw new Error('the module scan failed');
+      return { result: { rows, requests: [] } };
+    },
+  };
+  const web = await listenForWeb({ hub, pats, port: 0, feedOptions: { history: 3, interval: 100 } });
+  t.after(web.close);
+  const base = `http://127.0.0.1:${web.port}`;
+  const call = async (method, path) => {
+    const response = await fetch(base + path, { method, headers: bearer(patA), signal: AbortSignal.timeout(4000) });
+    const text = await response.text();
+    return { status: response.status, text, json: () => JSON.parse(text) };
+  };
+  const empty = await call('GET', '/api/pi-sessions');
+  assert.deepEqual({ status: empty.status, text: empty.text }, { status: 200, text: '{"sessions":[]}' },
+    'a connected FLOOR with no transcripts is a genuine empty list');
+  assert.equal((await call('HEAD', '/api/pi-sessions/events')).status, 200);
+
+  connected = false;
+  const disconnected = await call('GET', '/api/pi-sessions');
+  assert.equal(disconnected.status, 503);
+  assert.match(disconnected.json().error, /No headless FLOOR is connected to NOC/);
+  assert.equal((await call('HEAD', '/api/pi-sessions/events')).status, 503, 'the stream route is not offered either');
+  assert.doesNotMatch(disconnected.text, /"sessions"/, 'unavailability is not disguised as an empty list');
+
+  connected = true;
+  scanFails = true;
+  const failed = await call('GET', '/api/pi-sessions');
+  assert.equal(failed.status, 503);
+  assert.match(failed.json().error, /NOC could not load session data from FLOOR/);
+  assert.notEqual(failed.text, disconnected.text, 'a lost FLOOR and a failed scan are distinct outcomes');
+
+  scanFails = false;
+  rows = [row(keyA, '1')];
+  assert.deepEqual((await call('GET', '/api/pi-sessions')).json(), { sessions: [row(keyA, '1').session] });
+});
+
+// @relation(RF-SYST-023, scope=line, role=Test)
+test('a stream reopened after a module outage presents the authoritative state at rest', async t => {
+  const hubKey = '3'.repeat(64);
+  const h = await listenForFloor({ port: 0, key: hubKey, heartbeat: 100 });
+  t.after(h.close);
+  const pats = createPatStore(() => [patA]);
+  await pats.refresh();
+  t.after(pats.close);
+  const listeners = new Set();
+  const hub = {
+    floorConnected: () => h.floorConnected(),
+    call: (method, params) => h.call(method, params),
+    setSessionMonitoring: active => h.call('floor.sessionMonitor', { active }),
+    onFloorChange: handler => {
+      listeners.add(handler);
+      return () => listeners.delete(handler);
+    },
+  };
+  const web = await listenForWeb({ hub, pats, port: 0, feedOptions: { history: 3, interval: 100 } });
+  t.after(web.close);
+  const base = `http://127.0.0.1:${web.port}`;
+  const connectPeer = async view => {
+    const ws = new WebSocket(`ws://127.0.0.1:${h.port}/modules/floor`, 'refainery.module.v2',
+      { headers: { Authorization: `Bearer ${hubKey}` } });
+    t.after(() => ws.terminate());
+    ws.on('error', () => {}); // A torn-down fixture peer is asserted through NOC's answers.
+    const buffered = [], waiting = [];
+    let closed = false;
+    ws.on('message', raw => {
+      const message = JSON.parse(raw.toString());
+      if (message.method === 'floor.sessionMonitor') ws.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: { active: true } }));
+      else if (message.method === 'floor.sessionSnapshot') {
+        ws.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, result: view() }));
+      } else if (typeof message.method === 'string') {
+        ws.send(JSON.stringify({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } }));
+      }
+      if (waiting.length) waiting.shift()(message); else buffered.push(message);
+    });
+    ws.on('close', () => { closed = true; for (const wake of waiting.splice(0)) wake(null); });
+    const next = () => buffered.length ? Promise.resolve(buffered.shift())
+      : closed ? Promise.resolve(null) : new Promise(resolve => waiting.push(resolve));
+    await new Promise((resolve, reject) => {
+      ws.once('open', resolve);
+      ws.once('error', reject);
+    });
+    ws.send(JSON.stringify({ jsonrpc: '2.0', id: 'peer-register', method: 'noc.register' }));
+    assert.deepEqual((await next())?.result, { registered: true, notifications: true },
+      'NOC registers the fixture FLOOR before applying operations');
+    return { ws, next };
+  };
+  const list = async () => {
+    const response = await fetch(`${base}/api/pi-sessions`, { headers: bearer(patA), signal: AbortSignal.timeout(4000) });
+    return { status: response.status, text: await response.text() };
+  };
+
+  let view = { rows: [row(keyA, '1')], requests: [] };
+  const first = await connectPeer(() => view);
+  const viewer = await openStream(base);
+  assert.equal(viewer.event, 'snapshot');
+  assert.deepEqual(viewer.data.sessions, [row(keyA, '1').session]);
+
+  // NOC loses FLOOR while the module's state moves on; the change is never delivered live.
+  view = { rows: [row(keyA, '2'), row(keyB, '1')], requests: [] };
+  first.ws.terminate();
+  let blind;
+  for (let tries = 0; !blind && tries < 100; tries++) {
+    const answer = await list();
+    if (answer.status === 503) blind = answer;
+    else await delay(10);
+  }
+  assert.ok(blind, 'the disconnected window reports unavailability');
+  assert.match(blind.text, /No headless FLOOR is connected to NOC/);
+  assert.doesNotMatch(blind.text, /"sessions"/, 'a lost module is never substituted with an empty list');
+
+  await connectPeer(() => view);
+  let reconnected;
+  for (let tries = 0; !reconnected && tries < 100; tries++) {
+    const answer = await list();
+    if (answer.status === 200) reconnected = answer;
+    else await delay(10);
+  }
+  assert.ok(reconnected, 'the reopened view is served once the module is back');
+  assert.deepEqual(JSON.parse(reconnected.text).sessions.map(session => session.title), ['Title 2', 'Title 1']);
+  const reopened = await openStream(base);
+  assert.equal(reopened.event, 'snapshot', 'the first frame after reconnect is a fresh baseline, not a replay');
+  assert.deepEqual(reopened.data.sessions, [row(keyA, '2').session, row(keyB, '1').session],
+    'the snapshot carries the authoritative post-outage state without missed live updates');
+  t.after(() => reopened.close().catch(() => {}));
+});
+
 test('session asset versions match the served content and revalidation still requires authentication', async t => {
   const f = await fixture(t);
   const page = await f.get('/sessions');
@@ -112,6 +294,7 @@ test('session asset versions match the served content and revalidation still req
   assert.equal((await f.get('/api/pi-sessions')).headers.get('cache-control'), 'no-store');
 });
 
+// @relation(RF-SYST-023, scope=line, role=Test)
 test('two clients resume independently, transition to live in order, and reset an expired cursor', async t => {
   const f = await fixture(t);
   const directory = await mkdtemp(join(tmpdir(), 'refainery-sync-clients-'));

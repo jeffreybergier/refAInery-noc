@@ -235,3 +235,79 @@ test('NOC refuses to start without a usable module key', async t => {
     await assert.rejects(listenForFloor({ port: 0, key: bad }), /module key/);
   }
 });
+
+const closeOf = async (h, peer) => {
+  peer.ws.terminate();
+  for (let tries = 0; h.floorConnected() && tries < 100; tries++) await delay(10);
+};
+
+// One authoritative FLOOR peer at a time: retire the current peer before the next connects.
+const replace = async (t, h, peer) => {
+  if (peer) await closeOf(h, peer);
+  return register(t, h);
+};
+
+const durableCommands = [
+  {
+    method: 'floor.cancel',
+    params: { requestId: 'request-target', operationId: 'cancel-1' },
+    receipt: () => ({ requestId: 'request-target', cancellationAccepted: true }),
+    forged: [
+      ['a receipt naming another request', () => ({ requestId: 'request-other', cancellationAccepted: true })],
+      ['a receipt that was not accepted', () => ({ requestId: 'request-target', cancellationAccepted: false })],
+    ],
+  },
+  {
+    method: 'floor.steer',
+    params: { requestId: 'request-target', operationId: 'steer-1', kind: 'steer', message: 'Turn left.' },
+    receipt: () => ({ requestId: 'request-target', operationId: 'steer-1', kind: 'steer', steeringAccepted: true }),
+    forged: [
+      ['a receipt naming another operation', () => ({ requestId: 'request-target', operationId: 'steer-other', kind: 'steer', steeringAccepted: true })],
+      ['a receipt that was not accepted', () => ({ requestId: 'request-target', operationId: 'steer-1', kind: 'steer', steeringAccepted: false })],
+    ],
+  },
+];
+
+for (const command of durableCommands) {
+  // @relation(RF-SWT-NOC-006, RF-SYST-025, scope=line, role=Test)
+  test(`a durable ${command.method} is acknowledged only by a matching application receipt`, async t => {
+    const h = await hub(t);
+    assert.deepEqual(await h.call(command.method, command.params), { status: 503 },
+      'with no module connected the command is never sent, so nothing is acknowledged');
+
+    // A command that reached FLOOR but whose reply never arrives stays unknown.
+    let peer = await register(t, h);
+    const lost = h.call(command.method, command.params);
+    const dispatched = await peer.next();
+    assert.deepEqual(dispatched.params, command.params);
+    peer.ws.terminate();
+    assert.deepEqual(await lost, { status: 504 }, 'a dispatched command without a reply is outcome-unknown');
+    for (let tries = 0; h.floorConnected() && tries < 100; tries++) await delay(10);
+    assert.deepEqual(await h.status(), { available: false }, 'the lost module is reported unavailable, not still connected');
+
+    // A replacement peer reconnects and the identical command resolves from its receipt.
+    let replacement = await replace(t, h, peer);
+    const retry = h.call(command.method, command.params);
+    const replayed = await replacement.next();
+    assert.deepEqual(replayed.params, command.params, 'the retry carries the same operation identifier');
+    replacement.send({ jsonrpc: '2.0', id: replayed.id, result: command.receipt() });
+    assert.deepEqual(await retry, { result: command.receipt() }, 'a matching application receipt acknowledges the command');
+
+    for (const [label, forged] of command.forged) {
+      const liar = await replace(t, h, replacement);
+      const refused = h.call(command.method, command.params);
+      const request = await liar.next();
+      liar.send({ jsonrpc: '2.0', id: request.id, result: forged() });
+      assert.deepEqual(await refused, { status: 504 }, `${label} is not an acknowledgment`);
+      await closeOf(h, liar);
+      assert.notEqual(liar.ws.readyState, WebSocket.OPEN, `${label} drops the peer`);
+      assert.deepEqual(await h.status(), { available: false }, `${label} leaves no module behind`);
+      const honest = await register(t, h);
+      const accepted = h.call(command.method, command.params);
+      const next = await honest.next();
+      honest.send({ jsonrpc: '2.0', id: next.id, result: command.receipt() });
+      assert.deepEqual(await accepted, { result: command.receipt() }, 'a later peer with a valid receipt is accepted again');
+      replacement = honest;
+    }
+  });
+}

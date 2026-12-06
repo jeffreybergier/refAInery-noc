@@ -3,7 +3,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { request as httpRequest } from 'node:http';
 import { request } from 'node:https';
-import { connect } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -23,7 +23,7 @@ async function sandbox(t) {
   return dir;
 }
 
-// @relation(RF-SW-FLOOR-177, scope=range_start, role=Test)
+// @relation(RF-SWT-FLOOR-122, scope=range_start, role=Test)
 test('submit validates and forwards the optional goal time bound to FLOOR', async () => {
   const calls = [];
   const hub = { async call(method, payload) {
@@ -45,7 +45,50 @@ test('submit validates and forwards the optional goal time bound to FLOOR', asyn
   assert.equal(omitted.status, 202);
   assert.equal(calls.at(-1).timeBound, undefined, 'an omitted bound is defaulted by FLOOR, not NOC');
 });
-// @relation(RF-SW-FLOOR-177, scope=range_end, role=Test)
+// @relation(RF-SWT-FLOOR-122, scope=range_end, role=Test)
+
+// @relation(RF-SWT-NOC-001, RF-SYST-020, scope=line, role=Test)
+test('the PAT-free local listener lists and submits while the protected listener dispatches nothing', async t => {
+  const rows = [{ id: 'request-local', status: 'running', title: 'Local goal' }];
+  const accepted = { requestId: 'request-submitted', runId: null, status: 'queued' };
+  const dispatched = [];
+  const hub = { call: async (method, params) => {
+    dispatched.push([method, params]);
+    return { result: method === 'floor.requests' ? rows : accepted };
+  } };
+  const pats = createPatStore(() => [first]);
+  t.after(pats.close);
+  await pats.refresh();
+  const listeners = await listenForWebListeners({ hub, pats, port: 0, localPort: 0 });
+  t.after(listeners.close);
+  assert.notEqual(listeners.local.port, listeners.web.port, 'the PAT-free listener owns its own port');
+  const local = `http://127.0.0.1:${listeners.local.port}`;
+  const guarded = `http://127.0.0.1:${listeners.web.port}`;
+  const mutation = { Origin: local, 'Content-Type': 'application/json', 'X-RefAInery-Request': 'submit' };
+  const submission = { goal: '  Deliver the report  \nwith the 📋 appendix', operationId: 'local-submit' };
+
+  const listed = await fetch(`${local}/api/requests`);
+  assert.equal(listed.status, 200, 'the loopback listener lists active goals without a PAT');
+  assert.deepEqual(await listed.json(), rows);
+  const submitted = await fetch(`${local}/api/requests`, { method: 'POST', headers: mutation, body: JSON.stringify(submission) });
+  assert.equal(submitted.status, 202);
+  assert.deepEqual(await submitted.json(), accepted);
+  assert.deepEqual(dispatched, [
+    ['floor.requests', { id: undefined }],
+    ['floor.submit', { ...submission, root: undefined, priority: undefined, timeBound: undefined, source: 'web' }],
+  ], 'the local listener relays the goal text verbatim with the web intake source');
+
+  const refusedList = await fetch(`${guarded}/api/requests`);
+  assert.equal(refusedList.status, 401);
+  assert.equal(refusedList.headers.get('www-authenticate'), 'Bearer');
+  assert.deepEqual(await refusedList.json(), { error: 'A valid PAT is required.' });
+  const refusedSubmit = await fetch(`${guarded}/api/requests`, { method: 'POST',
+    headers: { ...mutation, Origin: guarded }, body: JSON.stringify(submission) });
+  assert.equal(refusedSubmit.status, 401);
+  assert.equal(refusedSubmit.headers.get('www-authenticate'), 'Bearer');
+  assert.deepEqual(await refusedSubmit.json(), { error: 'A valid PAT is required.' });
+  assert.equal(dispatched.length, 2, 'the protected listener dispatches nothing for an unauthenticated caller');
+});
 
 test('browser login, assets, mutation checks and revocation use the same PAT snapshot', async t => {
   let reads = 0, tokens = [first, second], dispatched = 0;
@@ -140,6 +183,7 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
   assert.equal((await fetch(base, { headers: bearer(second) })).status, 200);
 });
 
+// @relation(RF-SYST-024, scope=line, role=Test)
 test('web cancellation is PAT-gated and requires same-origin JSON and an operation ID', async t => {
   const pats = createPatStore(() => [first]);
   t.after(pats.close);
@@ -207,6 +251,7 @@ test('steering and wrap-up are protected mutations with bounded input', async t 
   ]);
 });
 
+// @relation(RF-SWT-NOC-002, RF-SYST-021, scope=line, role=Test)
 test('CLI requires a PAT and refuses unsafe control paths', async t => {
   const dir = await sandbox(t), path = join(dir, 'private', 'control.sock');
   const pats = createPatStore(() => [first]);
@@ -255,6 +300,70 @@ test('CLI requires a PAT and refuses unsafe control paths', async t => {
   assert.equal(await readFile(file, 'utf8'), 'do not replace');
 });
 
+// @relation(RF-SWT-NOC-002, RF-SYST-021, scope=line, role=Test)
+test('the CLI control channel preserves goal bytes and refuses invalid input before dispatch', async t => {
+  const dir = await sandbox(t), path = join(dir, 'private', 'control.sock');
+  const pats = createPatStore(() => [first]);
+  t.after(pats.close);
+  await pats.refresh();
+  const calls = [];
+  const hub = { call: async (method, params) => {
+    calls.push([method, params]);
+    return method === 'floor.submit'
+      ? { result: { requestId: 'request-cli', runId: null, status: 'queued' } }
+      : { status: 503 };
+  } };
+  const control = await listenForControl({ path, hub, pats });
+  t.after(control.close);
+  const patFile = join(dir, 'client-token');
+  await writeFile(patFile, `${first}\n`, { mode: 0o600 });
+  const script = fileURLToPath(new URL('../source/cli.js', import.meta.url));
+  let goals = 0;
+  // `socket` is the control destination: the live socket for accepted input, a
+  // connection-counting listener for input that must fail inside the CLI.
+  const cli = async (socket, args, goal) => {
+    const argv = [script, ...args];
+    if (goal !== undefined) {
+      const goalFile = join(dir, `goal-${++goals}.txt`);
+      await writeFile(goalFile, goal, 'utf8');
+      argv.push('--goal-file', goalFile);
+    }
+    return new Promise(resolve => execFile(process.execPath, argv,
+      { env: { ...process.env, REFAINERY_NOC_CONTROL_SOCKET: socket }, timeout: 10000 },
+      (error, stdout, stderr) => resolve({ code: error?.code ?? 0, stdout, stderr })));
+  };
+
+  const goal = '  Keep every byte  \nof this 📋 goal exactly as written\n';
+  const written = await cli(path, ['submit', '--pat-file', patFile, '--operation-id', 'cli-submit'], goal);
+  assert.equal(written.code, 0, written.stderr);
+  assert.deepEqual(JSON.parse(written.stdout), { requestId: 'request-cli', runId: null, status: 'queued' });
+  assert.deepEqual(calls, [['floor.submit', { goal, root: undefined, priority: undefined, timeBound: undefined,
+    operationId: 'cli-submit', source: 'cli' }]], 'the goal survives the CLI and control channel verbatim');
+
+  const boundary = await cli(path, ['submit', '--pat-file', patFile, '--operation-id', 'cli-boundary'], 'x'.repeat(65536));
+  assert.equal(boundary.code, 0, boundary.stderr);
+  assert.equal(calls.at(-1)[1].goal.length, 65536, 'a nonblank goal at the boundary is eligible for intake');
+
+  // Invalid input must fail before the CLI opens any control connection.
+  const blind = join(dir, 'blind.sock');
+  let attempts = 0;
+  const counter = createServer(socket => { attempts++; socket.destroy(); });
+  await new Promise(resolve => counter.listen(blind, resolve));
+  t.after(() => new Promise(resolve => { counter.once('close', resolve); counter.close(); }));
+  const oversized = await cli(blind, ['submit', '--pat-file', patFile, '--operation-id', 'cli-too-long'], 'x'.repeat(65537));
+  assert.equal(oversized.code, 1);
+  assert.match(oversized.stderr, /65,536 UTF-16 code units/);
+  const missingFlag = await cli(blind, ['submit', '--pat-file', patFile], 'short enough');
+  assert.equal(missingFlag.code, 1);
+  assert.match(missingFlag.stderr, /Usage: node source\/cli\.js/);
+  assert.equal(attempts, 0, 'invalid input is refused locally without contacting the control socket');
+
+  const blank = await cli(path, ['submit', '--pat-file', patFile, '--operation-id', 'cli-blank'], '\n   \t  ');
+  assert.equal(blank.code, 1);
+  assert.deepEqual(JSON.parse(blank.stdout), { error: 'Invalid request or ineligible root.' });
+  assert.equal(calls.length, 2, 'a whitespace-only goal never dispatches to FLOOR');
+});
+
 test('loopback proxy upstream uses the external HTTPS origin and still requires a PAT', async t => {
   const pats = createPatStore(() => [first]);
   t.after(pats.close);
@@ -282,6 +391,7 @@ test('loopback proxy upstream uses the external HTTPS origin and still requires 
   assert.equal((await throughProxy('/api/status', { Cookie: cookie.split(';')[0] })).statusCode, 200);
 });
 
+// @relation(RF-SWT-NOC-001, RF-SYST-020, scope=line, role=Test)
 test('PAT-free loopback and PAT-protected network listeners enforce separate access policies', async t => {
   const dir = await sandbox(t);
   const key = join(dir, 'key'), cert = join(dir, 'cert');
