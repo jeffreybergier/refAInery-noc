@@ -10,7 +10,8 @@ for `RF-SYS-044`..`RF-SYS-051` and `RF-SYS-071`.
 ## What exists today
 
 After PAT sign-in, NOC opens the session browser (`/`, also at `/sessions`).
-The Goal Desk at `/goals` handles durable goal submission and cancellation.
+The Goal Desk is the first tab there and handles durable goal submission and
+cancellation; the legacy `/goals` URL redirects to `/`.
 The session browser preserves native
 session branches, transcript filters and paging, inline Pi images, statistics,
 read receipts, live updates, ordinary-session follow-ups, and read-only Settings.
@@ -48,7 +49,7 @@ fixtures and demonstrates real web and CLI submissions without a live provider.
 
 ### Web bind and port
 
-On the NOC host, open `http://127.0.0.1:8000/goals` for PAT-free local access.
+On the NOC host, open `http://127.0.0.1:8000/` for PAT-free local access.
 This HTTP listener is bound only to `127.0.0.1`, trusts local processes rather
 than a specific OS user, and still enforces Host, Origin, and mutation checks.
 `REFAINERY_NOC_LOCAL_WEB_PORT` can change its port; do not expose or proxy it

@@ -1,3 +1,5 @@
+// The Goal Desk tab on the sessions page; block-scoped so it can coexist with the other page scripts.
+{
 const form = document.querySelector('#intake');
 const button = form.querySelector('button');
 const root = form.elements.root;
@@ -120,3 +122,4 @@ form.addEventListener('submit', event => {
 controls();
 void refresh();
 setInterval(refresh, 5000);
+}

@@ -11,7 +11,7 @@ const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessio
 const styles = ['refainery', 'sessions', 'session-detail'];
 const javascript = 'text/javascript; charset=utf-8', css = 'text/css; charset=utf-8';
 const files = [
-  ['/goals', './public/index.html', html], ['/sessions', './public/sessions.html', html],
+  ['/sessions', './public/sessions.html', html],
   ['detail', './public/session-detail.html', html],
   ['/assets/bootstrap.min.css', '../node_modules/bootstrap/dist/css/bootstrap.min.css', css],
   ...scripts.map(name => [`/assets/${name}.js`, `./public/${name}.js`, javascript]),
@@ -132,11 +132,13 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         return;
       }
       if (!authenticate()) {
+        // /goals is a legacy path for the Goal Desk tab; signed-out visitors get the login page first.
         return expected && ['/', '/sessions', '/goals'].includes(path) && req.method === 'GET' ? signIn() : reject(401);
       }
       if (!expected || (req.headers.origin && req.headers.origin !== expected) ||
           ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site'])) return reject(403);
       const readMethod = req.method === 'GET' || req.method === 'HEAD';
+      if (readMethod && path === '/goals') { res.writeHead(303, { Location: '/' }).end(); return; }
       if (readMethod) {
         const asset = assets.get(path === '/' ? '/sessions' : /^\/sessions\/[a-f0-9]{64}$/.test(path) ? 'detail' : path);
         if (asset && path !== 'detail') {

@@ -14,6 +14,7 @@
     <script src="/assets/sessions.js" defer></script>
     <script src="/assets/session-queue.js" defer></script>
     <script src="/assets/config-view.js" defer></script>
+    <script src="/assets/desk.js" defer></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to Content</a>
@@ -24,7 +25,6 @@
         </a>
         <div class="d-flex align-items-center gap-2">
           <button id="open-config" class="btn btn-outline-secondary" type="button" aria-label="Active configuration">&#9881; Settings</button>
-          <a class="btn btn-submit" href="/goals">Goal Desk</a>
         </div>
       </div>
     </header>
@@ -40,12 +40,42 @@
       </section>
       <!-- @relation(RF-SW-FLOOR-064, scope=range_end) -->
       <!-- @relation(RF-SW-FLOOR-061, scope=range_start, role=Implementation) -->
-      <section aria-label="Session list">
-        <div class="session-scopes" role="group" aria-label="Session view">
-          <button type="button" data-scope="managed" aria-pressed="true">Managed runs</button>
-          <button type="button" data-scope="pi" aria-pressed="false">Pi sessions</button>
-          <button type="button" data-scope="all" aria-pressed="false">All</button>
-        </div>
+      <div class="session-scopes" role="group" aria-label="Session view">
+        <button type="button" data-view="desk" aria-pressed="false">Goal Desk</button>
+        <button type="button" data-scope="managed" aria-pressed="true">Managed runs</button>
+        <button type="button" data-scope="pi" aria-pressed="false">Pi sessions</button>
+        <button type="button" data-scope="all" aria-pressed="false">All</button>
+      </div>
+      <section id="goal-desk" class="mb-3" aria-labelledby="goal-desk-title" hidden>
+        <h2 id="goal-desk-title" class="h5">Goal Desk</h2>
+        <p id="status" class="text-body-secondary" role="status">Checking FLOOR…</p>
+        <form id="intake" method="post" class="border rounded-3 p-3 mb-4">
+          <div class="row g-3 mb-3">
+            <div class="col-sm-6">
+              <label for="root" class="form-label">Root</label>
+              <select id="root" name="root" class="form-select" required><option value="">Waiting for FLOOR…</option></select>
+            </div>
+            <div class="col-sm-6">
+              <label for="priority" class="form-label">Priority</label>
+              <select id="priority" name="priority" class="form-select">
+                <option value="user-initiated">Normal</option>
+                <option value="user-interactive">Interactive</option>
+                <option value="background">Background</option>
+              </select>
+            </div>
+          </div>
+          <label for="goal" class="form-label">Goal</label>
+          <textarea id="goal" name="goal" class="form-control mb-3" rows="6" maxlength="65536" required></textarea>
+          <button class="btn btn-submit" disabled>Submit goal</button>
+          <p id="receipt" role="status" class="mb-0 mt-2 text-break"></p>
+          <p id="request-state" role="status" class="mb-0 text-body-secondary text-break"></p>
+        </form>
+        <section aria-labelledby="active-title">
+          <h3 id="active-title" class="h5 mt-4">Active goals</h3>
+          <ul id="requests" class="list-group"></ul>
+        </section>
+      </section>
+      <section id="session-panel" aria-label="Session list">
         <div class="session-toolbar border rounded-3 p-3 mb-3">
           <label class="visually-hidden" for="session-search">Search sessions</label>
           <input id="session-search" class="form-control" type="search" placeholder="Search sessions…">

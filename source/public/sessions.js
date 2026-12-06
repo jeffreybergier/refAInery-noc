@@ -14,16 +14,29 @@ async function markListSession(item, button) {
 }
 
 const scopeButtons = [...document.querySelectorAll('[data-scope]')];
-let scope = 'managed';
+const deskButton = document.querySelector('[data-view="desk"]');
+const deskPanel = byId('goal-desk'), sessionPanel = byId('session-panel');
+let scope = 'managed', deskOpen = false;
 try {
   const saved = localStorage.getItem('refainery-session-scope');
   if (scopeButtons.some(button => button.dataset.scope === saved)) scope = saved;
+  deskOpen = localStorage.getItem('refainery-session-view') === 'desk';
 } catch { /* A private browsing context can deny storage. */ }
-const showScope = () => scopeButtons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.scope === scope)));
-showScope();
+const showScope = () => scopeButtons.forEach(button =>
+  button.setAttribute('aria-pressed', String(!deskOpen && button.dataset.scope === scope)));
+function showView(desk) {
+  deskOpen = desk;
+  deskButton.setAttribute('aria-pressed', String(desk));
+  deskPanel.hidden = !desk;
+  sessionPanel.hidden = desk;
+  showScope();
+  try { localStorage.setItem('refainery-session-view', desk ? 'desk' : 'sessions'); } catch { /* Still switch the current view. */ }
+}
+showView(deskOpen);
+deskButton.addEventListener('click', () => showView(true));
 for (const button of scopeButtons) button.addEventListener('click', () => {
   scope = button.dataset.scope;
-  showScope();
+  showView(false);
   try { localStorage.setItem('refainery-session-scope', scope); } catch { /* Still switch the current view. */ }
   renderList();
 });

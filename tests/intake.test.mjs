@@ -39,12 +39,14 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
   const web = await listenForWeb({ port: 0, hub, pats });
   t.after(web.close);
   const base = `http://127.0.0.1:${web.port}`;
-  for (const path of ['/', '/assets/desk.js', '/api/status', '/api/roots', '/api/requests']) {
+  for (const [path, htmlPage] of [['/', true], ['/api/unknown', false], ['/assets/desk.js', false],
+    ['/api/status', false], ['/api/roots', false], ['/api/requests', false]]) {
     for (const headers of [{}, bearer('bad')]) {
       const response = await fetch(base + path, { headers });
       assert.equal(response.status, 401);
       assert.equal(response.headers.get('www-authenticate'), 'Bearer');
-      assert.equal(response.headers.get('referrer-policy'), path === '/' ? 'same-origin' : 'no-referrer');
+      assert.equal(response.headers.get('referrer-policy'), htmlPage ? 'same-origin' : 'no-referrer');
+      assert.equal(/<h1[^>]*>Goal Desk<\/h1>/.test(await response.text()), false, 'the Goal Desk page no longer exists');
     }
   }
   assert.equal((await fetch(`${base}/api/status?token=${first}`)).status, 401);
@@ -75,10 +77,15 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
   assert.equal(home.headers.get('referrer-policy'), 'same-origin');
   const homePage = await home.text();
   assert.match(homePage, /<h1[^>]*>Pi sessions<\/h1>/);
-  assert.match(homePage, /href="\/goals">Goal Desk/);
+  assert.match(homePage, /data-view="desk"[^>]*>Goal Desk<\/button>/);
+  assert.match(homePage, /<h2 id="goal-desk-title"[^>]*>Goal Desk<\/h2>/);
+  assert.match(homePage, /<form id="intake"/);
   assert.match(homePage, /href="\/assets\/bootstrap\.min\.css\?v=[0-9a-f]{64}"/);
-  const desk = await fetch(base + '/goals', { headers });
-  assert.match(await desk.text(), /<h1[^>]*>Goal Desk<\/h1>/);
+  assert.doesNotMatch(homePage, /href="\/goals">Goal Desk/);
+  const desk = await fetch(base + '/goals', { headers, redirect: 'manual' });
+  assert.equal(desk.status, 303);
+  assert.equal(desk.headers.get('location'), '/');
+  assert.equal((await fetch(base + '/goals', { headers })).url, `${base}/`);
   assert.equal((await fetch(base + '/assets/desk.js', { headers })).status, 200);
   assert.equal((await fetch(base + '/api/status', { headers })).status, 503);
   const mutation = { ...headers, Origin: base, 'Content-Type': 'application/json', 'X-Refainery-Request': 'submit' };
