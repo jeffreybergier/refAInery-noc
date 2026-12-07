@@ -81,6 +81,7 @@ function serve(peer, { withhold = false, result = status } = {}) {
     release: () => { paused = false; for (const id of held.splice(0)) peer.send({ jsonrpc: '2.0', id, result }); } };
 }
 
+// @relation(RF-SYST-032, scope=range_start, role=Test)
 test('NOC registers a module over the versioned protocol and round-trips its status', async t => {
   const h = await hub(t);
   const peer = await register(t, h);
@@ -89,6 +90,50 @@ test('NOC registers a module over the versioned protocol and round-trips its sta
   // Concurrent callers share one in-flight request rather than duplicating work downstream.
   assert.deepEqual(await Promise.all([h.status(), h.status()]), [available, available]);
 });
+
+test('NOC answers a request with no params and reports a defined error for the rest', async t => {
+  const h = await hub(t);
+  const peer = await register(t, h);
+  // A minimal JSON-RPC 2.0 request: the interface contract must answer it.
+  peer.send({ jsonrpc: '2.0', id: 'plain', method: 'noc.ping' });
+  assert.deepEqual(await peer.next(), { jsonrpc: '2.0', id: 'plain', result: { pong: true } });
+  // A request must carry a result or an error under its own id, never both.
+  peer.send({ jsonrpc: '2.0', id: 'params', method: 'noc.ping', params: {} });
+  assert.deepEqual(await peer.next(), { jsonrpc: '2.0', id: 'params', error: { code: -32602, message: 'Invalid params' } });
+  peer.send({ jsonrpc: '2.0', id: 'unknown', method: 'floor.not-a-contract-method' });
+  assert.deepEqual(await peer.next(), { jsonrpc: '2.0', id: 'unknown', error: { code: -32601, message: 'Method not found' } });
+  // A defined error leaves the channel usable for the operations FLOOR serves.
+  const readiness = h.status();
+  const request = await peer.next();
+  assert.equal(request.method, 'floor.status');
+  peer.send({ jsonrpc: '2.0', id: request.id, result: status });
+  assert.deepEqual(await readiness, available);
+});
+
+test('NOC negotiates the module protocol from the offered versions and requires one', async t => {
+  const alpha = 'a'.repeat(64), beta = 'b'.repeat(64);
+  const h = await hub(t, { modules: { alpha, beta } });
+  const offer = (role, credential, versions) => new Promise(resolve => {
+    const ws = new WebSocket(`ws://127.0.0.1:${h.port}/modules/${role}`, versions,
+      { headers: { Authorization: `Bearer ${credential}` } });
+    t.after(() => ws.terminate());
+    ws.on('error', () => {}); // A refused upgrade is asserted through its status code.
+    ws.once('open', () => resolve({ negotiated: ws.protocol }));
+    ws.once('unexpected-response', (request, response) => {
+      request.destroy();
+      resolve({ refused: response.statusCode });
+    });
+  });
+  // A client that supports several subprotocols still reaches the module contract.
+  assert.deepEqual(await offer('floor', key, ['chat', protocol]), { negotiated: protocol },
+    'NOC names the module protocol version it selected');
+  assert.deepEqual(await offer('alpha', alpha, [protocol]), { negotiated: protocol });
+  // An upgrade that names no version cannot be checked against the contract.
+  assert.deepEqual(await offer('beta', beta, undefined), { refused: 400 },
+    'an unversioned upgrade is refused before any module operation');
+  assert.deepEqual(await h.status(), { available: false }, 'no refused upgrade became a module');
+});
+// @relation(RF-SYST-032, scope=range_end)
 
 test('a dispatched submit without a reply has unknown outcome, unlike a submit never sent', async t => {
   const h = await hub(t);
@@ -148,6 +193,7 @@ test('NOC reports a missing or lost module as unavailable, never as empty state'
   assert.deepEqual(await h.status(), { available: false }, 'last known state is not presented as current');
 });
 
+// @relation(RF-SYST-033, scope=range_start, role=Test)
 test('either peer can send while a request is outstanding', async t => {
   const h = await hub(t);
   const peer = await register(t, h);
@@ -162,6 +208,43 @@ test('either peer can send while a request is outstanding', async t => {
   assert.deepEqual(floor.served, ['floor.status'], 'the outstanding request is answered exactly once');
 });
 
+test('the module keeps both directions open while it holds a NOC reply', async t => {
+  const h = await hub(t);
+  const floor = await register(t, h);
+  // Observe NOC's own frames before anything is sent, so nothing is missed.
+  const events = [];
+  floor.ws.on('message', raw => {
+    const message = JSON.parse(raw.toString());
+    if (message.method === 'noc.event') events.push(message);
+  });
+  const invalidated = new Promise(resolve => {
+    const stop = h.onFloorChange(kind => { if (kind !== 'connect') { stop(); resolve(kind); } });
+  });
+  // NOC's request is on the wire and unanswered; the module uses the same
+  // connection for its own request and for live updates in both directions.
+  const held = h.status();
+  const fromNoc = await floor.next();
+  assert.equal(fromNoc.method, 'floor.status');
+
+  floor.send({ jsonrpc: '2.0', id: 'reverse-ping', method: 'noc.ping' });
+  assert.deepEqual(await floor.next(), { jsonrpc: '2.0', id: 'reverse-ping', result: { pong: true } },
+    'a module-initiated request completes while NOC waits for its reply');
+  floor.send({ jsonrpc: '2.0', method: 'floor.sessionsChanged' });
+  assert.equal(await Promise.race([invalidated, delay(2000).then(() => 'timeout')]), 'invalidate',
+    'a module-initiated live update reaches NOC while the reply is held');
+  h.notify('floor', 'noc.changed', 1);
+  assert.deepEqual(await Promise.race([delay(2000).then(() => []), (async () => {
+    for (let waits = 0; events.length === 0 && waits < 200; waits += 1) await delay(5);
+    return events;
+  })()]), [{ jsonrpc: '2.0', method: 'noc.event', params: { from: 'noc', name: 'noc.changed', data: 1 } }],
+    'NOC delivers its own live update on the same connection');
+
+  floor.send({ jsonrpc: '2.0', id: fromNoc.id, result: status });
+  assert.deepEqual(await held, available, 'the held NOC reply still resolves once the module answers');
+});
+// @relation(RF-SYST-033, scope=range_end)
+
+// @relation(RF-SYST-031, scope=line, role=Test)
 test('NOC mediates two modules and passes requests, replies and updates while a reply is held', { timeout: 5000 }, async t => {
   const fixtureKey = '2'.repeat(64);
   const h = await hub(t, { modules: { fixture: fixtureKey }, routes: [

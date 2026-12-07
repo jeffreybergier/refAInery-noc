@@ -364,6 +364,170 @@ test('the CLI control channel preserves goal bytes and refuses invalid input bef
   assert.equal(calls.length, 2, 'a whitespace-only goal never dispatches to FLOOR');
 });
 
+// @relation(RF-SWT-NOC-011, scope=range_start, role=Test)
+test('the control socket relays every defined CLI type and refuses an unframable command before dispatch', async t => {
+  const dir = await sandbox(t), path = join(dir, 'private', 'control.sock');
+  const pats = createPatStore(() => [first]);
+  t.after(pats.close);
+  await pats.refresh();
+  const calls = [];
+  const hub = { call: async (method, params) => {
+    calls.push([method, params]);
+    return { result: { method } };
+  } };
+  const control = await listenForControl({ path, hub, pats });
+  t.after(control.close);
+  // One write per connection, exactly as one CLI frame is written.
+  const frame = (raw, timeout = 4000) => new Promise(resolve => {
+    const socket = connect(path);
+    socket.setEncoding('utf8').setTimeout(timeout, () => socket.destroy(new Error('Timeout')));
+    let reply = '';
+    socket.on('connect', () => socket.write(raw));
+    socket.on('data', chunk => { reply += chunk; });
+    socket.on('error', error => resolve({ error: error.code, reply: reply.trim() }));
+    socket.on('end', () => resolve({ reply: reply.trim() }));
+  });
+  const json = value => `${JSON.stringify({ pat: first, ...value })}\n`;
+  // The control channel answers with the same { status, body } envelope the CLI prints.
+  const answer = async value => JSON.parse((await frame(json(value))).reply);
+  const outcome = async value => (await answer(value)).body;
+
+  assert.deepEqual(await outcome({ type: 'roots' }), { method: 'floor.roots' });
+  assert.deepEqual(await outcome({ type: 'requests' }), { method: 'floor.requests' });
+  assert.deepEqual(await outcome({ type: 'request-state', id: 'request-7' }), { method: 'floor.requestState' });
+  assert.deepEqual(calls, [['floor.roots', undefined], ['floor.requests', { id: undefined }],
+    ['floor.requestState', { id: 'request-7' }]], 'each CLI type calls exactly its own FLOOR module method');
+
+  // Input that cannot be framed or routed never reaches the module hub.
+  const refused = status => ({ status, body: { error: status === 400 ? 'Invalid request or ineligible root.' : 'A valid PAT is required.' } });
+  assert.deepEqual(await answer({ type: 'session-list' }), refused(400),
+    'a type outside the intake table is refused on the socket without dispatch');
+  assert.deepEqual(await answer({ type: 'request-state' }), refused(400), 'a state read without a request id is refused');
+  assert.deepEqual(await answer({ type: 'cancel', id: 'request-7' }), refused(400), 'a durable command without an operation id is refused');
+  assert.deepEqual(JSON.parse((await frame('{"type":"roots"}\n{"type":"roots"}\n')).reply), refused(400),
+    'two newline-terminated frames on one connection are not one command');
+  assert.deepEqual(JSON.parse((await frame(`${json({ type: 'roots' }).trim()} trailing\n`)).reply), refused(401),
+    'bytes after the newline are not silently dropped');
+  for (const junk of ['\n', 'roots\n']) {
+    assert.deepEqual(JSON.parse((await frame(junk)).reply), refused(401), `${JSON.stringify(junk)} is not a credential`);
+  }
+  // A frame that never ends is never parsed, so the caller gets no answer at all.
+  const unterminated = await frame('{"type":"roots"}', 250);
+  assert.equal(unterminated.reply, '', 'an unterminated frame is not a command');
+  assert.equal(calls.length, 3, 'nothing outside the CLI type table reached the module hub');
+
+  // An oversized frame is dropped without a reply; the listener stays usable.
+  const oversize = await frame(`${json({ type: 'roots', junk: 'x'.repeat(500 * 1024) })}`);
+  assert.equal(oversize.reply, '', 'a frame over the body limit is never dispatched');
+  assert.equal(oversize.error, 'ECONNRESET');
+  assert.equal(calls.length, 3, 'and it reached FLOOR zero times');
+  assert.deepEqual(await outcome({ type: 'roots' }), { method: 'floor.roots' }, 'the control socket serves the next CLI command');
+});
+
+// @relation(RF-SWT-NOC-011, scope=range_end)
+
+// @relation(RF-SWT-NOC-014, scope=line, role=Test)
+test('the local listener submits, lists and reads state without a PAT while the protected listener dispatches nothing', async t => {
+  const rows = [{ id: 'request-local', status: 'running', title: 'Local goal' }];
+  const dispatched = [];
+  const hub = { call: async (method, params) => {
+    dispatched.push([method, params]);
+    if (method === 'floor.requestState') return { result: { id: params.id, state: 'queued', title: 'Local goal' } };
+    return { result: params?.id ? [{ id: params.id, status: 'running', title: 'Local goal' }] : rows };
+  } };
+  const pats = createPatStore(() => [first]);
+  t.after(pats.close);
+  await pats.refresh();
+  const listeners = await listenForWebListeners({ hub, pats, port: 0, localPort: 0 });
+  t.after(listeners.close);
+  const local = `http://127.0.0.1:${listeners.local.port}`;
+  const guarded = `http://127.0.0.1:${listeners.web.port}`;
+  const read = async (base, path, headers = {}) => {
+    const response = await fetch(base + path, { headers });
+    const text = await response.text();
+    return { status: response.status, body: text && JSON.parse(text), wwwAuthenticate: response.headers.get('www-authenticate') };
+  };
+  assert.deepEqual(await read(local, '/api/requests'), { status: 200, body: rows, wwwAuthenticate: null });
+  assert.deepEqual(await read(local, '/api/requests/request-7'),
+    { status: 200, body: { id: 'request-7', status: 'running', title: 'Local goal' }, wwwAuthenticate: null },
+    'one active request is answered as one row, not the whole list');
+  assert.deepEqual(await read(local, '/api/request-state/request-7'),
+    { status: 200, body: { id: 'request-7', state: 'queued', title: 'Local goal' }, wwwAuthenticate: null },
+    'the local listener relays a durable command state for the CLI and the browser alike');
+  assert.deepEqual(dispatched, [['floor.requests', { id: undefined }], ['floor.requests', { id: 'request-7' }],
+    ['floor.requestState', { id: 'request-7' }]], 'every read goes to FLOOR through the hub, never around it');
+
+  assert.deepEqual(await read(guarded, '/api/requests'),
+    { status: 401, body: { error: 'A valid PAT is required.' }, wwwAuthenticate: 'Bearer' });
+  assert.deepEqual(await read(guarded, '/api/requests/request-7'),
+    { status: 401, body: { error: 'A valid PAT is required.' }, wwwAuthenticate: 'Bearer' });
+  assert.deepEqual(await read(guarded, '/api/request-state/request-7'),
+    { status: 401, body: { error: 'A valid PAT is required.' }, wwwAuthenticate: 'Bearer' });
+  assert.equal(dispatched.length, 3, 'the protected listener dispatches nothing for an unauthenticated reader');
+
+  // A malformed request id is refused before FLOOR is asked, on both listeners.
+  assert.deepEqual(await read(local, '/api/requests/not-a-request'),
+    { status: 404, body: { error: 'Not found.' }, wwwAuthenticate: null }, 'an undefined route is not a partial match');
+  assert.equal((await read(local, '/api/request-state/not-a-request')).status, 404,
+    'a state read for a malformed request id is not a route at all, so FLOOR is never asked');
+  assert.deepEqual(dispatched.at(-1), ['floor.requestState', { id: 'request-7' }]);
+});
+
+// @relation(RF-SWT-NOC-015, scope=line, role=Test)
+test('the protected listener authenticates pages, assets, APIs and live streams against one PAT snapshot', async t => {
+  let reads = 0, tokens = [first], dispatched = 0, streams = 0;
+  const pats = createPatStore(() => { reads++; return tokens; });
+  t.after(pats.close);
+  await pats.refresh();
+  const hub = {
+    floorConnected: () => true,
+    status: async () => { dispatched++; return { available: true, enabled: true, busy: false, halted: false }; },
+    call: async method => {
+      dispatched++;
+      if (method === 'floor.sessionSnapshot') return { result: { rows: [], requests: [] } };
+      assert.equal(method, 'floor.sessionOperation');
+      return { result: { entries: [] } };
+    },
+    setSessionMonitoring() { streams++; },
+  };
+  const web = await listenForWeb({ hub, pats, port: 0, feedOptions: { history: 4, interval: 60 } });
+  t.after(web.close);
+  const base = `http://127.0.0.1:${web.port}`;
+  const check = async (path, headers = {}) => {
+    const response = await fetch(base + path, { headers });
+    const text = await response.text();
+    return { status: response.status, text, wwwAuthenticate: response.headers.get('www-authenticate') };
+  };
+  for (const path of ['/', '/sessions', '/assets/sessions.js', '/assets/refainery.css', '/api/status', '/api/roots',
+    '/api/requests', '/api/config', '/api/pi-sessions', `/api/pi-sessions/${'a'.repeat(64)}/statistics`]) {
+    assert.equal((await check(path)).status, 401, `${path} without a credential`);
+    assert.equal((await check(path, bearer('rfn_' + '7'.repeat(64)))).status, 401, `${path} with an unknown PAT`);
+  }
+  assert.equal(dispatched, 0, 'no refused request reached the module hub');
+  const admitted = bearer(first);
+  assert.equal((await check('/api/status', admitted)).status, 200);
+  assert.equal(reads, 1, 'one PAT snapshot is read for the whole listener, not once per surface');
+
+  // The credential is checked again when the reply is written, so a token
+  // revoked mid-request stops being served.
+  tokens = [];
+  await pats.refresh();
+  const revoked = await check('/api/status', admitted);
+  assert.equal(revoked.status, 401);
+  assert.equal((await check('/sessions', admitted)).status, 401);
+
+  // And a live stream that is already open ends when the snapshot changes.
+  tokens = [first];
+  await pats.refresh();
+  const stream = await fetch(`${base}/api/sync`, { headers: admitted });
+  assert.equal(stream.status, 200);
+  const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+  assert.match((await reader.read()).value, /event: snapshot/);
+  tokens = [];
+  await pats.refresh();
+  assert.equal((await reader.read()).done, true, 'revocation ends the open stream, not just new requests');
+  await reader.cancel().catch(() => {});
+});
 test('loopback proxy upstream uses the external HTTPS origin and still requires a PAT', async t => {
   const pats = createPatStore(() => [first]);
   t.after(pats.close);

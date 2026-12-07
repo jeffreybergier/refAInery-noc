@@ -186,7 +186,7 @@ test('unavailable FLOOR state is reported instead of an empty session list', asy
   assert.deepEqual((await call('GET', '/api/pi-sessions')).json(), { sessions: [row(keyA, '1').session] });
 });
 
-// @relation(RF-SYST-023, scope=line, role=Test)
+// @relation(RF-SYST-034, scope=line, role=Test)
 test('a stream reopened after a module outage presents the authoritative state at rest', async t => {
   const hubKey = '3'.repeat(64);
   const h = await listenForFloor({ port: 0, key: hubKey, heartbeat: 100 });
@@ -294,7 +294,7 @@ test('session asset versions match the served content and revalidation still req
   assert.equal((await f.get('/api/pi-sessions')).headers.get('cache-control'), 'no-store');
 });
 
-// @relation(RF-SYST-023, scope=line, role=Test)
+// @relation(RF-SYST-035, RF-SWT-NOC-012, scope=line, role=Test)
 test('two clients resume independently, transition to live in order, and reset an expired cursor', async t => {
   const f = await fixture(t);
   const directory = await mkdtemp(join(tmpdir(), 'refainery-sync-clients-'));
@@ -340,6 +340,7 @@ test('two clients resume independently, transition to live in order, and reset a
   assert.equal(apply(fresh, await resume.next()).upserts[0].revision, '5');
 });
 
+// @relation(RF-SWT-NOC-010, scope=line, role=Test)
 test('browser and sync streams enforce PAT revocation and explicitly reset after a module outage', async t => {
   const f = await fixture(t);
   for (const path of ['/sessions', '/assets/session-detail.js', '/api/pi-sessions', '/api/pi-sessions/events', '/api/sync']) {
