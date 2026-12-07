@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { EventEmitter } from 'node:events';
 import { WebSocketServer } from 'ws';
 
+// @relation(RF-SW-NOC-013, scope=line, role=Implementation)
 const protocol = 'refainery.module.v2';
 // @relation(RF-SW-NOC-006, RF-SW-NOC-007, scope=range_start, role=Implementation)
 const validReceipt = {
@@ -23,6 +24,7 @@ const matches = (pattern, value) => typeof value === 'string' && pattern.test(va
 
 /** Internal listener. Each module gets a distinct credential; inter-module routes default to deny. */
 export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}, routes = [] }) {
+  // @relation(RF-SW-NOC-015, scope=range_start, role=Implementation)
   const credentials = new Map(Object.entries({ floor: key, ...modules }).map(([role, credential]) => {
     if (role === 'noc' || !rolePattern.test(role) || typeof credential !== 'string' || !/^[a-f0-9]{64}$/.test(credential)) {
       throw new Error('Invalid module key or name.');
@@ -32,11 +34,14 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
   if (Object.hasOwn(modules, 'floor') || new Set([...credentials.values()].map(String)).size !== credentials.size) {
     throw new Error('Module keys must be distinct.');
   }
+  // @relation(RF-SW-NOC-015, scope=range_end)
+  // @relation(RF-SW-NOC-014, scope=range_start, role=Implementation)
   if (!Array.isArray(routes) || routes.some(rule => !rule || rule.from === rule.to ||
       !credentials.has(rule.from) || !credentials.has(rule.to) || ['methods', 'events'].some(kind =>
         rule[kind] !== undefined && (!Array.isArray(rule[kind]) || rule[kind].some(name => !matches(namePattern, name)))))) {
     throw new Error('Invalid module route grants.');
   }
+  // @relation(RF-SW-NOC-014, scope=range_end)
   const server = createServer({ maxHeaderSize: 4096, requestTimeout: 5000, headersTimeout: 5000 },
     (_request, response) => response.writeHead(404, { Connection: 'close' }).end());
   server.setTimeout(5000, socket => socket.destroy());
@@ -56,6 +61,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
   // @relation(RF-SW-NOC-007, RF-SW-NOC-009, scope=range_end)
   }
 
+  // @relation(RF-SW-NOC-014, scope=line, role=Implementation)
   const allowed = (from, to, kind, name) => from !== to && routes.some(rule =>
     rule.from === from && rule.to === to && rule[kind]?.includes(name));
   function notify(role, name, data, from = 'noc') {
@@ -68,6 +74,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
     return true;
   }
 
+  // @relation(RF-SW-NOC-013, scope=range_start, role=Implementation)
   server.on('upgrade', (request, socket, head) => {
     const refuse = (code, reason) => socket.end(`HTTP/1.1 ${code} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     const role = /^\/modules\/([a-z][a-z0-9-]{0,31})$/.exec(request.url)?.[1];
@@ -79,6 +86,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
     const offered = request.headers['sec-websocket-protocol']?.split(',').map(p => p.trim());
     if (!offered?.includes(protocol)) return refuse(400, 'Incompatible Module Protocol');
     if (peers.has(role)) return refuse(409, 'Module Already Connected');
+    // @relation(RF-SW-NOC-013, scope=range_end)
 
     socket.setTimeout(0);
     sockets.handleUpgrade(request, socket, head, ws => {
@@ -102,16 +110,19 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
         try { if (!binary) message = JSON.parse(raw.toString()); } catch { /* Reject malformed input. */ }
         if (!message || message.jsonrpc !== '2.0') return disconnect(peer);
         const { id, method, params } = message;
+        // @relation(RF-SW-NOC-013, scope=range_start, role=Implementation)
         if (!peer.registered) {
           if (typeof id !== 'string' || method !== 'noc.register' || 'params' in message) return disconnect(peer);
           send({ id, result: { registered: true, notifications: true } });
           peer.registered = true;
           clearTimeout(registration);
           if (role === 'floor') events.emit('floorChanged', 'connect');
+        // @relation(RF-SW-NOC-013, scope=range_end)
         } else if (typeof method === 'string') {
           if (raw.length > 512 * 1024) return disconnect(peer);
           if (!Object.hasOwn(message, 'id')) {
             if (method === 'floor.sessionsChanged' && role === 'floor' && !Object.hasOwn(message, 'params')) events.emit('floorChanged', 'invalidate');
+            // @relation(RF-SW-NOC-014, scope=line, role=Implementation)
             else if (method === 'noc.publish' && matches(rolePattern, params?.to) && matches(namePattern, params?.name) &&
                 allowed(role, params.to, 'events', params.name)) notify(params.to, params.name, params.data, role);
             return;
@@ -121,6 +132,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
             send({ id, ...('params' in message ? error(-32602, 'Invalid params') : { result: { pong: true } }) });
           } else if (method === 'noc.call') {
             if (!matches(rolePattern, params?.to) || !matches(namePattern, params?.method)) return send({ id, ...error(-32602, 'Invalid route', 400) });
+            // @relation(RF-SW-NOC-014, scope=line, role=Implementation)
             if (!allowed(role, params.to, 'methods', params.method)) return send({ id, ...error(-32000, 'Route denied', 403) });
             if (peer.incoming.size >= 64) return send({ id, ...error(-32000, 'Module overloaded', 503) });
             peer.incoming.add(id);
@@ -140,6 +152,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
 
   await new Promise((resolve, reject) => {
     server.once('error', reject);
+    // @relation(RF-SW-NOC-015, scope=line, role=Implementation)
     server.listen(port, '127.0.0.1', () => { server.off('error', reject); resolve(); });
   });
   // @relation(RF-SW-NOC-005, RF-SW-NOC-007, scope=range_start, role=Implementation)

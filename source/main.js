@@ -6,6 +6,7 @@ import { listenForControl } from './control.js';
 import { createPatStore, readVaultPats } from './pats.js';
 import { listenForWebListeners } from './web.js';
 
+// @relation(RF-SW-NOC-015, scope=range_start, role=Implementation)
 async function loadKey(path) {
   try {
     const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -20,11 +21,13 @@ async function loadKey(path) {
     } finally { await file.close(); }
   } catch { throw new Error('FLOOR module key must be a private, owned file containing 64 lowercase hex digits.'); }
 }
+// @relation(RF-SW-NOC-015, scope=range_end)
 
 const close = [];
 async function stop() { await Promise.allSettled(close.map(fn => fn())); }
 
 try {
+  // @relation(RF-SW-NOC-015, scope=range_start, role=Implementation)
   const path = process.env.REFAINERY_FLOOR_MODULE_KEY_FILE;
   const port = Number(process.env.REFAINERY_NOC_MODULE_PORT ?? 8001);
   if (!path || !Number.isInteger(port) || port < 1 || port > 65535) {
@@ -43,6 +46,7 @@ try {
     throw new Error('NOC requires distinct valid ports for the local web, PAT-protected web, and module listeners.');
   }
   // @relation(RF-SW-NOC-001, scope=range_end)
+  // @relation(RF-SW-NOC-015, scope=range_end)
   const tls = keyFile && { key: await readFile(keyFile), cert: await readFile(certFile) };
   // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
   const pats = createPatStore(() => readVaultPats(vault, item, credentialDir), {

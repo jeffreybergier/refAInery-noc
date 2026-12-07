@@ -34,11 +34,11 @@ export async function listenForWeb(options) {
   } catch (error) { feed.close(); throw error; }
 }
 
-// @relation(RF-SW-NOC-001, scope=range_start, role=Implementation)
+// @relation(RF-SW-NOC-001, RF-SW-NOC-015, scope=range_start, role=Implementation)
 export async function listenForWebListeners({ localPort, ...options }) {
   if (!Number.isInteger(localPort) || localPort < 0 || localPort > 65535 || (localPort !== 0 && localPort === options.port)) {
     throw new Error('The local NOC listener requires its own port.');
-  // @relation(RF-SW-NOC-001, scope=range_end)
+  // @relation(RF-SW-NOC-001, RF-SW-NOC-015, scope=range_end)
   }
   // Both listeners share one feed: FLOOR has a single monitoring switch and
   // browser and sync clients must observe the same revisions regardless of port.
