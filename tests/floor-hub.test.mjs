@@ -110,6 +110,7 @@ test('NOC answers a request with no params and reports a defined error for the r
   assert.deepEqual(await readiness, available);
 });
 
+// @relation(RF-SWT-NOC-016, scope=line, role=Test)
 test('NOC negotiates the module protocol from the offered versions and requires one', async t => {
   const alpha = 'a'.repeat(64), beta = 'b'.repeat(64);
   const h = await hub(t, { modules: { alpha, beta } });
@@ -161,6 +162,7 @@ test('a cancellation without a valid application receipt is not acknowledged', a
   assert.deepEqual(await pending, { status: 504 });
 });
 
+// @relation(RF-SWT-NOC-016, scope=line, role=Test)
 test('NOC rejects an absent, wrong, browser-origin, or wrong-protocol peer before any operation', async t => {
   const h = await hub(t);
   assert.equal((await openPeer(t, h, { authorization: null })).refused, 401, 'no credential');
@@ -174,6 +176,7 @@ test('NOC rejects an absent, wrong, browser-origin, or wrong-protocol peer befor
   assert.deepEqual(await h.status(), { available: false }, 'no rejected peer became a module');
 });
 
+// @relation(RF-SWT-NOC-016, scope=line, role=Test)
 test('NOC refuses a second module claiming the FLOOR role', async t => {
   const h = await hub(t);
   const incumbent = await register(t, h);
@@ -244,7 +247,7 @@ test('the module keeps both directions open while it holds a NOC reply', async t
 });
 // @relation(RF-SYST-033, scope=range_end)
 
-// @relation(RF-SYST-031, scope=line, role=Test)
+// @relation(RF-SYST-031, RF-SWT-NOC-017, scope=line, role=Test)
 test('NOC mediates two modules and passes requests, replies and updates while a reply is held', { timeout: 5000 }, async t => {
   const fixtureKey = '2'.repeat(64);
   const h = await hub(t, { modules: { fixture: fixtureKey }, routes: [
