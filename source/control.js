@@ -4,12 +4,15 @@ import { dirname, isAbsolute } from 'node:path';
 import { bodyLimit, failure, intake } from './intake.js';
 
 export async function listenForControl({ path, hub, pats }) {
+  // @relation(RF-SW-NOC-004, scope=range_start, role=Implementation)
   if (!isAbsolute(path)) throw new Error('NOC control socket path must be absolute.');
   const dir = dirname(path);
   await mkdir(dir, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error; });
   const stat = await lstat(dir);
   if (!stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077)) throw new Error('Unsafe NOC control directory.');
+  // @relation(RF-SW-NOC-004, scope=range_end)
   const sockets = new Set();
+  // @relation(RF-SW-NOC-004, RF-SW-NOC-005, scope=range_start, role=Implementation)
   const server = createServer(socket => {
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
@@ -32,11 +35,14 @@ export async function listenForControl({ path, hub, pats }) {
       if (!pats.authenticate(message?.pat)) { reply(failure(401)); return; }
       void intake(hub, message.type, message, 'cli').then(reply, () => reply(failure(500)));
     });
+  // @relation(RF-SW-NOC-004, RF-SW-NOC-005, scope=range_end)
   });
   server.maxConnections = 64;
+  // @relation(RF-SW-NOC-004, scope=range_start, role=Implementation)
   // Refuse any existing path, including a stale socket. Never replace a live socket or file.
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(path, resolve); });
   try { await chmod(path, 0o600); }
+  // @relation(RF-SW-NOC-004, scope=range_end)
   catch (error) { await new Promise(resolve => server.close(resolve)); throw error; }
   return { async close() {
     for (const socket of sockets) socket.destroy();

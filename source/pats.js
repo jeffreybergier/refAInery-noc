@@ -27,24 +27,30 @@ export function createPatStore(load, { interval = 10 * 60_000, onError = () => {
   const changed = () => { for (const listener of listeners) listener(); };
   function refresh() {
     if (stopped) return Promise.resolve();
+    // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
     return pending ??= Promise.resolve().then(load).then(values => {
       const next = new Set(values.filter(v => typeof v === 'string' && tokenPattern.test(v)).map(digest));
       if (stopped) return;
       pats = next;
       for (const [id, session] of sessions) {
         if (!pats.has(session.pat) || session.until <= now()) sessions.delete(id);
+      // @relation(RF-SW-NOC-002, scope=range_end)
       }
       changed();
     }).catch(() => { if (!stopped) onError(); }).finally(() => { pending = undefined; });
   }
+  // @relation(RF-SW-NOC-002, scope=line, role=Implementation)
   const timer = setInterval(refresh, interval).unref();
+  // @relation(RF-SW-NOC-002, RF-SW-NOC-004, scope=range_start, role=Implementation)
   function authenticate(value) {
     if (typeof value !== 'string' || !tokenPattern.test(value)) return undefined;
     const key = digest(value);
     return pats.has(key) ? key : undefined;
+  // @relation(RF-SW-NOC-002, RF-SW-NOC-004, scope=range_end)
   }
   return {
     refresh, authenticate,
+    // @relation(RF-SW-NOC-002, scope=line, role=Implementation)
     onChange(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     login(value) {
       const pat = authenticate(value);
@@ -54,11 +60,13 @@ export function createPatStore(load, { interval = 10 * 60_000, onError = () => {
       sessions.set(digest(id), { pat, until: now() + 8 * 3600_000 });
       return id;
     },
+    // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
     session(id) {
       if (typeof id !== 'string' || !/^[a-f0-9]{64}$/.test(id)) return undefined;
       const key = digest(id), session = sessions.get(key);
       if (session && session.until > now() && pats.has(session.pat)) return session.pat;
       sessions.delete(key);
+    // @relation(RF-SW-NOC-002, scope=range_end)
     },
     close() { stopped = true; clearInterval(timer); pats.clear(); sessions.clear(); changed(); listeners.clear(); },
   };

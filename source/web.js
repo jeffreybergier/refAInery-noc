@@ -32,12 +32,15 @@ export async function listenForWeb(options) {
   } catch (error) { feed.close(); throw error; }
 }
 
+// @relation(RF-SW-NOC-001, scope=range_start, role=Implementation)
 export async function listenForWebListeners({ localPort, ...options }) {
   if (!Number.isInteger(localPort) || localPort < 0 || localPort > 65535 || (localPort !== 0 && localPort === options.port)) {
     throw new Error('The local NOC listener requires its own port.');
+  // @relation(RF-SW-NOC-001, scope=range_end)
   }
   // Both listeners share one feed: FLOOR has a single monitoring switch and
   // browser and sync clients must observe the same revisions regardless of port.
+  // @relation(RF-SW-NOC-011, scope=line, role=Implementation)
   const feed = createSessionFeed(options.hub, options.pats, options.feedOptions);
   const listeners = [];
   const close = async () => {
@@ -45,14 +48,17 @@ export async function listenForWebListeners({ localPort, ...options }) {
     await Promise.all(listeners.map(listener => listener.close()));
   };
   try {
+    // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
     const web = await listen(options, feed, false);
     listeners.push(web);
+    // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
     const local = await listen({ hub: options.hub, port: localPort }, feed, true);
     listeners.push(local);
     return { web, local, close };
   } catch (error) { await close(); throw error; }
 }
 
+// @relation(RF-SW-NOC-001, scope=line, role=Implementation)
 async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }, feed, localOnly) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
@@ -82,6 +88,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
     res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     const send = (status, body, mime = 'application/json; charset=utf-8') => {
+      // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
       if (status === 401) res.setHeader('WWW-Authenticate', 'Bearer');
       // no-referrer also suppresses the Origin needed for same-origin browser POSTs.
       if (mime === html) res.setHeader('Referrer-Policy', 'same-origin');
@@ -112,36 +119,49 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       const allowed = assets.get(path)?.hash ? ['v'] : queryKeys.get(path) ?? (session && queryKeys.get(session[2] ?? 'detail')) ?? [];
       if ([...params].some(([name, value]) => /rfn_[a-f0-9]{64}/i.test(value) || !allowed?.includes(name))) return reject(401);
       if ([...params.keys()].some(name => params.getAll(name).length !== 1)) return reject(400);
+      // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
       const authority = req.headers.host;
       const local = authority === `127.0.0.1:${server.address().port}` || (!localOnly && authority === `localhost:${server.address().port}`);
       const https = !!origin && authority === origin.host;
       const expected = https ? origin.origin : local && host === '127.0.0.1' ? `${tls ? 'https' : 'http'}://${authority}` : undefined;
       const sameOrigin = expected && req.headers.origin === expected &&
+        // @relation(RF-SW-NOC-003, scope=range_end)
         (!req.headers['sec-fetch-site'] || req.headers['sec-fetch-site'] === 'same-origin');
+      // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
       const auth = req.headers.authorization;
       const cookie = /(?:^|;\s*)rfn_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
       const authenticate = () => localOnly || (auth === undefined ? pats.session(cookie) : pats.authenticate(/^Bearer (\S+)$/i.exec(auth)?.[1]));
+      // @relation(RF-SW-NOC-002, scope=range_end)
+      // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
       if (path === '/login' && req.method === 'POST') {
         if (localOnly) return reject(404);
         if (!sameOrigin) return reject(403);
         if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded') return reject(415);
         const fields = new URLSearchParams(await body(1024));
+        // @relation(RF-SW-NOC-002, scope=line, role=Implementation)
         const id = pats.login(fields.get('pat'));
         if (!id) return signIn(true);
         const secure = https || tls || authority.startsWith('localhost:');
         res.writeHead(303, { Location: '/', 'Set-Cookie': `rfn_session=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800${secure ? '; Secure' : ''}` }).end();
         return;
+      // @relation(RF-SW-NOC-003, scope=range_end)
       }
+      // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
       if (!authenticate()) {
         // /goals is a legacy path for the Goal Desk tab; signed-out visitors get the login page first.
         return expected && ['/', '/sessions', '/goals'].includes(path) && req.method === 'GET' ? signIn() : reject(401);
+      // @relation(RF-SW-NOC-002, scope=range_end)
       }
+      // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
       if (!expected || (req.headers.origin && req.headers.origin !== expected) ||
+          // @relation(RF-SW-NOC-003, scope=range_end)
           ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site'])) return reject(403);
       const readMethod = req.method === 'GET' || req.method === 'HEAD';
       if (readMethod && path === '/goals') { res.writeHead(303, { Location: '/' }).end(); return; }
       if (readMethod) {
+        // @relation(RF-SW-NOC-002, RF-SW-NOC-003, scope=range_start, role=Implementation)
         const asset = assets.get(path === '/' ? '/sessions' : /^\/sessions\/[a-f0-9]{64}$/.test(path) ? 'detail' : path);
+        // @relation(RF-SW-NOC-002, RF-SW-NOC-003, scope=range_end)
         if (asset && path !== 'detail') {
           if (asset.hash) {
             const etag = `"${asset.hash}"`;
@@ -155,71 +175,103 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
           }
           return send(200, asset.content, asset.mime);
         }
+        // @relation(RF-SW-NOC-008, scope=range_start, role=Implementation)
         if (path === '/api/pi-sessions/events' || path === '/api/sync') {
+          // @relation(RF-SW-NOC-010, scope=line, role=Implementation)
           const key = params.get('key'), saved = params.get('cursor');
           if ((key !== null && !sessionKey.test(key)) || (saved !== null && !cursorPattern.test(saved))) return reject(400);
+          // @relation(RF-SW-NOC-008, scope=line, role=Implementation)
           if (req.method === 'HEAD') return hub.floorConnected?.() ? send(200, '', 'text/event-stream; charset=utf-8') : reject(503);
+          // @relation(RF-SW-NOC-008, scope=range_end)
+          // @relation(RF-SW-NOC-011, scope=line, role=Implementation)
           const status = await feed.connect(res, authenticate, { kind: path === '/api/sync' ? 'sync' : 'browser', key, saved });
+          // @relation(RF-SW-NOC-008, scope=line, role=Implementation)
           if (status) return reject(status);
           return;
         }
+        // @relation(RF-SW-NOC-002, RF-SW-NOC-008, scope=range_start, role=Implementation)
         if (path === '/api/pi-sessions') {
           const list = await feed.list();
           if (!authenticate()) return reject(401);
           return list ? send(200, list) : send(503, { error: hub.floorConnected?.() === false ?
             'No headless FLOOR is connected to NOC. Sessions and goals are unavailable until FLOOR connects.' :
             'NOC could not load session data from FLOOR. Retrying…' });
+        // @relation(RF-SW-NOC-002, RF-SW-NOC-008, scope=range_end)
         }
       }
       const readReceipt = path === '/api/pi-sessions/read' || session?.[2] === 'read';
       const followup = session?.[2] === 'prompt';
+      // @relation(RF-SW-NOC-008, RF-SW-NOC-009, scope=range_start, role=Implementation)
       if ((readMethod && (path === '/api/config' || (session && !readReceipt && !followup))) ||
+          // @relation(RF-SW-NOC-008, RF-SW-NOC-009, scope=range_end)
           (req.method === 'POST' && (readReceipt || followup))) {
+        // @relation(RF-SW-NOC-008, scope=range_start, role=Implementation)
         let op = path === '/api/config' ? 'config' : session?.[2] ?? 'detail', prompt;
         if (session?.[2] === 'statistics/responses') op = 'responses';
+        // @relation(RF-SW-NOC-008, scope=range_end)
+        // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
         if (req.method === 'POST') {
           op = followup ? 'prompt' : 'read';
           if (!sameOrigin || req.headers['x-refainery-request'] !== (followup ? 'submit' : 'read')) return reject(403);
+          // @relation(RF-SW-NOC-003, RF-SW-NOC-012, scope=range_start, role=Implementation)
           if (followup) {
             if (req.headers['content-type'] !== 'application/json') return reject(415);
             let data;
             try { data = JSON.parse(await body(bodyLimit)); } catch (e) { return reject(e.status ?? 400); }
             if (!data || Object.keys(data).length !== 1 || typeof data.prompt !== 'string') return reject(400);
             prompt = data.prompt;
+          // @relation(RF-SW-NOC-003, RF-SW-NOC-012, scope=range_end)
           } else req.resume();
+        // @relation(RF-SW-NOC-003, scope=range_end)
         }
+        // @relation(RF-SW-NOC-002, RF-SW-NOC-012, scope=line, role=Implementation)
         if (!authenticate()) return reject(401);
+        // @relation(RF-SW-NOC-008, scope=range_start, role=Implementation)
         if (op === 'config') {
           if (req.method === 'HEAD') return hub.floorConnected?.() ? send(200, {}) : reject(503);
           res.setTimeout(45000);
+        // @relation(RF-SW-NOC-008, scope=range_end)
         }
+        // @relation(RF-SW-NOC-008, RF-SW-NOC-009, scope=line, role=Implementation)
         const { result, status, detail } = await hub.call('floor.sessionOperation', { op, key: session?.[1], query, prompt });
+        // @relation(RF-SW-NOC-002, scope=line, role=Implementation)
         if (!authenticate()) return reject(401);
+        // @relation(RF-SW-NOC-012, RF-SW-NOC-007, scope=range_start, role=Implementation)
         if (status) {
+          // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
           if (followup && [502, 504].includes(status)) return send(504, { error: 'Follow-up outcome unknown. Check the transcript before sending again.' });
           return detail ? send(status, { error: detail }) : reject(status);
         }
         return send(followup ? 202 : 200, result);
+      // @relation(RF-SW-NOC-012, RF-SW-NOC-007, scope=range_end)
       }
       const state = /^\/api\/request-state\/(request-[\w-]+)$/.exec(path);
       const action = /^\/api\/requests\/(request-[\w-]+)\/(cancel|steer|wrap-up)$/.exec(path);
+      // @relation(RF-SW-NOC-001, scope=range_start, role=Implementation)
       if (readMethod) {
         const detail = /^\/api\/requests\/(request-[\w-]+)$/.exec(path);
         const route = state ? 'request-state' : detail ? 'requests' : routes.get(path);
         if (!route) return reject(404);
         const result = await intake(hub, route, { id: state?.[1] ?? detail?.[1] }, 'web');
         return send(result.status, detail && result.status === 200 ? result.body[0] : result.body);
+      // @relation(RF-SW-NOC-001, scope=range_end)
       }
+      // @relation(RF-SW-NOC-001, RF-SW-NOC-003, scope=range_start, role=Implementation)
       if ((path === '/api/requests' || action) && req.method === 'POST') {
         const type = action?.[2] ?? 'submit';
         if (!sameOrigin || req.headers['x-refainery-request'] !== type) return reject(403);
+        // @relation(RF-SW-NOC-003, scope=line, role=Implementation)
         if (req.headers['content-type'] !== 'application/json') return reject(415);
+        // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
         let params;
         try { params = JSON.parse(await body(bodyLimit)); }
         catch (error) { return reject(error.status ?? 400); }
         // A PAT may have been revoked while the body was arriving.
+        // @relation(RF-SW-NOC-003, scope=range_end)
         if (!authenticate()) return reject(401);
+        // @relation(RF-SW-NOC-003, RF-SW-NOC-006, RF-SW-NOC-007, scope=line, role=Implementation)
         const result = await intake(hub, type, action ? { ...params, id: action[1] } : params, 'web');
+        // @relation(RF-SW-NOC-001, RF-SW-NOC-003, scope=range_end)
         return send(result.status, result.body);
       }
       reject(404);

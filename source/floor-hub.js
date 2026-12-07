@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { WebSocketServer } from 'ws';
 
 const protocol = 'refainery.module.v2';
+// @relation(RF-SW-NOC-006, RF-SW-NOC-007, scope=range_start, role=Implementation)
 const validReceipt = {
   'floor.submit': result => typeof result?.requestId === 'string' && /^request-[\w-]+$/.test(result.requestId) &&
     result.runId === null && result.status === 'queued',
@@ -11,6 +12,7 @@ const validReceipt = {
     result.cancellationAccepted === true,
   'floor.steer': (result, params) => result?.steeringAccepted === true && result.requestId === params?.requestId &&
     result.operationId === params?.operationId && result.kind === params?.kind,
+// @relation(RF-SW-NOC-006, RF-SW-NOC-007, scope=range_end)
 };
 const unavailable = () => ({ available: false });
 const error = (code, message, status) => ({ error: { code, message, ...(status && { data: { status } }) } });
@@ -44,12 +46,14 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
   const peers = new Map(), events = new EventEmitter();
   let statusRequest, sequence = 0;
 
+  // @relation(RF-SW-NOC-007, RF-SW-NOC-009, scope=range_start, role=Implementation)
   function disconnect(peer) {
     if (peers.get(peer.role) !== peer) return;
     peers.delete(peer.role);
     for (const request of peer.pending.values()) request.fail();
     if (peer.registered && peer.role === 'floor') events.emit('floorChanged', 'disconnect');
     peer.ws.terminate();
+  // @relation(RF-SW-NOC-007, RF-SW-NOC-009, scope=range_end)
   }
 
   const allowed = (from, to, kind, name) => from !== to && routes.some(rule =>
@@ -138,17 +142,22 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
     server.once('error', reject);
     server.listen(port, '127.0.0.1', () => { server.off('error', reject); resolve(); });
   });
+  // @relation(RF-SW-NOC-005, RF-SW-NOC-007, scope=range_start, role=Implementation)
   function callModule(role, method, params) {
     const peer = peers.get(role);
+    // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
     if (!peer?.registered || peer.pending.size >= 64 || peer.ws.bufferedAmount > 512 * 1024) return Promise.resolve({ status: 503 });
     const id = `noc-${++sequence}`;
     const { promise, resolve } = Promise.withResolvers();
     const session = role === 'floor' && ['floor.sessionSnapshot', 'floor.sessionOperation'].includes(method);
     const timeout = setTimeout(() => disconnect(peer), session ? (params?.op === 'config' ? 40000 : 15000) : 2000);
     const finish = value => { clearTimeout(timeout); peer.pending.delete(id); resolve(value); };
+    // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
     const check = role === 'floor' && Object.hasOwn(validReceipt, method) ? validReceipt[method] : undefined;
     const mutation = check || (role === 'floor' && method === 'floor.sessionOperation' && params?.op === 'prompt');
+    // @relation(RF-SW-NOC-007, scope=range_start, role=Implementation)
     peer.pending.set(id, {
+      // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
       fail: () => finish({ status: mutation ? 504 : 503 }),
       receive({ result, error: failure }) {
         if (method === 'floor.status' && (!result || ![result.enabled, result.busy, result.halted].every(v => typeof v === 'boolean'))) {
@@ -159,12 +168,16 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
         const detail = method === 'floor.sessionOperation' && typeof failure?.data?.detail === 'string' ? failure.data.detail.slice(0, 256) : undefined;
         finish(failure === undefined ? { result } : { status: statuses.includes(status) ? status : mutation ? 504 : 502, ...(detail && { detail }) });
       },
+    // @relation(RF-SW-NOC-007, scope=range_end)
     });
+    // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
     peer.ws.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), sendError => {
       if (sendError) disconnect(peer);
     });
     return promise;
   }
+  // @relation(RF-SW-NOC-005, RF-SW-NOC-007, scope=range_end)
+  // @relation(RF-SW-NOC-005, scope=line, role=Implementation)
   const call = (method, params) => callModule('floor', method, params);
   return {
     port: server.address().port,

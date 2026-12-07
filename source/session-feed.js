@@ -11,9 +11,13 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
   let generation = 0, pendingGeneration, idleGeneration, syncStarted = false;
   let bytes = 0;
   const entries = [], clients = new Set();
+  // @relation(RF-SW-NOC-009, RF-SW-NOC-010, scope=range_start, role=Implementation)
   const cursor = (n = seq) => `${epoch}:${n}`;
+  // @relation(RF-SW-NOC-010, scope=line, role=Implementation)
   const snapshot = () => ({ cursor: cursor(), sessions: [...current.rows.values()], requests: current.requests });
 
+  // @relation(RF-SW-NOC-009, RF-SW-NOC-010, scope=range_end)
+  // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
   function write(client, text) {
     if (!client.authenticate() || client.res.writableNeedDrain) { client.res.destroy(); return false; }
     if (client.res.writableEnded || client.res.destroyed) return false;
@@ -22,7 +26,9 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
   }
   function revoke() {
     for (const client of clients) if (!client.authenticate()) client.res.end();
+  // @relation(RF-SW-NOC-002, scope=range_end)
   }
+  // @relation(RF-SW-NOC-009, scope=range_start, role=Implementation)
   function reset() {
     generation++;
     current = undefined;
@@ -32,7 +38,9 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
   function unavailable() {
     reset();
     for (const client of clients) client.res.end();
+  // @relation(RF-SW-NOC-009, scope=range_end)
   }
+  // @relation(RF-SW-NOC-011, scope=range_start, role=Implementation)
   function updateMonitoring() {
     const needed = !stopped && (syncStarted || clients.size > 0);
     if (needed === !!timer) return;
@@ -45,15 +53,19 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
       idleGeneration = generation;
     }
     void hub.setSessionMonitoring?.(needed);
+  // @relation(RF-SW-NOC-011, scope=range_end)
   }
+  // @relation(RF-SW-NOC-009, RF-SW-NOC-010, scope=range_start, role=Implementation)
   function commit({ rows, requests }) {
     const next = new Map(rows.map(row => [row.session.key, row]));
+    // @relation(RF-SW-NOC-009, scope=line, role=Implementation)
     if (!current) { current = { rows: next, requests }; return; }
     const upserts = [...next.values()].filter(row => row.revision !== current.rows.get(row.session.key)?.revision);
     const removals = [...current.rows.keys()].filter(key => !next.has(key));
     const queue = JSON.stringify(current.requests) !== JSON.stringify(requests);
     current = { rows: next, requests };
     if (!upserts.length && !removals.length && !queue) return;
+    // @relation(RF-SW-NOC-010, scope=range_start, role=Implementation)
     let wire;
     if (syncStarted) {
       const change = { cursor: cursor(++seq), upserts, removals, ...(queue && { requests }) };
@@ -62,7 +74,9 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
       entries.push({ seq, wire, size });
       bytes += size;
       while (entries.length && (entries.length > history || bytes > 16 * 1024 * 1024)) bytes -= entries.shift().size;
+    // @relation(RF-SW-NOC-010, scope=range_end)
     }
+    // @relation(RF-SW-NOC-010, scope=range_start, role=Implementation)
     let browserPatch;
     for (const client of clients) {
       if (client.kind === 'sync') write(client, wire);
@@ -75,39 +89,51 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
           (queue ? frame('queue', requests) : '');
         if (browserPatch) write(client, browserPatch);
       }
+    // @relation(RF-SW-NOC-010, scope=range_end)
     }
+  // @relation(RF-SW-NOC-009, RF-SW-NOC-010, scope=range_end)
   }
+  // @relation(RF-SW-NOC-009, scope=range_start, role=Implementation)
   function refresh() {
     if (stopped) return Promise.resolve(false);
     if (pending) return pending;
     pendingGeneration = generation;
     return pending = (async () => {
       try {
+        // @relation(RF-SW-NOC-009, scope=line, role=Implementation)
         const { result } = await hub.call('floor.sessionSnapshot');
         if (stopped || pendingGeneration !== generation) return false;
+        // @relation(RF-SW-NOC-008, scope=range_start, role=Implementation)
         if ((hub.floorConnected && !hub.floorConnected()) || !Array.isArray(result?.rows) || !Array.isArray(result.requests)) {
           unavailable(); return false;
+        // @relation(RF-SW-NOC-008, scope=range_end)
         }
         commit(result);
         return true;
       } catch {
+        // @relation(RF-SW-NOC-008, scope=line, role=Implementation)
         if (!stopped && pendingGeneration === generation) unavailable();
         return false;
+      // @relation(RF-SW-NOC-009, scope=range_end)
       }
     })().finally(() => {
       pending = undefined;
       if (dirty && timer) { dirty = false; void refresh(); }
     });
   }
+  // @relation(RF-SW-NOC-008, RF-SW-NOC-009, RF-SW-NOC-011, scope=range_start, role=Implementation)
   const unsubscribe = hub.onFloorChange?.(kind => {
     if (kind === 'disconnect') { unavailable(); return; }
     if (!timer) return;
     if (kind === 'connect') void hub.setSessionMonitoring?.(true);
     if (pending) dirty = true;
     else void refresh();
+  // @relation(RF-SW-NOC-008, RF-SW-NOC-009, RF-SW-NOC-011, scope=range_end)
   });
+  // @relation(RF-SW-NOC-002, scope=line, role=Implementation)
   const unsubPats = pats.onChange?.(revoke);
 
+  // @relation(RF-SW-NOC-009, scope=range_start, role=Implementation)
   async function load() {
     // If an idle transition invalidated an old scan, let it finish before
     // asking FLOOR for a new baseline; its index coalesces concurrent scans.
@@ -119,41 +145,55 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
     if (generation !== started && generation === idleGeneration) return await refresh() && current;
     return undefined;
   }
+  // @relation(RF-SW-NOC-009, scope=range_end)
   const keepAlive = setInterval(() => {
     for (const client of clients) write(client, ': heartbeat\n\n');
   }, 4000).unref();
   return {
+    // @relation(RF-SW-NOC-008, scope=range_start, role=Implementation)
     async list() {
       if (!await load() || !current) return undefined;
       return { sessions: [...current.rows.values()].map(row => row.session) };
+    // @relation(RF-SW-NOC-008, scope=range_end)
     },
+    // @relation(RF-SW-NOC-002, RF-SW-NOC-008, RF-SW-NOC-011, scope=range_start, role=Implementation)
     async connect(res, authenticate, { kind, key, saved }) {
       if (clients.size >= 64 || !await load()) return 503;
       if (!current || clients.size >= 64 || stopped) return 503;
+      // @relation(RF-SW-NOC-002, scope=line, role=Implementation)
       if (!authenticate()) return 401;
       if (res.destroyed) return;
+      // @relation(RF-SW-NOC-011, scope=line, role=Implementation)
       const client = { res, authenticate, kind, key };
       clients.add(client);
       if (kind === 'sync') syncStarted = true;
+      // @relation(RF-SW-NOC-011, scope=line, role=Implementation)
       res.on('close', () => { clients.delete(client); updateMonitoring(); });
       updateMonitoring();
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
       let initial = 'retry: 2000\n\n';
+      // @relation(RF-SW-NOC-009, RF-SW-NOC-010, scope=range_start, role=Implementation)
       if (kind === 'sync') {
         const [generation, n] = saved?.split(':') ?? [];
         const sequence = Number(n);
         if (generation === epoch && sequence >= (entries[0]?.seq ?? seq + 1) - 1 && sequence <= seq) {
+          // @relation(RF-SW-NOC-010, scope=line, role=Implementation)
           initial += entries.filter(entry => entry.seq > sequence).map(entry => entry.wire).join('');
         } else {
+          // @relation(RF-SW-NOC-009, RF-SW-NOC-010, scope=line, role=Implementation)
           if (saved) initial += frame('reset', { reason: 'cursor-unavailable' });
           initial += frame('snapshot', snapshot());
+        // @relation(RF-SW-NOC-009, RF-SW-NOC-010, scope=range_end)
         }
       } else if (key) initial += frame('session', { available: current.rows.has(key) });
+      // @relation(RF-SW-NOC-008, scope=line, role=Implementation)
       else initial += frame('snapshot', { sessions: [...current.rows.values()].map(row => row.session), requests: current.requests });
       // Replay and live registration are synchronous: no commit can interleave.
+      // @relation(RF-SW-NOC-010, scope=line, role=Implementation)
       write(client, initial);
     },
+    // @relation(RF-SW-NOC-002, RF-SW-NOC-008, RF-SW-NOC-011, scope=range_end)
     close() {
       stopped = true;
       updateMonitoring();

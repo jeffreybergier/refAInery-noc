@@ -38,24 +38,30 @@ try {
   const socket = process.env.REFAINERY_NOC_CONTROL_SOCKET ?? (runtimeDir && join(runtimeDir, 'refainery-noc', 'control.sock'));
   if (!vault || !item || !credentialDir || !socket || !Number.isInteger(webPort) || webPort < 1 || webPort > 65535 ||
       Boolean(keyFile) !== Boolean(certFile)) throw new Error('Invalid NOC web, control socket, TLS, or vault configuration.');
+  // @relation(RF-SW-NOC-001, scope=range_start, role=Implementation)
   if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535 || new Set([localPort, webPort, port]).size !== 3) {
     throw new Error('NOC requires distinct valid ports for the local web, PAT-protected web, and module listeners.');
   }
+  // @relation(RF-SW-NOC-001, scope=range_end)
   const tls = keyFile && { key: await readFile(keyFile), cert: await readFile(certFile) };
+  // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
   const pats = createPatStore(() => readVaultPats(vault, item, credentialDir), {
     onError: () => console.error('refAInery NOC: PAT refresh failed; retaining the last successful snapshot.'),
   });
   close.push(pats.close);
   await pats.refresh();
+  // @relation(RF-SW-NOC-002, scope=range_end)
   const routingFile = process.env.REFAINERY_NOC_MODULE_ROUTES_FILE;
   const routing = routingFile ? JSON.parse(await readFile(routingFile, 'utf8')) : {};
   const modules = Object.fromEntries(await Promise.all(Object.entries(routing.moduleKeyFiles ?? {})
     .map(async ([role, file]) => [role, await loadKey(file)])));
   const hub = await listenForFloor({ port, key: await loadKey(path), modules, routes: routing.routes });
   close.push(hub.close);
+  // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
   const listeners = await listenForWebListeners({ hub, pats, port: webPort, localPort, host, tls,
     publicOrigin: process.env.REFAINERY_NOC_PUBLIC_ORIGIN });
   close.push(listeners.close);
+  // @relation(RF-SW-NOC-004, RF-SW-NOC-005, scope=line, role=Implementation)
   const control = await listenForControl({ path: socket, hub, pats });
   close.push(control.close);
   const { web, local } = listeners;
