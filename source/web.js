@@ -117,6 +117,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       const [path, query = ''] = (req.url ?? '/').split(/\?(.*)/s, 2);
       if (query.length > 4096) return reject(400);
       const sessionPage = sessionPageRoute.test(path);
+      const browserPage = sessionPage || path === '/' || path === '/sessions' || path === '/goals';
       const session = sessionRoute.exec(path);
       const params = new URLSearchParams(query);
       const allowed = sessionPage ? sessionPageQueryKeys : assets.get(path)?.hash ? ['v'] :
@@ -137,7 +138,8 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       const authenticate = () => localOnly || (auth === undefined ? pats.session(cookie) : pats.authenticate(/^Bearer (\S+)$/i.exec(auth)?.[1]));
       // @relation(RF-SW-NOC-002, scope=range_end)
       // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
-      if (path === '/login' && req.method === 'POST') {
+      // The sign-in form posts to the current page so no separate redirect target is needed.
+      if ((browserPage || path === '/login') && req.method === 'POST') {
         if (localOnly) return reject(404);
         if (!sameOrigin) return reject(403);
         if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded') return reject(415);
@@ -146,14 +148,14 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         const id = pats.login(fields.get('pat'));
         if (!id) return signIn(true);
         const secure = https || tls || authority.startsWith('localhost:');
-        res.writeHead(303, { Location: '/', 'Set-Cookie': `rfn_session=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800${secure ? '; Secure' : ''}` }).end();
+        const destination = browserPage ? `${path}${new URL(req.url, expected).search}` : '/';
+        res.writeHead(303, { Location: destination, 'Set-Cookie': `rfn_session=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800${secure ? '; Secure' : ''}` }).end();
         return;
       // @relation(RF-SW-NOC-003, scope=range_end)
       }
       // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
       if (!authenticate()) {
-        // /goals is a legacy path for the Goal Desk tab; signed-out visitors get the login page first.
-        return expected && ['/', '/sessions', '/goals'].includes(path) && req.method === 'GET' ? signIn() : reject(401);
+        return expected && browserPage && req.method === 'GET' ? signIn() : reject(401);
       // @relation(RF-SW-NOC-002, scope=range_end)
       }
       // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)

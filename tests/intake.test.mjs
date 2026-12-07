@@ -570,11 +570,15 @@ test('loopback proxy upstream uses the external HTTPS origin and still requires 
   const throughProxy = (path, headers, body) => new Promise((resolve, reject) => {
     httpRequest(upstream + path, { method: body ? 'POST' : 'GET',
       headers: { Host: new URL(origin).host, ...headers } }, res => {
-      res.resume();
-      res.on('end', () => resolve(res));
+      let text = '';
+      res.setEncoding('utf8');
+      res.on('data', chunk => { text += chunk; });
+      res.on('end', () => resolve({ statusCode: res.statusCode, headers: res.headers, text }));
     }).on('error', reject).end(body);
   });
-  assert.equal((await throughProxy('/api/status')).statusCode, 401);
+  const api = await throughProxy('/api/status');
+  assert.equal(api.statusCode, 401);
+  assert.match(api.headers['content-type'], /^application\/json/);
   const loginHeaders = { Origin: origin, 'Content-Type': 'application/x-www-form-urlencoded' };
   const credentials = new URLSearchParams({ pat: first }).toString();
   assert.equal((await throughProxy('/login', { ...loginHeaders, Origin: upstream }, credentials)).statusCode, 403);
@@ -583,6 +587,32 @@ test('loopback proxy upstream uses the external HTTPS origin and still requires 
   const [cookie] = login.headers['set-cookie'];
   assert.match(cookie, /; Secure(?:;|$)/);
   assert.equal((await throughProxy('/api/status', { Cookie: cookie.split(';')[0] })).statusCode, 200);
+
+  const detail = `/sessions/${'a'.repeat(64)}?tier=3&order=desc`;
+  for (const [target, content] of [[detail, /id="session-tier"/], ['/?tab=desk', /id="intake"/]]) {
+    const signIn = await throughProxy(target);
+    assert.equal(signIn.statusCode, 401);
+    assert.match(signIn.headers['content-type'], /^text\/html/);
+    assert.match(signIn.headers['content-security-policy'], /form-action 'self'/);
+    assert.match(signIn.text, /<style>[^<]*\.login-card/);
+    assert.match(signIn.text, /<form method="post">/, 'the form posts to the current URL');
+    assert.match(signIn.text, /<label for="pat">Personal access token<\/label>/);
+
+    const invalid = await throughProxy(target, loginHeaders, 'pat=invalid');
+    assert.equal(invalid.statusCode, 401);
+    assert.match(invalid.text, /That token wasn’t accepted/);
+    assert.match(invalid.text, /<form method="post">/);
+    assert.equal((await throughProxy(target, { ...loginHeaders, Origin: upstream }, credentials)).statusCode, 403);
+
+    const accepted = await throughProxy(target, loginHeaders, credentials);
+    assert.equal(accepted.statusCode, 303);
+    assert.equal(accepted.headers.location, target);
+    const [pageCookie] = accepted.headers['set-cookie'];
+    assert.match(pageCookie, /; Secure(?:;|$)/);
+    const page = await throughProxy(accepted.headers.location, { Cookie: pageCookie.split(';')[0] });
+    assert.equal(page.statusCode, 200);
+    assert.match(page.text, content);
+  }
 });
 
 // @relation(RF-SWT-NOC-001, RF-SYST-020, scope=line, role=Test)
