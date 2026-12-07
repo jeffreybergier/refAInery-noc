@@ -473,6 +473,36 @@ test('the local listener submits, lists and reads state without a PAT while the 
   assert.deepEqual(dispatched.at(-1), ['floor.requestState', { id: 'request-7' }]);
 });
 
+test('session detail view filters preserve the listener’s PAT policy', async t => {
+  const pats = createPatStore(() => [first]);
+  t.after(pats.close);
+  await pats.refresh();
+  const listeners = await listenForWebListeners({ hub: {}, pats, port: 0, localPort: 0 });
+  t.after(listeners.close);
+  const path = `/sessions/${'a'.repeat(64)}`;
+  const get = (listener, query, headers) => fetch(`http://127.0.0.1:${listener.port}${path}${query}`, { headers });
+
+  for (const query of ['', '?tier=3&order=desc', '?errors=0&usage=1&tip=42']) {
+    const local = await get(listeners.local, query);
+    assert.equal(local.status, 200);
+    assert.equal(local.headers.get('www-authenticate'), null);
+    assert.match(await local.text(), /id="session-tier"/);
+
+    const anonymous = await get(listeners.web, query);
+    assert.equal(anonymous.status, 401);
+    await anonymous.text();
+    const admitted = await get(listeners.web, query, bearer(first));
+    assert.equal(admitted.status, 200);
+    assert.match(await admitted.text(), /id="session-tier"/);
+  }
+
+  for (const [query, status] of [['?offset=42', 401], ['?tier=2&tier=3', 400]]) {
+    const rejected = await get(listeners.local, query);
+    assert.equal(rejected.status, status);
+    await rejected.text();
+  }
+});
+
 // @relation(RF-SWT-NOC-015, scope=line, role=Test)
 test('the protected listener authenticates pages, assets, APIs and live streams against one PAT snapshot', async t => {
   let reads = 0, tokens = [first], dispatched = 0, streams = 0;

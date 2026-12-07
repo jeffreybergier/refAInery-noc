@@ -17,7 +17,9 @@ const files = [
   ...scripts.map(name => [`/assets/${name}.js`, `./public/${name}.js`, javascript]),
   ...styles.map(name => [`/assets/${name}.css`, `./public/${name}.css`, css]),
 ];
+const sessionPageRoute = /^\/sessions\/[a-f0-9]{64}$/;
 const sessionRoute = /^\/api\/pi-sessions\/([a-f0-9]{64})(?:\/(statistics(?:\/responses)?|read|prompt))?$/;
+const sessionPageQueryKeys = ['tier', 'order', 'errors', 'usage', 'tip'];
 const queryKeys = new Map([
   ['/', ['tab']], ['/sessions', ['tab']],
   ['/api/config', ['refresh']], ['/api/pi-sessions/events', ['key']], ['/api/sync', ['cursor']],
@@ -114,9 +116,11 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
     async function handle() {
       const [path, query = ''] = (req.url ?? '/').split(/\?(.*)/s, 2);
       if (query.length > 4096) return reject(400);
+      const sessionPage = sessionPageRoute.test(path);
       const session = sessionRoute.exec(path);
       const params = new URLSearchParams(query);
-      const allowed = assets.get(path)?.hash ? ['v'] : queryKeys.get(path) ?? (session && queryKeys.get(session[2] ?? 'detail')) ?? [];
+      const allowed = sessionPage ? sessionPageQueryKeys : assets.get(path)?.hash ? ['v'] :
+        queryKeys.get(path) ?? (session && queryKeys.get(session[2] ?? 'detail')) ?? [];
       if ([...params].some(([name, value]) => /rfn_[a-f0-9]{64}/i.test(value) || !allowed?.includes(name))) return reject(401);
       if ([...params.keys()].some(name => params.getAll(name).length !== 1)) return reject(400);
       // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
@@ -160,7 +164,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       if (readMethod && path === '/goals') { res.writeHead(303, { Location: '/' }).end(); return; }
       if (readMethod) {
         // @relation(RF-SW-NOC-002, RF-SW-NOC-003, scope=range_start, role=Implementation)
-        const asset = assets.get(path === '/' ? '/sessions' : /^\/sessions\/[a-f0-9]{64}$/.test(path) ? 'detail' : path);
+        const asset = assets.get(path === '/' ? '/sessions' : sessionPage ? 'detail' : path);
         // @relation(RF-SW-NOC-002, RF-SW-NOC-003, scope=range_end)
         if (asset && path !== 'detail') {
           if (asset.hash) {
