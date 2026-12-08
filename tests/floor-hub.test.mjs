@@ -162,6 +162,7 @@ test('a cancellation without a valid application receipt is not acknowledged', a
   assert.deepEqual(await pending, { status: 504 });
 });
 
+// @relation(RF-SYST-032, scope=line, role=Test)
 // @relation(RF-SWT-NOC-016, scope=line, role=Test)
 test('NOC rejects an absent, wrong, browser-origin, or wrong-protocol peer before any operation', async t => {
   const h = await hub(t);
@@ -284,17 +285,20 @@ test('NOC mediates two modules and passes requests, replies and updates while a 
   assert.deepEqual(await h.callModule('fixture', 'fixture.lookup'), { status: 503 });
 });
 
+// @relation(RF-SYST-032, scope=line, role=Test)
 test('NOC drops a peer that breaks the framing or handshake contract', async t => {
   const h = await hub(t);
   const peer = await register(t, h);
   peer.ws.send('not json');
   await new Promise(resolve => peer.ws.once('close', resolve));
+  assert.equal(await peer.next(), null, 'a malformed frame is dropped without a reply, not answered');
   assert.deepEqual(await h.status(), { available: false });
 
   const rude = await openPeer(t, h);
   if (rude.refused) throw new Error(`peer was refused with HTTP ${rude.refused}`);
   rude.send({ jsonrpc: '2.0', id: 'early', method: 'noc.ping' });
   await new Promise(resolve => rude.ws.once('close', resolve));
+  assert.equal(await rude.next(), null, 'an unregistered peer is dropped before its frame is answered');
   assert.deepEqual(await h.status(), { available: false }, 'an unregistered peer applied no operation');
 });
 
