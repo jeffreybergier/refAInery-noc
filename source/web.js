@@ -135,6 +135,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
       const auth = req.headers.authorization;
       const cookie = /(?:^|;\s*)rfn_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
+      // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
       const authenticate = () => localOnly || (auth === undefined ? pats.session(cookie) : pats.authenticate(/^Bearer (\S+)$/i.exec(auth)?.[1]));
       // @relation(RF-SW-NOC-002, scope=range_end)
       // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
