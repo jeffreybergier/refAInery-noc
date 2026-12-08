@@ -11,8 +11,6 @@ const receipt = document.querySelector('#receipt');
 const statusLine = document.querySelector('#status');
 const requestState = document.querySelector('#request-state');
 const steeringState = document.querySelector('#steering-state');
-const dialog = document.querySelector('#steer-dialog');
-const steerMessage = document.querySelector('#steer-message');
 // @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation)
 const timeBoundField = form.elements.timeBound;
 const boundNames = { '2h': '2 hours', '4h': '4 hours', '8h': '8 hours', unbound: 'unbound' };
@@ -49,8 +47,8 @@ const recoveryText = ({ status, piAbortRecovery: recovery }) => {
 const pendingKey = 'refainery.noc.pending.v2';
 const watchKey = 'refainery.noc.watching';
 const labels = { submit: ['Retry same goal', 'Goal accepted'], cancel: ['Retry cancellation', 'Cancellation accepted'],
-  steer: ['Retry steering', 'Steering accepted'], 'wrap-up': ['Retry Wrap up', 'Wrap up accepted'] };
-let pending, watching, steeringTarget, sending = false, ready = false, refreshing = false, refreshAgain = false;
+  'wrap-up': ['Retry Wrap up', 'Wrap up accepted'] };
+let pending, watching, sending = false, ready = false, refreshing = false, refreshAgain = false;
 try {
   pending = JSON.parse(sessionStorage.getItem(pendingKey)) ?? undefined;
   const saved = sessionStorage.getItem(watchKey);
@@ -148,8 +146,13 @@ function deliveries(container, operations = []) {
     // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
     title.textContent = `${operation.kind === 'wrap-up' ? 'Wrap up' : 'Steering'}${
       operation.trigger === 'time-bound' ? ' (time bound expired)' : ''}: `;
-    line.append(title, operation.targets.map(agent => `${agent.title} (${agent.id}): ${agent.skipped && agent.state !== 'delivered'
-      ? 'skipped before start' : agent.state.replaceAll('-', ' ')}`).join(' · '));
+    // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
+    // A steer names the one agent it was addressed to; only wrap-up fans out.
+    const target = agent => `${agent.title} (${agent.id}): ${agent.skipped && agent.state !== 'delivered'
+      ? 'skipped before start' : agent.state.replaceAll('-', ' ')}`;
+    line.append(title, operation.kind === 'steer'
+      ? `to ${operation.targets.map(target).join(', ')}`
+      : operation.targets.map(target).join(' · '));
     return line;
   }));
 }
@@ -220,15 +223,15 @@ async function refresh() {
         button.addEventListener('click', () => { if (!pending && !sending) run(button); });
         actions.append(button);
       };
-      if (row.canSteer) action('Steer', 'btn-outline-primary', button => {
-        steeringTarget = row.id;
-        steerMessage.value = '';
-        document.querySelector('#steer-target').textContent = row.title;
-        dialog.showModal();
-        dialog.addEventListener('close', () => {
-          (button.isConnected ? button : form.querySelector('button')).focus();
-        }, { once: true });
-      });
+      // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
+      // There is no job-wide steer anymore: the entry point lives on each agent's
+      // own timeline page. The Desk only points the operator there.
+      if (row.canSteer) {
+        const note = document.createElement('span');
+        note.className = 'small text-body-secondary';
+        note.textContent = 'Steer individual agents from their timeline pages.';
+        actions.append(note);
+      }
       if (row.canWrapUp) action('Wrap up', 'btn-outline-warning', () => {
         if (window.confirm('Ask this job to submit early? Running tools can finish, but unstarted subagents will be skipped.')) {
           void command({ type: 'wrap-up', id: row.id });
@@ -291,15 +294,6 @@ async function command(next) {
   } catch { receipt.textContent = `Command outcome unknown. Retry the saved command. Operation: ${body.operationId}`; }
   finally { sending = false; controls(); void refresh(); }
 }
-
-document.querySelector('#steer-dismiss').addEventListener('click', () => dialog.close());
-document.querySelector('#steer-form').addEventListener('submit', event => {
-  event.preventDefault();
-  if (pending || sending || !steerMessage.value.trim()) return;
-  const message = steerMessage.value;
-  dialog.close();
-  void command({ type: 'steer', id: steeringTarget, body: { message } });
-});
 
 form.addEventListener('submit', event => {
   event.preventDefault();

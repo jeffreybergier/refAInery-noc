@@ -254,7 +254,10 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       // @relation(RF-SW-NOC-012, RF-SW-NOC-007, scope=range_end)
       }
       const state = /^\/api\/request-state\/(request-[\w-]+)$/.exec(path);
-      const action = /^\/api\/requests\/(request-[\w-]+)\/(cancel|steer|wrap-up)$/.exec(path);
+      const action = /^\/api\/requests\/(request-[\w-]+)\/(cancel|wrap-up)$/.exec(path);
+      // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
+      // Per-agent steering: request-scoped, addressed to one agent instance.
+      const agentSteer = /^\/api\/requests\/(request-[\w-]+)\/agents\/(agent-\d{3,6})\/steer$/.exec(path);
       // @relation(RF-SW-NOC-001, scope=range_start, role=Implementation)
       if (readMethod) {
         const detail = /^\/api\/requests\/(request-[\w-]+)$/.exec(path);
@@ -265,8 +268,8 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       // @relation(RF-SW-NOC-001, scope=range_end)
       }
       // @relation(RF-SW-NOC-001, RF-SW-NOC-003, scope=range_start, role=Implementation)
-      if ((path === '/api/requests' || action) && req.method === 'POST') {
-        const type = action?.[2] ?? 'submit';
+      if ((path === '/api/requests' || action || agentSteer) && req.method === 'POST') {
+        const type = agentSteer ? 'steer' : action?.[2] ?? 'submit';
         if (!sameOrigin || req.headers['x-refainery-request'] !== type) return reject(403);
         // @relation(RF-SW-NOC-003, scope=line, role=Implementation)
         if (req.headers['content-type'] !== 'application/json') return reject(415);
@@ -278,7 +281,9 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         // @relation(RF-SW-NOC-003, scope=range_end)
         if (!authenticate()) return reject(401);
         // @relation(RF-SW-NOC-003, RF-SW-NOC-006, RF-SW-NOC-007, scope=line, role=Implementation)
-        const result = await intake(hub, type, action ? { ...params, id: action[1] } : params, 'web');
+        const result = await intake(hub, type,
+          agentSteer ? { ...params, id: agentSteer[1], agentId: agentSteer[2] }
+            : action ? { ...params, id: action[1] } : params, 'web');
         // @relation(RF-SW-NOC-001, RF-SW-NOC-003, scope=range_end)
         return send(result.status, result.body);
       }

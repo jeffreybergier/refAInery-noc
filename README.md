@@ -11,11 +11,12 @@ for `RF-SYS-044`..`RF-SYS-051` and `RF-SYS-071`.
 
 After PAT sign-in, NOC opens the session browser (`/`, also at `/sessions`).
 The Goal Desk is the first tab there and handles durable goal submission,
-cancellation, and steering; the legacy `/goals` URL redirects to `/`.
-**Steer** directs the root and unfinished subagents assigned at that moment.
-**Wrap up** lets running tools finish, skips unstarted subagents, and asks the
-root to submit early. The Desk shows delivery per agent; acceptance is not
-delivery or a completed goal.
+cancellation, and Wrap up; the legacy `/goals` URL redirects to `/`.
+**Steer** is per-agent: it is entered from the agent's own timeline page and
+reaches exactly that one agent, never the rest of the job tree. **Wrap up**
+stays on the Desk: it lets running tools finish, skips unstarted subagents,
+and asks the root to submit early. The Desk shows delivery per operation and
+per agent; acceptance is not delivery or a completed goal.
 The session browser preserves native
 session branches, transcript filters and paging, inline Pi images, statistics,
 read receipts, live updates, ordinary-session follow-ups, and read-only Settings.
@@ -121,13 +122,14 @@ retry automatically.
 | `GET /api/request-state/:id` | Current authoritative state for a known request, including terminal states; 503 if unavailable. |
 | `POST /api/requests` | `X-RefAInery-Request: submit`; JSON `{ goal, operationId, root?, priority? }`. |
 | `POST /api/requests/:id/cancel` | `X-RefAInery-Request: cancel`; JSON `{ operationId }`. |
+| `POST /api/requests/:id/agents/:agentId/steer` | `X-RefAInery-Request: steer`; JSON `{ operationId, message }`. Addresses exactly one agent instance (`agentId`, e.g. `agent-002`) of a running request. `400` for an unknown or malformed agent id, `409` when the agent or request is no longer steerable or the operation id conflicts with earlier work. There is no job-wide steer route. |
 
-Both POSTs require PAT authentication, same-origin checks and `application/json`.
-A 202 is an acceptance receipt, not proof that execution started or stopped.
-A 504 means the outcome is unknown; use the same ID and input to resolve it.
-A 503 means FLOOR was not available to accept this attempt; it does not resolve
-an earlier unknown outcome. The active list is not a receipt and a request's
-absence from it does not mean the command was rejected.
+All POSTs require PAT authentication, same-origin checks and `application/json`.
+A 202 is an acceptance receipt, not proof that execution started, stopped, or
+delivered an instruction. A 504 means the outcome is unknown; use the same ID
+and input to resolve it. A 503 means FLOOR was not available to accept this
+attempt; it does not resolve an earlier unknown outcome. The active list is not
+a receipt and a request's absence from it does not mean the command was rejected.
 
 ## Module contract
 
@@ -141,7 +143,7 @@ absence from it does not mean the command was rejected.
 | NOC → FLOOR | `floor.requestState` | `{ id }`; returns status for an active or terminal request, or 404 for an unknown ID. Both request views include `canSteer`, `canWrapUp`, and `steering` (per-operation target IDs, titles, and delivery states, without message text). |
 | NOC → FLOOR | `floor.submit` | `{ goal, root?, priority?, operationId, source }` → `{ requestId, runId: null, status: "queued" }`. `source` is set by NOC (`web` or `cli`). |
 | NOC → FLOOR | `floor.cancel` | `{ requestId, operationId }` → `{ requestId, cancellationAccepted: true }`. This records the cancellation intent; it does not assert the request stopped. |
-| NOC → FLOOR | `floor.steer` | `{ requestId, operationId, kind, message? }` → `{ requestId, operationId, kind, steeringAccepted: true }`. `kind` is `steer` (1–4096 characters, not all whitespace) or `wrap-up` (no message). Retry uncertain outcomes with identical input and operation ID. |
+| NOC → FLOOR | `floor.steer` | `{ requestId, operationId, kind, message?, agentInstanceId? }` → `{ requestId, operationId, kind, steeringAccepted: true, agentInstanceId? }`. `kind` is `steer` (1–4096 characters, not all whitespace; `agentInstanceId` names the one unfinished agent instance and is echoed in the receipt) or `wrap-up` (no message, no agent; still whole-tree). Retry uncertain outcomes with identical input and operation ID; a reused ID with different content or a different target is a 409 conflict. |
 | NOC → FLOOR | `floor.sessionSnapshot` | No params. Returns `{ rows: [{ session, revision }], requests }` for the current session and active-goal projections. The revision is opaque and changes when the transcript, read receipt, or related job/follow-up/rollup state changes. |
 | NOC → FLOOR | `floor.sessionMonitor` | Boolean: start or stop FLOOR's session-directory watcher. FLOOR also tears the watcher down when NOC disconnects. |
 | NOC → FLOOR | `floor.sessionOperation` | `{ op, key?, query?, prompt? }`; `op` is `detail`, `statistics`, `responses`, `read`, `prompt`, or `config`. `read` without a key marks all; `prompt` returns `{ accepted: true }` after Pi starts, not a durable receipt. `query` supplies the validated branch/filter/page options or config refresh flag. |

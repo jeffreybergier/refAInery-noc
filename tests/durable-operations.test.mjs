@@ -35,7 +35,9 @@ const receiptFor = (method, params) => method === 'floor.submit'
   ? { requestId: 'request-durable', runId: null, status: 'queued' }
   : method === 'floor.cancel'
     ? { requestId: params.requestId, cancellationAccepted: true }
-    : { requestId: params.requestId, operationId: params.operationId, kind: params.kind, steeringAccepted: true };
+    // @relation(RF-SW-FLOOR-179, scope=line, role=Test)
+    : { requestId: params.requestId, operationId: params.operationId, kind: params.kind,
+        ...(params.kind === 'steer' ? { agentInstanceId: params.agentInstanceId } : {}), steeringAccepted: true };
 const unknownError = 'Command outcome unknown. Retry with the same operation ID and unchanged content.';
 
 /** A module peer that answers NOC the way FLOOR does, already registered. */
@@ -158,7 +160,8 @@ const durableTypes = [
   { type: 'submit', path: '/api/requests', method: 'floor.submit',
     body: { goal: '  Deliver the 📋 report  \nverbatim', root: 'root', priority: 'background', timeBound: '4h' } },
   { type: 'cancel', path: '/api/requests/request-target/cancel', method: 'floor.cancel', body: {} },
-  { type: 'steer', path: '/api/requests/request-target/steer', method: 'floor.steer',
+  // @relation(RF-SW-FLOOR-179, scope=line, role=Test)
+  { type: 'steer', path: '/api/requests/request-target/agents/agent-002/steer', method: 'floor.steer',
     body: { message: '  Turn left, then 📋 hold.  ' } },
   { type: 'wrap-up', path: '/api/requests/request-target/wrap-up', method: 'floor.steer', body: {} },
 ];
@@ -269,9 +272,11 @@ test('the web API answers every durable type with the same unknown outcome, neve
   const bodies = { submit: { goal: 'Unanswered goal', operationId: 'u-submit' },
     cancel: { operationId: 'u-cancel' }, steer: { operationId: 'u-steer', message: 'Unanswered steer.' },
     'wrap-up': { operationId: 'u-wrap' } };
+  // @relation(RF-SW-FLOOR-179, scope=line, role=Test)
+  const paths = { submit: '/api/requests', cancel: '/api/requests/request-target/cancel',
+    steer: '/api/requests/request-target/agents/agent-002/steer', 'wrap-up': '/api/requests/request-target/wrap-up' };
   for (const type of ['submit', 'cancel', 'steer', 'wrap-up']) {
-    const path = type === 'submit' ? '/api/requests' : `/api/requests/request-target/${type}`;
-    assert.deepEqual(await post(base + path, type, bodies[type]), { status: 504, body: { error: unknownError } },
+    assert.deepEqual(await post(base + paths[type], type, bodies[type]), { status: 504, body: { error: unknownError } },
       `${type} reports an unknown outcome instead of acceptance or rejection`);
   }
   assert.deepEqual(await post(`${base}/api/pi-sessions/${sessionKey}/prompt`, 'submit', { prompt: 'Unanswered follow-up.' }),

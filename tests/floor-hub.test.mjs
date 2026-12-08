@@ -347,12 +347,16 @@ const durableCommands = [
     ],
   },
   {
+    // @relation(RF-SW-FLOOR-179, scope=line, role=Test)
     method: 'floor.steer',
-    params: { requestId: 'request-target', operationId: 'steer-1', kind: 'steer', message: 'Turn left.' },
-    receipt: () => ({ requestId: 'request-target', operationId: 'steer-1', kind: 'steer', steeringAccepted: true }),
+    params: { requestId: 'request-target', operationId: 'steer-1', kind: 'steer', message: 'Turn left.',
+      agentInstanceId: 'agent-002' },
+    receipt: () => ({ requestId: 'request-target', operationId: 'steer-1', kind: 'steer', agentInstanceId: 'agent-002',
+      steeringAccepted: true }),
     forged: [
-      ['a receipt naming another operation', () => ({ requestId: 'request-target', operationId: 'steer-other', kind: 'steer', steeringAccepted: true })],
-      ['a receipt that was not accepted', () => ({ requestId: 'request-target', operationId: 'steer-1', kind: 'steer', steeringAccepted: false })],
+      ['a receipt naming another operation', () => ({ requestId: 'request-target', operationId: 'steer-other', kind: 'steer', agentInstanceId: 'agent-002', steeringAccepted: true })],
+      ['a receipt that was not accepted', () => ({ requestId: 'request-target', operationId: 'steer-1', kind: 'steer', agentInstanceId: 'agent-002', steeringAccepted: false })],
+      ['a receipt addressing another agent', () => ({ requestId: 'request-target', operationId: 'steer-1', kind: 'steer', agentInstanceId: 'agent-003', steeringAccepted: true })],
     ],
   },
 ];

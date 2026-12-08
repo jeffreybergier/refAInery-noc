@@ -17,8 +17,7 @@ function loadDesk(storage, post, { active, watched, agents, roots } = {}) {
   form.querySelector = () => button;
   form.elements = { goal: element(), root: element(), priority: { value: 'background' }, timeBound: { value: '8h' } };
   const dom = { '#intake': form, '#requests': requests, '#receipt': receipt, '#status': element(), '#request-state': element(),
-    '#steering-state': element(), '#steer-dialog': element(), '#steer-target': element(), '#steer-message': element(),
-    '#steer-dismiss': element(), '#steer-form': element(),
+    '#steering-state': element(),
     '#agent-levels': element(), '#agent-level-rows': element()
   };
   const response = body => ({ ok: true, status: 200, json: async () => body });
@@ -110,8 +109,22 @@ test('the Goal Desk restores thinking choices for a submit retry after a lost re
 });
 // @relation(RF-SWT-NOC-019, scope=range_end)
 
+// @relation(RF-SW-FLOOR-179, scope=line, role=Test)
+test('the Goal Desk no longer offers a job-wide steer: only a pointer to the agent timeline pages', async () => {
+  const desk = loadDesk(new Map(), () => { throw new Error('not used'); });
+  await setImmediate();
+  const row = desk.dom['#requests'].children[0];
+  const texts = node => [node.textContent ?? '', ...(node.children ?? []).flatMap(texts)];
+  const labels = texts(row);
+  assert.ok(!labels.includes('Steer'), 'the broadcast Steer dialog is gone from the Desk');
+  assert.ok(labels.includes('Wrap up') && labels.includes('Cancel'));
+  assert.ok(labels.some(text => /Steer individual agents from their timeline pages\./.test(text)),
+    'the row points the operator at the per-agent entry point');
+});
+// @relation(RF-SW-FLOOR-179, scope=range_end, role=Test)
+
 for (const [type, action, retry] of [['submit', null, 'Retry same goal'], ['cancel', 'Cancel', 'Retry cancellation'],
-  ['steer', 'Steer', 'Retry steering'], ['wrap-up', 'Wrap up', 'Retry Wrap up']]) {
+  ['wrap-up', 'Wrap up', 'Retry Wrap up']]) {
   test(`browser ${type} retries the exact saved command after reload`, async () => {
     const storage = new Map(), attempts = [];
     const first = loadDesk(storage, (path, options) => {
@@ -122,14 +135,7 @@ for (const [type, action, retry] of [['submit', null, 'Retry same goal'], ['canc
     if (type === 'submit') {
       first.form.elements.goal.value = '  Exact goal\n🎯  ';
       first.submit();
-    } else {
-      first.action(action);
-      if (type === 'steer') {
-        assert.equal(first.dom['#steer-dialog'].open, true);
-        first.dom['#steer-message'].value = '  Change plan\n🎯  ';
-        first.dom['#steer-form'].submit({ preventDefault() {} });
-      }
-    }
+    } else first.action(action);
     await setImmediate();
     assert.match(first.receipt.textContent, /outcome unknown/);
     assert.equal(attempts.length, 1);
@@ -137,7 +143,6 @@ for (const [type, action, retry] of [['submit', null, 'Retry same goal'], ['canc
     assert.ok(payload.operationId);
     if (type === 'submit') assert.equal(payload.goal, '  Exact goal\n🎯  ');
     else assert.equal(attempts[0].path, `/api/requests/request-live/${type}`);
-    if (type === 'steer') assert.equal(payload.message, '  Change plan\n🎯  ');
 
     const reloaded = loadDesk(storage, (path, options) => {
       attempts.push({ path, ...options });
@@ -154,6 +159,19 @@ for (const [type, action, retry] of [['submit', null, 'Retry same goal'], ['canc
     assert.match(reloaded.dom['#steering-state'].children[0].children[1], /Child .*skipped before start/);
   });
 }
+
+// @relation(RF-SW-FLOOR-179, scope=line, role=Test)
+test('the Desk shows a steer delivery as its single addressed target', async () => {
+  const desk = loadDesk(new Map([['refainery.noc.watching', 'request-live']]), null, {
+    watched: { status: 'running', steering: [{ kind: 'steer', targets: [{ id: 'agent-002', title: 'Child',
+      state: 'pending', skipped: false }] }] },
+  });
+  await setImmediate();
+  const line = desk.dom['#steering-state'].children[0];
+  assert.match(line.children[0].textContent, /^Steering: /);
+  assert.equal(line.children[1], 'to Child (agent-002): pending');
+});
+// @relation(RF-SW-FLOOR-179, scope=range_end, role=Test)
 
 // @relation(RF-SWT-FLOOR-122, scope=range_start, role=Test)
 test('goal desk submits the selected time bound and shows the remaining budget on rows', async () => {

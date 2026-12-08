@@ -244,37 +244,45 @@ test('web cancellation is PAT-gated and requires same-origin JSON and an operati
   assert.deepEqual(calls, [['floor.cancel', { requestId: 'request-test', operationId: 'cancel-1' }]]);
 });
 
-test('steering and wrap-up are protected mutations with bounded input', async t => {
+// @relation(RF-SW-FLOOR-179, scope=range_start, role=Test)
+test('agent-addressed steering and whole-tree wrap-up are protected mutations with bounded input', async t => {
   const pats = createPatStore(() => [first]);
   t.after(pats.close);
   await pats.refresh();
   const forwarded = [];
   const web = await listenForWeb({ pats, port: 0, hub: { call(method, payload) {
     forwarded.push([method, payload]);
-    return { result: { ...payload, steeringAccepted: true } };
+    return { result: { ...payload, agentInstanceId: payload.agentInstanceId, steeringAccepted: true } };
   } } });
   t.after(web.close);
   const base = `http://127.0.0.1:${web.port}`;
-  const send = (action, body, overrides) => fetch(`${base}/api/requests/request-test/${action}`, {
+  const send = (path, action, body, overrides) => fetch(`${base}${path}`, {
     method: 'POST', headers: { ...bearer(first), Origin: base, 'Content-Type': 'application/json',
       'X-RefAInery-Request': action, ...overrides }, body: JSON.stringify(body),
   });
+  const steerPath = '/api/requests/request-test/agents/agent-002/steer';
   const input = { operationId: 'change', message: '  Change direction.  ' };
-  assert.equal((await send('steer', input, { Authorization: '' })).status, 401);
-  assert.equal((await send('steer', input, { Origin: 'http://elsewhere.test' })).status, 403);
-  assert.equal((await send('wrap-up', { operationId: 'wrap' }, { 'X-RefAInery-Request': 'steer' })).status, 403);
+  assert.equal((await send(steerPath, 'steer', input, { Authorization: '' })).status, 401);
+  assert.equal((await send(steerPath, 'steer', input, { Origin: 'http://elsewhere.test' })).status, 403);
+  assert.equal((await send('/api/requests/request-test/wrap-up', 'wrap-up', { operationId: 'wrap' },
+    { 'X-RefAInery-Request': 'steer' })).status, 403);
   for (const message of [undefined, '', '  ', 'x'.repeat(4097)]) {
-    assert.equal((await send('steer', { ...input, message })).status, 400);
+    assert.equal((await send(steerPath, 'steer', { ...input, message })).status, 400);
   }
-  assert.equal((await send('wrap-up', input)).status, 400);
+  // The old whole-tree steer route is gone, and a steer must name a well-formed agent instance.
+  assert.equal((await send('/api/requests/request-test/steer', 'steer', input)).status, 404);
+  assert.equal((await send('/api/requests/request-test/agents/worker-9/steer', 'steer', input)).status, 404);
   assert.equal(forwarded.length, 0);
-  assert.equal((await send('steer', input)).status, 202);
-  assert.equal((await send('wrap-up', { operationId: 'wrap' })).status, 202);
+  assert.equal((await send(steerPath, 'steer', input)).status, 202);
+  assert.equal((await send('/api/requests/request-test/wrap-up', 'wrap-up', { operationId: 'wrap' })).status, 202);
+  // Wrap-up rejects agent addressing; steer never loses it.
+  assert.equal((await send('/api/requests/request-test/wrap-up', 'wrap-up', { ...input, agentId: 'agent-002' })).status, 400);
   assert.deepEqual(forwarded, [
-    ['floor.steer', { requestId: 'request-test', kind: 'steer', ...input }],
+    ['floor.steer', { requestId: 'request-test', kind: 'steer', ...input, agentInstanceId: 'agent-002' }],
     ['floor.steer', { requestId: 'request-test', kind: 'wrap-up', operationId: 'wrap', message: undefined }],
   ]);
 });
+// @relation(RF-SW-FLOOR-179, scope=range_end, role=Test)
 
 // @relation(RF-SWT-NOC-002, RF-SYST-021, scope=line, role=Test)
 test('CLI requires a PAT and refuses unsafe control paths', async t => {

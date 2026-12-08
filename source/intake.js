@@ -42,11 +42,18 @@ export async function intake(hub, type, params, source) {
   // @relation(RF-SW-NOC-005, RF-SW-NOC-006, scope=range_end)
   // @relation(RF-SW-NOC-005, RF-SW-NOC-006, scope=range_start, role=Implementation)
   } else if (type === 'steer' || type === 'wrap-up') {
-    const { id, operationId, message } = params ?? {};
+    // @relation(RF-SW-FLOOR-179, scope=range_start, role=Implementation)
+    // Steering is addressed to exactly one agent instance of the request; wrap-up
+    // keeps its whole-tree shape and rejects agent addressing.
+    const { id, agentId, operationId, message } = params ?? {};
     if (!requestId(id) || !operationKey(operationId) || (type === 'steer'
-      ? typeof message !== 'string' || !message.trim() || message.length > 4096 : message !== undefined)) return failure(400);
+      ? typeof message !== 'string' || !message.trim() || message.length > 4096 ||
+        typeof agentId !== 'string' || !/^agent-\d{3,6}$/.test(agentId)
+      : message !== undefined || agentId !== undefined)) return failure(400);
     method = 'floor.steer';
-    payload = { requestId: id, operationId, kind: type, message };
+    payload = { requestId: id, operationId, kind: type, message,
+      ...(type === 'steer' ? { agentInstanceId: agentId } : {}) };
+    // @relation(RF-SW-FLOOR-179, scope=range_end)
   // @relation(RF-SW-NOC-005, RF-SW-NOC-006, scope=range_end)
   } else if (type === 'submit') {
     // @relation(RF-SW-NOC-005, RF-SW-NOC-006, scope=range_start, role=Implementation)

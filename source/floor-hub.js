@@ -11,8 +11,10 @@ const validReceipt = {
     result.runId === null && result.status === 'queued',
   'floor.cancel': (result, params) => typeof result?.requestId === 'string' && result.requestId === params?.requestId &&
     result.cancellationAccepted === true,
+  // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
   'floor.steer': (result, params) => result?.steeringAccepted === true && result.requestId === params?.requestId &&
-    result.operationId === params?.operationId && result.kind === params?.kind,
+    result.operationId === params?.operationId && result.kind === params?.kind &&
+    (params?.kind !== 'steer' || result.agentInstanceId === params?.agentInstanceId),
 // @relation(RF-SW-NOC-006, RF-SW-NOC-007, scope=range_end)
 };
 const unavailable = () => ({ available: false });

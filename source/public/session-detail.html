@@ -131,6 +131,17 @@
         <span id="followup-status" class="form-text" role="status"></span>
       </form>
       <!-- @relation(RF-SW-FLOOR-052, scope=range_end) -->
+      <!-- @relation(RF-SW-FLOOR-179, scope=range_start, role=Implementation) -->
+      <form id="session-steer" class="transcript-followup" hidden>
+        <label for="steer-instruction" class="form-label">Steer this agent</label>
+        <p class="form-text">The instruction reaches this agent only, at its next model turn or scheduled phase.</p>
+        <div class="transcript-followup-input">
+          <textarea id="steer-instruction" class="form-control" rows="2" maxlength="4096" required></textarea>
+          <button id="steer-send" class="btn btn-submit" type="submit">Steer agent</button>
+        </div>
+        <span id="steer-status" class="form-text" role="status"></span>
+      </form>
+      <!-- @relation(RF-SW-FLOOR-179, scope=range_end) -->
       <!-- @relation(RF-SW-FLOOR-059, scope=line, role=Implementation) -->
       <button id="session-new" class="btn btn-sm btn-primary transcript-new" type="button" hidden>New messages</button>
       <noscript><p>Enable JavaScript to browse Pi sessions.</p></noscript>

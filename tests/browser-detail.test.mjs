@@ -85,7 +85,7 @@ function makeNode(tag) {
 }
 
 /** Load the detail page scripts against a scripted fetch and expose their bindings. */
-function loadPage({ fetchImpl }) {
+function loadPage({ fetchImpl, storage = new Map() }) {
   const nodesById = new Map();
   const document = {
     title: '',
@@ -132,6 +132,11 @@ function loadPage({ fetchImpl }) {
     URL, URLSearchParams, AbortController, AbortSignal,
     setInterval: () => 0, clearInterval: () => {}, queueMicrotask,
     fetch: fetchImpl,
+    // @relation(RF-SW-FLOOR-179, scope=line, role=Test)
+    crypto: { randomUUID: () => 'steer-op-1' },
+    sessionStorage: { getItem: id => storage.get(id) ?? null, setItem: (id, value) => storage.set(id, value),
+      removeItem: id => storage.delete(id) },
+    // @relation(RF-SW-FLOOR-179, scope=range_end)
   };
   const context = vm.createContext(sandbox);
   const page = source('session-ui.js') + '\n' + source('session-detail.js') + `
@@ -336,3 +341,80 @@ test('a replacement child transcript aborts the old read and starts from its fir
   assert.equal(timeline.children.length, 1, 'the aborted panel state is replaced, not merged');
   assert.match(text(timeline.children[0]), /body 7/);
 });
+
+// @relation(RF-SW-FLOOR-179, scope=range_start, role=Test)
+test('the timeline page steers one named agent and replays an unconfirmed steer under the same operation id', async () => {
+  const storage = new Map();
+  const attempts = [];
+  let lost = true;
+  const steerable = { ...managed, status: 'running' };
+  const fetchImpl = async (url, init) => {
+    const target = new URL(url, 'http://noc.test');
+    if (target.pathname === `/api/pi-sessions/${key}`) {
+      return { ok: true, json: async () => childPage([entry(1)],
+        { summary: { managed: steerable }, job: { status: 'running', cancelRequested: false } }) };
+    }
+    assert.equal(target.pathname, '/api/requests/request-1/agents/agent-002/steer',
+      'the entry point addresses exactly this agent instance of the request');
+    assert.equal(init.method, 'POST');
+    attempts.push({ headers: init.headers, body: JSON.parse(init.body) });
+    if (lost) throw new Error('lost reply');
+    return { ok: true, status: 202, json: async () => ({ requestId: 'request-1',
+      operationId: attempts[0].body.operationId, kind: 'steer', agentInstanceId: 'agent-002', steeringAccepted: true }) };
+  };
+  const harness = loadPage({ fetchImpl, storage });
+  await flush();
+  const form = harness.nodesById.get('session-steer');
+  const instruction = harness.nodesById.get('steer-instruction');
+  const send = harness.nodesById.get('steer-send');
+  const status = harness.nodesById.get('steer-status');
+  assert.equal(form.hidden, false, 'a managed, unfinished agent offers steering on its own timeline');
+  assert.equal(send.disabled, true, 'an empty instruction is not sendable');
+
+  instruction.value = 'Prefer the durable store over the UI.';
+  instruction.dispatch('input');
+  assert.equal(send.disabled, false);
+  form.dispatch('submit', { preventDefault() {} });
+  await flush();
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].headers['X-RefAInery-Request'], 'steer');
+  assert.deepEqual(attempts[0].body, { operationId: 'steer-op-1', message: 'Prefer the durable store over the UI.' });
+  assert.equal(storage.has(`refainery.noc.steer.${key}`), true,
+    'the unconfirmed command is saved before it could be mistaken for delivered');
+  assert.match(status.textContent, /outcome unknown/i);
+  assert.match(storage.get(`refainery.noc.steer.${key}`), /"operationId":"steer-op-1"/);
+
+  // The retry replays the exact saved bytes under the same operation identifier.
+  lost = false;
+  form.dispatch('submit', { preventDefault() {} });
+  await flush();
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[1].body, attempts[0].body, 'the retry never generates a second operation id');
+  assert.equal(storage.size, 0, 'an accepted steer leaves nothing pending');
+  assert.equal(status.textContent, '');
+  assert.equal(instruction.value, '', 'the accepted instruction is cleared from the form');
+});
+
+test('the timeline page offers steering only for an unfinished agent of a running request', async () => {
+  const page = async (summary, job) => {
+    const harness = loadPage({ fetchImpl: async url => {
+      const target = new URL(url, 'http://noc.test');
+      if (target.pathname === `/api/pi-sessions/${key}`) {
+        return { ok: true, json: async () => childPage([entry(1)], { summary, job }) };
+      }
+      throw new Error(`unexpected read of ${target.pathname}`);
+    } });
+    await flush();
+    return harness.nodesById.get('session-steer').hidden;
+  };
+  assert.equal(await page(undefined, undefined), true, 'an ordinary session has nothing to steer');
+  assert.equal(await page({ managed }, { status: 'running', cancelRequested: false }), true,
+    'an agent state the coordinator does not report as unfinished gets no entry');
+  assert.equal(await page({ managed: { ...managed, status: 'completed' } }, { status: 'running', cancelRequested: false }), true,
+    'a settled agent is not steerable');
+  assert.equal(await page({ managed: { ...managed, status: 'running' } }, { status: 'running', cancelRequested: true }), true,
+    'a cancelling request is not steerable');
+  assert.equal(await page({ managed: { ...managed, status: 'waiting' } }, { status: 'running', cancelRequested: false }), false,
+    'a waiting agent still accepts steering for its next phase');
+});
+// @relation(RF-SW-FLOOR-179, scope=range_end, role=Test)

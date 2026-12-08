@@ -57,6 +57,74 @@ followupForm.addEventListener('submit', async event => {
 
 // @relation(RF-SW-FLOOR-052, scope=range_end)
 
+// @relation(RF-SW-FLOOR-179, scope=range_start, role=Implementation)
+// Per-agent steering entry: this page is the timeline of one agent instance of a
+// managed request, so the steer here carries both the request id and this agent's
+// instance id. An unconfirmed outcome is kept (with its operation id) so a retry
+// replays the exact command instead of steering the agent a second time.
+const steerForm = byId('session-steer'), steerInstruction = byId('steer-instruction');
+const steerSend = byId('steer-send'), steerStatus = byId('steer-status');
+const steerStorageKey = `refainery.noc.steer.${key}`;
+const steerableStatuses = ['staged', 'ready', 'running', 'waiting'];
+let steerTarget = null, steerPending = null, steerSending = false, steerError = '';
+try {
+  const saved = JSON.parse(sessionStorage.getItem(steerStorageKey)) ?? null;
+  if (saved && /^request-[\w-]+$/.test(saved.requestId ?? '') && /^agent-\d{3,6}$/.test(saved.agentId ?? '') &&
+      typeof saved.operationId === 'string' && typeof saved.message === 'string') steerPending = saved;
+} catch { /* No recoverable pending steer. */ }
+
+function renderSteer() {
+  steerForm.hidden = !steerTarget && !steerPending;
+  steerSend.disabled = steerSending || !steerInstruction.value.trim();
+  steerSend.textContent = steerPending ? 'Retry steering' : 'Steer agent';
+  steerStatus.textContent = steerSending ? 'Steering…' : steerError || (steerPending
+    ? `Outcome unconfirmed. Retries reuse operation ${steerPending.operationId}, so the agent receives it at most once.` : '');
+}
+
+function showSteer(managed, job) {
+  steerTarget = managed && managed.requestId && managed.agentId && job?.status === 'running' &&
+    !job.cancelRequested && steerableStatuses.includes(managed.status)
+    ? { requestId: managed.requestId, agentId: managed.agentId } : null;
+  if (steerPending && !steerSending) {
+    steerInstruction.value = steerPending.message;
+    steerInstruction.disabled = true;
+  }
+  renderSteer();
+}
+
+steerInstruction.addEventListener('input', () => { steerError = ''; renderSteer(); });
+steerForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (steerForm.hidden || steerSend.disabled) return;
+  if (!steerPending) {
+    if (!steerTarget) return;
+    steerPending = { ...steerTarget, operationId: crypto.randomUUID(), message: steerInstruction.value };
+    try { sessionStorage.setItem(steerStorageKey, JSON.stringify(steerPending)); }
+    catch { steerStatus.textContent = 'Could not save the retry information in this tab.'; }
+  }
+  steerSending = true; steerError = '';
+  renderSteer();
+  try {
+    const response = await fetch(`/api/requests/${steerPending.requestId}/agents/${steerPending.agentId}/steer`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-RefAInery-Request': 'steer' },
+      body: JSON.stringify({ operationId: steerPending.operationId, message: steerPending.message }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 202) {
+      sessionStorage.removeItem(steerStorageKey); steerPending = null;
+      steerInstruction.value = ''; steerInstruction.disabled = false;
+    } else if ([400, 404, 409].includes(response.status)) {
+      // A refusal is final for this identifier: drop it so the next send is new work.
+      sessionStorage.removeItem(steerStorageKey); steerPending = null;
+      steerInstruction.disabled = false;
+      steerError = data.error || `Steering was refused (${response.status}).`;
+    } else steerError = data.error || 'Steering outcome unknown. Retry the saved command.';
+  } catch { steerError = 'Steering outcome unknown. Retry the saved command.'; }
+  finally { steerSending = false; renderSteer(); }
+});
+renderSteer();
+// @relation(RF-SW-FLOOR-179, scope=range_end)
+
 // @relation(RF-SW-FLOOR-053, scope=range_start, role=Implementation)
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const dollars = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 8 });
@@ -755,6 +823,8 @@ function renderHeader({ summary, tips, latest, job, followup: nextFollowup, stat
   void refreshStatistics(statisticsRevision);
   followup = nextFollowup;
   renderFollowup();
+  // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
+  showSteer(summary.managed, job);
   title.textContent = summary.title;
   document.title = `${summary.title} · refAInery`;
   const metadata = element('div', null, 'transcript-meta');
