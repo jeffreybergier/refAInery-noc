@@ -47,6 +47,30 @@ test('submit validates and forwards the optional goal time bound to FLOOR', asyn
 });
 // @relation(RF-SWT-FLOOR-122, scope=range_end, role=Test)
 
+// @relation(RF-SWT-NOC-019, scope=range_start, role=Test)
+test('submit forwards per-agent thinking overrides and rejects malformed maps before dispatch', async () => {
+  const calls = [];
+  const hub = { async call(method, payload) {
+    assert.equal(method, 'floor.submit');
+    calls.push(payload);
+    return { result: { requestId: 'request-1', runId: null, status: 'queued' } };
+  } };
+  const accepted = await intake(hub, 'submit',
+    { goal: 'Thinking goal', operationId: 'op-levels', thinkingLevels: { programmer: 'xhigh', worker: 'high' } }, 'web');
+  assert.equal(accepted.status, 202);
+  assert.deepEqual(calls.at(-1).thinkingLevels, { programmer: 'xhigh', worker: 'high' });
+  for (const thinkingLevels of ['nope', [], { programmer: 'loud' }, { '../x': 'high' }, { programmer: 1 },
+    Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`k${i}`, 'high']))]) {
+    assert.equal((await intake(hub, 'submit', { goal: 'g', operationId: 'op-bad', thinkingLevels }, 'web')).status, 400,
+      `thinking levels ${JSON.stringify(thinkingLevels)} are rejected without dispatch`);
+  }
+  assert.equal(calls.length, 1, 'rejected submissions never reach FLOOR');
+  const omitted = await intake(hub, 'submit', { goal: 'g', operationId: 'op-default' }, 'web');
+  assert.equal(omitted.status, 202);
+  assert.equal(calls.at(-1).thinkingLevels, undefined, 'an omitted map is left to FLOOR defaults');
+});
+// @relation(RF-SWT-NOC-019, scope=range_end, role=Test)
+
 // @relation(RF-SWT-NOC-001, RF-SYST-020, scope=line, role=Test)
 test('the PAT-free local listener lists and submits while the protected listener dispatches nothing', async t => {
   const rows = [{ id: 'request-local', status: 'running', title: 'Local goal' }];
@@ -75,7 +99,8 @@ test('the PAT-free local listener lists and submits while the protected listener
   assert.deepEqual(await submitted.json(), accepted);
   assert.deepEqual(dispatched, [
     ['floor.requests', { id: undefined }],
-    ['floor.submit', { ...submission, root: undefined, priority: undefined, timeBound: undefined, source: 'web' }],
+    ['floor.submit', { ...submission, root: undefined, priority: undefined, timeBound: undefined,
+      thinkingLevels: undefined, source: 'web' }],
   ], 'the local listener relays the goal text verbatim with the web intake source');
 
   const refusedList = await fetch(`${guarded}/api/requests`);
@@ -338,7 +363,8 @@ test('the CLI control channel preserves goal bytes and refuses invalid input bef
   assert.equal(written.code, 0, written.stderr);
   assert.deepEqual(JSON.parse(written.stdout), { requestId: 'request-cli', runId: null, status: 'queued' });
   assert.deepEqual(calls, [['floor.submit', { goal, root: undefined, priority: undefined, timeBound: undefined,
-    operationId: 'cli-submit', source: 'cli' }]], 'the goal survives the CLI and control channel verbatim');
+    thinkingLevels: undefined, operationId: 'cli-submit', source: 'cli' }]],
+  'the goal survives the CLI and control channel verbatim');
 
   const boundary = await cli(path, ['submit', '--pat-file', patFile, '--operation-id', 'cli-boundary'], 'x'.repeat(65536));
   assert.equal(boundary.code, 0, boundary.stderr);

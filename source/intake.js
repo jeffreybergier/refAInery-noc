@@ -12,6 +12,13 @@ export const failure = status => ({ status, body: { error: errors[status] ?? 'Re
 // @relation(RF-SW-NOC-005, RF-SW-NOC-006, scope=range_start, role=Implementation)
 const operationKey = id => typeof id === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(id);
 const requestId = id => typeof id === 'string' && /^request-[\w-]+$/.test(id);
+// @relation(RF-SW-NOC-016, RF-SW-FLOOR-183, scope=range_start, role=Implementation)
+/** Shape check only: FLOOR owns reachability and per-model level validation. */
+const thinkingLevelNames = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const thinkingOverrideMap = value => value !== null && typeof value === 'object' && !Array.isArray(value) &&
+  Object.entries(value).length <= 64 && Object.entries(value).every(([kind, level]) =>
+    /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(kind) && thinkingLevelNames.includes(level));
+// @relation(RF-SW-NOC-016, RF-SW-FLOOR-183, scope=range_end)
 
 // @relation(RF-SW-NOC-005, RF-SW-NOC-006, scope=range_end)
 export async function intake(hub, type, params, source) {
@@ -44,14 +51,17 @@ export async function intake(hub, type, params, source) {
   } else if (type === 'submit') {
     // @relation(RF-SW-NOC-005, RF-SW-NOC-006, scope=range_start, role=Implementation)
     // @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation)
-    const { goal, root, priority, timeBound, operationId } = params ?? {};
+    // @relation(RF-SW-NOC-016, RF-SW-FLOOR-183, scope=range_start, role=Implementation)
+    const { goal, root, priority, timeBound, operationId, thinkingLevels } = params ?? {};
     if (typeof goal !== 'string' || !goal.trim() || goal.length > 65536 ||
         (root !== undefined && (typeof root !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(root))) ||
         (priority !== undefined && !['user-interactive', 'user-initiated', 'background'].includes(priority)) ||
         (timeBound !== undefined && !['2h', '4h', '8h', 'unbound'].includes(timeBound)) ||
+        (thinkingLevels !== undefined && !thinkingOverrideMap(thinkingLevels)) ||
         !operationKey(operationId)) return failure(400);
     method = 'floor.submit';
-    payload = { goal, root, priority, timeBound, operationId, source };
+    payload = { goal, root, priority, timeBound, thinkingLevels, operationId, source };
+    // @relation(RF-SW-NOC-016, RF-SW-FLOOR-183, scope=range_end)
     // @relation(RF-SW-FLOOR-177, scope=range_end)
   // @relation(RF-SW-NOC-005, RF-SW-NOC-006, scope=range_end)
   // @relation(RF-SW-NOC-005, scope=line, role=Implementation)

@@ -7,7 +7,7 @@ import test from 'node:test';
 
 const script = await readFile(new URL('../source/public/desk.js', import.meta.url), 'utf8');
 
-function loadDesk(storage, post, { active, watched } = {}) {
+function loadDesk(storage, post, { active, watched, agents, roots } = {}) {
   const element = () => ({ value: '', children: [], addEventListener(name, callback) { this[name === 'close' ? 'closeCallback' : name] = callback; },
     append(...nodes) { this.children.push(...nodes); }, replaceChildren(...nodes) { this.children = nodes; },
     querySelectorAll() { return this.children.flatMap(node => node?.type === 'button' ? [node] : node?.querySelectorAll?.() ?? []); },
@@ -18,7 +18,11 @@ function loadDesk(storage, post, { active, watched } = {}) {
   form.elements = { goal: element(), root: element(), priority: { value: 'background' }, timeBound: { value: '8h' } };
   const dom = { '#intake': form, '#requests': requests, '#receipt': receipt, '#status': element(), '#request-state': element(),
     '#steering-state': element(), '#steer-dialog': element(), '#steer-target': element(), '#steer-message': element(),
-    '#steer-dismiss': element(), '#steer-form': element() };
+    '#steer-dismiss': element(), '#steer-form': element(),
+    // @relation(RF-SW-FLOOR-182, scope=range_start, role=Test)
+    '#agent-levels': element(), '#agent-level-rows': element(),
+    // @relation(RF-SW-FLOOR-182, scope=range_end)
+  };
   const response = body => ({ ok: true, status: 200, json: async () => body });
   const fetch = async (path, options) => {
     if (options?.method === 'POST') {
@@ -26,7 +30,10 @@ function loadDesk(storage, post, { active, watched } = {}) {
       return post(path, structuredClone(options));
     }
     if (path === '/api/status') return response({ enabled: true });
-    if (path === '/api/roots') return response({ defaultRoot: 'root', roots: ['root'] });
+    if (path === '/api/roots') return response({ defaultRoot: roots?.defaultRoot ?? 'root',
+      roots: roots?.roots ?? ['root'],
+      // @relation(RF-SW-FLOOR-182, scope=line, role=Test)
+      ...(agents ? { agents } : {}) });
     if (path === '/api/requests') return response(active ?? [{ id: 'request-live', status: 'running', title: 'Running', canSteer: true, canWrapUp: true, timeBound: '4h', timeBoundRemainingMs: 5_400_000, timeBoundTriggered: false }]);
     return response(watched ?? { status: 'running', steering: [{ kind: 'wrap-up', targets: [{ id: 'agent-002', title: 'Child',
       state: 'not-delivered', skipped: true }] }] });
@@ -38,6 +45,76 @@ function loadDesk(storage, post, { active, watched } = {}) {
   return { form, button, receipt, dom, action: title => requests.querySelectorAll().find(control => control.textContent === title).click(),
     submit: () => form.submit({ preventDefault() {} }) };
 }
+
+// @relation(RF-SW-FLOOR-182, scope=range_start, role=Test)
+test('the Goal Desk offers one thinking dropdown per reachable agent and submits the choices', async () => {
+  const settle = async () => { for (let i = 0; i < 6; i++) await setImmediate(); };
+  const agents = [
+    { id: 'orchestrator', name: 'Orchestrator', model: { provider: 'gufo', model: 'qwen4-35b-a3b-q4' },
+      thinkingLevels: ['off', 'medium', 'high'], defaultThinkingLevel: 'medium', allowedAgents: ['programmer', 'worker'] },
+    { id: 'programmer', name: 'Programmer', model: { provider: 'gufo', model: 'qwen4-35b-a3b-q4' },
+      thinkingLevels: ['off', 'low', 'high', 'xhigh'], allowedAgents: ['worker'] },
+    { id: 'worker', name: 'Worker', model: { provider: 'gufo', model: 'qwen4-35b-a3b-q4' },
+      thinkingLevels: ['off', 'high'], allowedAgents: [] },
+    { id: 'finisher', name: 'Finisher', model: { provider: 'gufo', model: 'qwen4-35b-a3b-q4' },
+      thinkingLevels: ['off', 'max'], allowedAgents: [] },
+  ];
+  const attempts = [];
+  const desk = loadDesk(new Map(), (path, options) => {
+    attempts.push({ path, ...options });
+    return { ok: true, status: 202, json: async () => ({ requestId: 'request-levels', runId: null }) };
+  }, { agents, active: [], roots: { defaultRoot: 'orchestrator', roots: ['orchestrator', 'programmer'] } });
+  await settle();
+  const rows = desk.dom['#agent-level-rows'].children;
+  // Only the spawn tree below the selected root is offered, in catalog order.
+  assert.deepEqual(rows.map(row => row.children[0].children[0]), ['Orchestrator', 'Programmer', 'Worker']);
+  assert.equal(desk.dom['#agent-levels'].hidden, false);
+  // Configured/default levels win; unknown defaults settle on medium when offered,
+  // otherwise the strongest level that model gives.
+  assert.deepEqual(rows.map(row => row.children[1].value), ['medium', 'xhigh', 'high']);
+  assert.equal(rows[0].children[1].children.length, 3, 'each dropdown lists exactly the model’s levels');
+  // The operator’s choices ride along on submit.
+  rows[1].children[1].value = 'xhigh';
+  rows[2].children[1].value = 'off';
+  desk.form.elements.goal.value = 'Choose levels';
+  desk.submit();
+  await settle();
+  assert.deepEqual(JSON.parse(attempts[0].body).thinkingLevels,
+    { orchestrator: 'medium', programmer: 'xhigh', worker: 'off' });
+  // Switching the root re-derives the tree: unreachable kinds drop out, and the
+  // operator’s choices survive for the kinds that stay reachable.
+  desk.form.elements.root.value = 'programmer';
+  // @relation(RF-SW-FLOOR-182, scope=line, role=Test)
+  desk.form.elements.root.onchange();
+  const rebased = desk.dom['#agent-level-rows'].children;
+  assert.deepEqual(rebased.map(row => row.children[0].children[0]), ['Programmer', 'Worker']);
+  assert.deepEqual(rebased.map(row => row.children[1].value), ['xhigh', 'off']);
+});
+// @relation(RF-SW-FLOOR-182, scope=range_end)
+
+// @relation(RF-SWT-NOC-019, scope=range_start, role=Test)
+test('the Goal Desk restores thinking choices for a submit retry after a lost response', async () => {
+  const settle = async () => { for (let i = 0; i < 6; i++) await setImmediate(); };
+  const agents = [
+    { id: 'root', name: 'Root', model: { provider: 'gufo', model: 'qwen4-35b-a3b-q4' },
+      thinkingLevels: ['off', 'medium', 'high'], defaultThinkingLevel: 'medium', allowedAgents: [] },
+  ];
+  const storage = new Map();
+  const lost = loadDesk(storage, () => { throw new Error('lost reply'); }, { agents, active: [] });
+  await settle();
+  lost.form.elements.goal.value = 'Retry levels';
+  lost.dom['#agent-level-rows'].children[0].children[1].value = 'high';
+  lost.submit();
+  await settle();
+  const saved = JSON.parse(storage.get('refainery.noc.pending.v2'));
+  assert.deepEqual(saved.body.thinkingLevels, { root: 'high' });
+  const recovered = loadDesk(storage, async (path, options) => ({ ok: true, status: 202,
+    json: async () => ({ requestId: 'request-recovered', runId: null }) }), { agents, active: [] });
+  await settle();
+  assert.equal(recovered.dom['#agent-level-rows'].children[0].children[1].value, 'high',
+    'the lost request retries with the operator’s chosen level');
+});
+// @relation(RF-SWT-NOC-019, scope=range_end)
 
 for (const [type, action, retry] of [['submit', null, 'Retry same goal'], ['cancel', 'Cancel', 'Retry cancellation'],
   ['steer', 'Steer', 'Retry steering'], ['wrap-up', 'Wrap up', 'Retry Wrap up']]) {

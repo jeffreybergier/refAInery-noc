@@ -47,45 +47,57 @@
         <button type="button" data-scope="all" aria-pressed="false">All</button>
       </div>
       <section id="goal-desk" class="mb-3" aria-labelledby="goal-desk-title" hidden>
-        <h2 id="goal-desk-title" class="h5">Goal Desk</h2>
-        <p id="status" class="text-body-secondary" role="status">Checking FLOOR…</p>
-        <form id="intake" method="post" class="border rounded-3 p-3 mb-4">
-          <div class="row g-3 mb-3">
-            <div class="col-sm-4">
-              <label for="root" class="form-label">Root</label>
-              <select id="root" name="root" class="form-select" required><option value="">Waiting for FLOOR…</option></select>
+        <div class="desk-header">
+          <h2 id="goal-desk-title" class="h5 mb-0">Goal Desk</h2>
+          <p id="status" class="desk-status mb-0" role="status">Checking FLOOR…</p>
+        </div>
+        <div class="desk-layout">
+          <form id="intake" method="post" class="desk-panel">
+            <div class="desk-grid">
+              <div>
+                <label for="root" class="form-label">Root</label>
+                <select id="root" name="root" class="form-select form-select-sm" required><option value="">Waiting for FLOOR…</option></select>
+              </div>
+              <div>
+                <label for="priority" class="form-label">Priority</label>
+                <select id="priority" name="priority" class="form-select form-select-sm">
+                  <option value="user-initiated">Normal</option>
+                  <option value="user-interactive">Interactive</option>
+                  <option value="background">Background</option>
+                </select>
+              </div>
+              <!-- @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation) -->
+              <div>
+                <label for="time-bound" class="form-label">Time bound</label>
+                <select id="time-bound" name="timeBound" class="form-select form-select-sm" title="Wall-clock budget of prompted work. Queue and seat waits never count. FLOOR warns at 30 minutes remaining, starts Wrap up at expiry, and cancels unfinished jobs after 15 more wall-clock minutes.">
+                  <option value="2h">2 hours</option>
+                  <option value="4h">4 hours</option>
+                  <option value="8h" selected>8 hours</option>
+                  <option value="unbound">Unbound</option>
+                </select>
+              </div>
+              <!-- @relation(RF-SW-FLOOR-177, scope=range_end) -->
             </div>
-            <div class="col-sm-4">
-              <label for="priority" class="form-label">Priority</label>
-              <select id="priority" name="priority" class="form-select">
-                <option value="user-initiated">Normal</option>
-                <option value="user-interactive">Interactive</option>
-                <option value="background">Background</option>
-              </select>
+            <!-- @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_start, role=Implementation) -->
+            <div id="agent-levels" class="desk-agents" hidden>
+              <div class="desk-agents-heading">Thinking levels <span>per agent kind, from the root’s spawn tree</span></div>
+              <div id="agent-level-rows"></div>
             </div>
-            <!-- @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation) -->
-            <div class="col-sm-4">
-              <label for="time-bound" class="form-label">Time bound</label>
-              <select id="time-bound" name="timeBound" class="form-select" title="Wall-clock budget of prompted work. Queue and seat waits never count. FLOOR warns at 30 minutes remaining, starts Wrap up at expiry, and cancels unfinished jobs after 15 more wall-clock minutes.">
-                <option value="2h">2 hours</option>
-                <option value="4h">4 hours</option>
-                <option value="8h" selected>8 hours</option>
-                <option value="unbound">Unbound</option>
-              </select>
+            <!-- @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_end) -->
+            <label for="goal" class="form-label">Goal</label>
+            <textarea id="goal" name="goal" class="form-control" rows="4" maxlength="65536" required></textarea>
+            <div class="desk-submit">
+              <button class="btn btn-submit btn-sm" disabled>Submit goal</button>
+              <p id="receipt" role="status" class="mb-0 text-break"></p>
             </div>
-            <!-- @relation(RF-SW-FLOOR-177, scope=range_end) -->
-          </div>
-          <label for="goal" class="form-label">Goal</label>
-          <textarea id="goal" name="goal" class="form-control mb-3" rows="6" maxlength="65536" required></textarea>
-          <button class="btn btn-submit" disabled>Submit goal</button>
-          <p id="receipt" role="status" class="mb-0 mt-2 text-break"></p>
-          <p id="request-state" role="status" class="mb-0 text-body-secondary text-break"></p>
-          <div id="steering-state" class="mt-2 small"></div>
-        </form>
-        <section aria-labelledby="active-title">
-          <h3 id="active-title" class="h5 mt-4">Active goals</h3>
-          <ul id="requests" class="list-group"></ul>
-        </section>
+            <p id="request-state" role="status" class="mb-0 text-body-secondary text-break"></p>
+            <div id="steering-state" class="small"></div>
+          </form>
+          <section class="desk-panel" aria-labelledby="active-title">
+            <h3 id="active-title" class="desk-panel-title">Active goals</h3>
+            <ul id="requests" class="list-group list-group-flush"></ul>
+          </section>
+        </div>
         <dialog id="steer-dialog" class="border rounded-3 p-3 bg-body text-body" aria-labelledby="steer-title">
           <form id="steer-form" method="dialog">
             <h3 id="steer-title" class="h5">Steer managed job</h3>

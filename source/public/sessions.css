@@ -9,8 +9,32 @@
 }
 .config-schema-table { --bs-table-bg: transparent; }
 .config-schema-table th, .config-schema-table td { vertical-align: top; }
-/* The Goal Desk tab reuses the sessions page chrome: same panel surface as the toolbar. */
-#goal-desk #intake { background: #171819; }
+/* @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_start, role=Implementation) */
+/* The Goal Desk tab: a compact two-column layout — intake form beside active goals. */
+#goal-desk .desk-header { display: flex; align-items: baseline; gap: .75rem; flex-wrap: wrap; margin-bottom: .6rem; }
+#goal-desk .desk-status { font-size: .82rem; color: var(--bs-secondary-color); }
+#goal-desk .desk-layout { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: .9rem; align-items: start; }
+@media (max-width: 991.98px) { #goal-desk .desk-layout { grid-template-columns: minmax(0, 1fr); } }
+#goal-desk .desk-panel { background: #171819; border: 1px solid var(--bs-border-color); border-radius: .65rem; padding: .85rem .95rem; min-width: 0; }
+#goal-desk .desk-panel-title { font-size: .95rem; font-weight: 650; margin: 0 0 .5rem; }
+#goal-desk .desk-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; margin-bottom: .6rem; }
+@media (max-width: 575.98px) { #goal-desk .desk-grid { grid-template-columns: minmax(0, 1fr); } }
+#goal-desk .desk-grid .form-label { font-size: .78rem; margin-bottom: .2rem; color: var(--bs-secondary-color); font-weight: 600; }
+#goal-desk #intake > .form-label { font-size: .78rem; margin-bottom: .2rem; color: var(--bs-secondary-color); font-weight: 600; }
+#goal-desk #agent-levels { border: 1px solid var(--bs-border-color); border-radius: .5rem; padding: .5rem .65rem; margin-bottom: .6rem; background: #141516; }
+#goal-desk .desk-agents-heading { font-size: .78rem; font-weight: 650; margin-bottom: .4rem; }
+#goal-desk .desk-agents-heading span { font-weight: 400; color: var(--bs-secondary-color); }
+#goal-desk .desk-agent-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .5rem; padding: .22rem 0; }
+#goal-desk .desk-agent-row + .desk-agent-row { border-top: 1px solid #232527; }
+#goal-desk .desk-agent-name { font-size: .85rem; font-weight: 550; min-width: 0; overflow-wrap: anywhere; }
+#goal-desk .desk-agent-model { display: block; font-size: .72rem; color: var(--bs-secondary-color); font-weight: 400; }
+#goal-desk .desk-agent-row select { width: 9.5rem; font-size: .8rem; padding: .25rem 1.9rem .25rem .5rem; }
+#goal-desk .desk-submit { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-top: .6rem; }
+#goal-desk #receipt, #goal-desk #request-state, #goal-desk #steering-state { font-size: .82rem; }
+#goal-desk #requests { --bs-list-group-bg: transparent; --bs-list-group-border-color: #232527; }
+#goal-desk #requests .list-group-item { background: transparent; padding: .55rem .25rem; }
+#goal-desk #requests .list-group-item:first-child { padding-top: .15rem; }
+/* @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_end) */
 /* @relation(RF-SW-FLOOR-078, scope=range_start, role=Implementation) */
 .session-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.25rem; background: #171819; }
 .session-toolbar input[type="search"] { flex: 1 1 18rem; width: auto; min-width: 0; }
@@ -63,7 +87,7 @@
 .session-children .session-row--child { margin-inline-start: calc((var(--session-depth, 1) - 1) * clamp(.3rem, 1vw, 1rem)); }
 .session-row--child { padding: .55rem .8rem; background: #141516; }
 .session-row--child .session-card-heading { font-size: .9rem; }
-EOF.session-status { background: var(--bs-tertiary-bg); color: var(--bs-secondary-color); border: 1px solid var(--bs-border-color); font-weight: 550; }
+.session-status { background: var(--bs-tertiary-bg); color: var(--bs-secondary-color); border: 1px solid var(--bs-border-color); font-weight: 550; }
 .session-status-running, .session-status-starting, .session-status-waiting { background: #30221b; color: var(--bs-link-color); border-color: #594032; }
 .session-status-complete, .session-status-completed { background: #16281c; color: #8fd6a4; border-color: #2c4a36; }
 .session-status-failed, .session-status-blocked, .session-status-cancelled, .session-status-interrupted { background: #2c1717; color: #e79d9d; border-color: #4d2c2c; }

@@ -3,6 +3,9 @@
 const form = document.querySelector('#intake');
 const button = form.querySelector('button');
 const root = form.elements.root;
+// @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_start, role=Implementation)
+const agentLevels = document.querySelector('#agent-levels');
+const agentRows = document.querySelector('#agent-level-rows');
 const requests = document.querySelector('#requests');
 const receipt = document.querySelector('#receipt');
 const statusLine = document.querySelector('#status');
@@ -53,19 +56,78 @@ try {
   const saved = sessionStorage.getItem(watchKey);
   if (/^request-[\w-]+$/.test(saved ?? '')) watching = saved;
 } catch { /* No recoverable pending command. */ }
+let pendingLevels; // @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=line, role=Implementation)
 if (pending) {
   if (pending.type === 'submit') {
     form.elements.goal.value = pending.body.goal;
     form.elements.priority.value = pending.body.priority;
     // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
     if (timeBoundField && boundNames[pending.body.timeBound]) timeBoundField.value = pending.body.timeBound;
+    // @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=line, role=Implementation)
+    pendingLevels = pending.body.thinkingLevels;
   }
   receipt.textContent = `No confirmed outcome. ${labels[pending.type][0]} using operation ${pending.body.operationId}.`;
 }
+// @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_end)
+
+// @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_start, role=Implementation)
+/** The spawn tree below the selected root, in catalog order, root included. */
+function reachableAgents(catalogAgents, rootId) {
+  const byId = new Map(catalogAgents.map(agent => [agent.id, agent]));
+  const seen = new Set([rootId]), queue = [rootId];
+  while (queue.length) {
+    for (const child of byId.get(queue.shift())?.allowedAgents ?? []) {
+      if (!seen.has(child)) { seen.add(child); queue.push(child); }
+    }
+  }
+  return catalogAgents.filter(agent => seen.has(agent.id));
+}
+
+let catalogAgents = [], levelSelects = new Map(), levelsSignature = '';
+/** Render one thinking-level dropdown per reachable agent kind that offers levels. */
+function syncAgentLevels() {
+  const choosable = reachableAgents(catalogAgents, root.value)
+    .filter(agent => Array.isArray(agent.thinkingLevels) && agent.thinkingLevels.length > 0);
+  const signature = `${root.value}|${choosable.map(agent => agent.id).join(',')}`;
+  if (signature === levelsSignature) return; // keep the operator's choices across refreshes
+  levelsSignature = signature;
+  const previous = levelSelects;
+  levelSelects = new Map();
+  if (!choosable.length) { agentLevels.hidden = true; agentRows.replaceChildren(); return; }
+  agentLevels.hidden = false;
+  agentRows.replaceChildren(...choosable.map(agent => {
+    const row = document.createElement('div');
+    row.className = 'desk-agent-row';
+    const label = document.createElement('span');
+    label.className = 'desk-agent-name';
+    const model = document.createElement('span');
+    model.className = 'desk-agent-model';
+    model.textContent = `${agent.model.provider}/${agent.model.model}`;
+    label.append(agent.name || agent.id, model);
+    const select = document.createElement('select');
+    select.setAttribute('aria-label', `Thinking level for ${agent.name || agent.id}`);
+    for (const level of agent.thinkingLevels) select.append(new Option(level, level));
+    // Prefer the pending retry, then a selection already on screen, then the
+    // agent's configured or the model's default level; unknown defaults settle
+    // on medium when offered, otherwise the strongest level the model gives.
+    const configured = agent.thinkingLevel ?? agent.defaultThinkingLevel;
+    const preferred = agent.thinkingLevels.includes(configured) ? configured
+      : agent.thinkingLevels.includes('medium') ? 'medium' : agent.thinkingLevels[agent.thinkingLevels.length - 1];
+    select.value = pendingLevels?.[agent.id] ?? previous.get(agent.id)?.value ?? preferred;
+    select.addEventListener('change', () => { pendingLevels = undefined; });
+    levelSelects.set(agent.id, select);
+    row.append(label, select);
+    return row;
+  }));
+  if (pending) for (const field of levelSelects.values()) field.disabled = true;
+}
+// @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_end)
 
 function controls() {
   // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
   for (const field of [root, form.elements.priority, timeBoundField, form.elements.goal]) if (field) field.disabled = !!pending;
+  // @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=line, role=Implementation)
+  for (const select of levelSelects.values()) select.disabled = !!pending;
   button.textContent = pending ? labels[pending.type][0] : 'Submit goal';
   button.formNoValidate = !!pending;
   button.disabled = sending || (!pending && !ready);
@@ -129,6 +191,11 @@ async function refresh() {
       ? catalog.roots : [...catalog.roots, selected];
     root.replaceChildren(...options.map(id => new Option(id, id)));
     root.value = options.includes(selected) ? selected : catalog.defaultRoot;
+    // @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_start, role=Implementation)
+    catalogAgents = Array.isArray(catalog.agents) ? catalog.agents : [];
+    root.onchange = () => { levelsSignature = ''; syncAgentLevels(); controls(); };
+    syncAgentLevels();
+    // @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_end)
     requests.replaceChildren(...active.map(row => {
       const li = document.createElement('li');
       li.className = 'list-group-item';
@@ -211,6 +278,8 @@ async function command(next) {
     if (response.ok && data.requestId && (type === 'submit' || data.requestId === id) && accepted) {
       sessionStorage.removeItem(pendingKey);
       pending = undefined;
+      // @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=line, role=Implementation)
+      pendingLevels = undefined;
       watch(data.requestId);
       receipt.textContent = `${labels[type][1]}: ${data.requestId}`;
       if (type === 'submit') form.elements.goal.value = '';
@@ -237,7 +306,12 @@ form.addEventListener('submit', event => {
   // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
   if (pending || ready) void command({ type: 'submit', body: { goal: form.elements.goal.value,
     root: root.value, priority: form.elements.priority.value,
-    ...(timeBoundField ? { timeBound: timeBoundField.value } : {}) } });
+    ...(timeBoundField ? { timeBound: timeBoundField.value } : {}),
+    // @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_start, role=Implementation)
+    ...(levelSelects.size ? { thinkingLevels: Object.fromEntries([...levelSelects]
+      .map(([kind, select]) => [kind, select.value])) } : {}),
+    // @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_end)
+  } });
 });
 
 controls();
