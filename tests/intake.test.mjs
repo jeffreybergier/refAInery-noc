@@ -244,7 +244,7 @@ test('web cancellation is PAT-gated and requires same-origin JSON and an operati
   assert.deepEqual(calls, [['floor.cancel', { requestId: 'request-test', operationId: 'cancel-1' }]]);
 });
 
-// @relation(RF-SW-FLOOR-179, scope=range_start, role=Test)
+// @relation(RF-SWT-FLOOR-173, scope=range_start, role=Test)
 test('agent-addressed steering and whole-tree wrap-up are protected mutations with bounded input', async t => {
   const pats = createPatStore(() => [first]);
   t.after(pats.close);
@@ -282,7 +282,7 @@ test('agent-addressed steering and whole-tree wrap-up are protected mutations wi
     ['floor.steer', { requestId: 'request-test', kind: 'wrap-up', operationId: 'wrap', message: undefined }],
   ]);
 });
-// @relation(RF-SW-FLOOR-179, scope=range_end, role=Test)
+// @relation(RF-SWT-FLOOR-173, scope=range_end, role=Test)
 
 // @relation(RF-SWT-NOC-002, RF-SYST-021, scope=line, role=Test)
 test('CLI requires a PAT and refuses unsafe control paths', async t => {

@@ -347,7 +347,7 @@ const durableCommands = [
     ],
   },
   {
-    // @relation(RF-SW-FLOOR-179, scope=line, role=Test)
+    // @relation(RF-SWT-FLOOR-173, scope=line, role=Test)
     method: 'floor.steer',
     params: { requestId: 'request-target', operationId: 'steer-1', kind: 'steer', message: 'Turn left.',
       agentInstanceId: 'agent-002' },

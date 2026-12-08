@@ -132,11 +132,11 @@ function loadPage({ fetchImpl, storage = new Map() }) {
     URL, URLSearchParams, AbortController, AbortSignal,
     setInterval: () => 0, clearInterval: () => {}, queueMicrotask,
     fetch: fetchImpl,
-    // @relation(RF-SW-FLOOR-179, scope=line, role=Test)
+    // @relation(RF-SWT-FLOOR-174, scope=range_start, role=Test)
     crypto: { randomUUID: () => 'steer-op-1' },
     sessionStorage: { getItem: id => storage.get(id) ?? null, setItem: (id, value) => storage.set(id, value),
       removeItem: id => storage.delete(id) },
-    // @relation(RF-SW-FLOOR-179, scope=range_end)
+    // @relation(RF-SWT-FLOOR-174, scope=range_end)
   };
   const context = vm.createContext(sandbox);
   const page = source('session-ui.js') + '\n' + source('session-detail.js') + `
@@ -342,7 +342,7 @@ test('a replacement child transcript aborts the old read and starts from its fir
   assert.match(text(timeline.children[0]), /body 7/);
 });
 
-// @relation(RF-SW-FLOOR-179, scope=range_start, role=Test)
+// @relation(RF-SWT-FLOOR-174, scope=range_start, role=Test)
 test('the timeline page steers one named agent and replays an unconfirmed steer under the same operation id', async () => {
   const storage = new Map();
   const attempts = [];
@@ -417,4 +417,4 @@ test('the timeline page offers steering only for an unfinished agent of a runnin
   assert.equal(await page({ managed: { ...managed, status: 'waiting' } }, { status: 'running', cancelRequested: false }), false,
     'a waiting agent still accepts steering for its next phase');
 });
-// @relation(RF-SW-FLOOR-179, scope=range_end, role=Test)
+// @relation(RF-SWT-FLOOR-174, scope=range_end, role=Test)

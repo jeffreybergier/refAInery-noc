@@ -35,7 +35,7 @@ const receiptFor = (method, params) => method === 'floor.submit'
   ? { requestId: 'request-durable', runId: null, status: 'queued' }
   : method === 'floor.cancel'
     ? { requestId: params.requestId, cancellationAccepted: true }
-    // @relation(RF-SW-FLOOR-179, scope=line, role=Test)
+    // @relation(RF-SWT-FLOOR-173, scope=line, role=Test)
     : { requestId: params.requestId, operationId: params.operationId, kind: params.kind,
         ...(params.kind === 'steer' ? { agentInstanceId: params.agentInstanceId } : {}), steeringAccepted: true };
 const unknownError = 'Command outcome unknown. Retry with the same operation ID and unchanged content.';
@@ -160,7 +160,7 @@ const durableTypes = [
   { type: 'submit', path: '/api/requests', method: 'floor.submit',
     body: { goal: '  Deliver the 📋 report  \nverbatim', root: 'root', priority: 'background', timeBound: '4h' } },
   { type: 'cancel', path: '/api/requests/request-target/cancel', method: 'floor.cancel', body: {} },
-  // @relation(RF-SW-FLOOR-179, scope=line, role=Test)
+  // @relation(RF-SWT-FLOOR-173, scope=line, role=Test)
   { type: 'steer', path: '/api/requests/request-target/agents/agent-002/steer', method: 'floor.steer',
     body: { message: '  Turn left, then 📋 hold.  ' } },
   { type: 'wrap-up', path: '/api/requests/request-target/wrap-up', method: 'floor.steer', body: {} },
@@ -272,7 +272,7 @@ test('the web API answers every durable type with the same unknown outcome, neve
   const bodies = { submit: { goal: 'Unanswered goal', operationId: 'u-submit' },
     cancel: { operationId: 'u-cancel' }, steer: { operationId: 'u-steer', message: 'Unanswered steer.' },
     'wrap-up': { operationId: 'u-wrap' } };
-  // @relation(RF-SW-FLOOR-179, scope=line, role=Test)
+  // @relation(RF-SWT-FLOOR-173, scope=line, role=Test)
   const paths = { submit: '/api/requests', cancel: '/api/requests/request-target/cancel',
     steer: '/api/requests/request-target/agents/agent-002/steer', 'wrap-up': '/api/requests/request-target/wrap-up' };
   for (const type of ['submit', 'cancel', 'steer', 'wrap-up']) {

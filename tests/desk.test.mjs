@@ -109,7 +109,7 @@ test('the Goal Desk restores thinking choices for a submit retry after a lost re
 });
 // @relation(RF-SWT-NOC-019, scope=range_end)
 
-// @relation(RF-SW-FLOOR-179, scope=line, role=Test)
+// @relation(RF-SWT-FLOOR-174, scope=range_start, role=Test)
 test('the Goal Desk no longer offers a job-wide steer: only a pointer to the agent timeline pages', async () => {
   const desk = loadDesk(new Map(), () => { throw new Error('not used'); });
   await setImmediate();
@@ -121,7 +121,7 @@ test('the Goal Desk no longer offers a job-wide steer: only a pointer to the age
   assert.ok(labels.some(text => /Steer individual agents from their timeline pages\./.test(text)),
     'the row points the operator at the per-agent entry point');
 });
-// @relation(RF-SW-FLOOR-179, scope=range_end, role=Test)
+// @relation(RF-SWT-FLOOR-174, scope=range_end, role=Test)
 
 for (const [type, action, retry] of [['submit', null, 'Retry same goal'], ['cancel', 'Cancel', 'Retry cancellation'],
   ['wrap-up', 'Wrap up', 'Retry Wrap up']]) {
@@ -160,7 +160,7 @@ for (const [type, action, retry] of [['submit', null, 'Retry same goal'], ['canc
   });
 }
 
-// @relation(RF-SW-FLOOR-179, scope=line, role=Test)
+// @relation(RF-SWT-FLOOR-174, scope=range_start, role=Test)
 test('the Desk shows a steer delivery as its single addressed target', async () => {
   const desk = loadDesk(new Map([['refainery.noc.watching', 'request-live']]), null, {
     watched: { status: 'running', steering: [{ kind: 'steer', targets: [{ id: 'agent-002', title: 'Child',
@@ -171,7 +171,7 @@ test('the Desk shows a steer delivery as its single addressed target', async () 
   assert.match(line.children[0].textContent, /^Steering: /);
   assert.equal(line.children[1], 'to Child (agent-002): pending');
 });
-// @relation(RF-SW-FLOOR-179, scope=range_end, role=Test)
+// @relation(RF-SWT-FLOOR-174, scope=range_end, role=Test)
 
 // @relation(RF-SWT-FLOOR-122, scope=range_start, role=Test)
 test('goal desk submits the selected time bound and shows the remaining budget on rows', async () => {
