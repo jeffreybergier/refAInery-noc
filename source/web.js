@@ -145,13 +145,14 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         if (!sameOrigin) return reject(403);
         if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded') return reject(415);
         const fields = new URLSearchParams(await body(1024));
-        // @relation(RF-SW-NOC-002, scope=line, role=Implementation)
+        // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
         const id = pats.login(fields.get('pat'));
         if (!id) return signIn(true);
         const secure = https || tls || authority.startsWith('localhost:');
         const destination = browserPage ? `${path}${new URL(req.url, expected).search}` : '/';
         res.writeHead(303, { Location: destination, 'Set-Cookie': `rfn_session=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800${secure ? '; Secure' : ''}` }).end();
         return;
+        // @relation(RF-SW-NOC-002, scope=range_end)
       // @relation(RF-SW-NOC-003, scope=range_end)
       }
       // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
@@ -168,7 +169,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       if (readMethod) {
         // @relation(RF-SW-NOC-002, RF-SW-NOC-003, scope=range_start, role=Implementation)
         const asset = assets.get(path === '/' ? '/sessions' : sessionPage ? 'detail' : path);
-        // @relation(RF-SW-NOC-002, RF-SW-NOC-003, scope=range_end)
+        // @relation(RF-SW-NOC-002, scope=range_end)
         if (asset && path !== 'detail') {
           if (asset.hash) {
             const etag = `"${asset.hash}"`;
