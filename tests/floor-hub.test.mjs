@@ -162,8 +162,7 @@ test('a cancellation without a valid application receipt is not acknowledged', a
   assert.deepEqual(await pending, { status: 504 });
 });
 
-// @relation(RF-SYST-032, scope=line, role=Test)
-// @relation(RF-SWT-NOC-016, scope=line, role=Test)
+// @relation(RF-SYST-032, RF-SWT-NOC-016, scope=line, role=Test)
 test('NOC rejects an absent, wrong, browser-origin, or wrong-protocol peer before any operation', async t => {
   const h = await hub(t);
   assert.equal((await openPeer(t, h, { authorization: null })).refused, 401, 'no credential');
