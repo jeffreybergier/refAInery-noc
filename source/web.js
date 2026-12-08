@@ -169,7 +169,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       if (readMethod) {
         // @relation(RF-SW-NOC-002, RF-SW-NOC-003, scope=range_start, role=Implementation)
         const asset = assets.get(path === '/' ? '/sessions' : sessionPage ? 'detail' : path);
-        // @relation(RF-SW-NOC-002, scope=range_end)
+        // @relation(RF-SW-NOC-002, RF-SW-NOC-003, scope=range_end)
         if (asset && path !== 'detail') {
           if (asset.hash) {
             const etag = `"${asset.hash}"`;
