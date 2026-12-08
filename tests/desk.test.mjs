@@ -19,9 +19,7 @@ function loadDesk(storage, post, { active, watched, agents, roots } = {}) {
   const dom = { '#intake': form, '#requests': requests, '#receipt': receipt, '#status': element(), '#request-state': element(),
     '#steering-state': element(), '#steer-dialog': element(), '#steer-target': element(), '#steer-message': element(),
     '#steer-dismiss': element(), '#steer-form': element(),
-    // @relation(RF-SW-FLOOR-182, scope=range_start, role=Test)
-    '#agent-levels': element(), '#agent-level-rows': element(),
-    // @relation(RF-SW-FLOOR-182, scope=range_end)
+    '#agent-levels': element(), '#agent-level-rows': element()
   };
   const response = body => ({ ok: true, status: 200, json: async () => body });
   const fetch = async (path, options) => {
@@ -32,7 +30,6 @@ function loadDesk(storage, post, { active, watched, agents, roots } = {}) {
     if (path === '/api/status') return response({ enabled: true });
     if (path === '/api/roots') return response({ defaultRoot: roots?.defaultRoot ?? 'root',
       roots: roots?.roots ?? ['root'],
-      // @relation(RF-SW-FLOOR-182, scope=line, role=Test)
       ...(agents ? { agents } : {}) });
     if (path === '/api/requests') return response(active ?? [{ id: 'request-live', status: 'running', title: 'Running', canSteer: true, canWrapUp: true, timeBound: '4h', timeBoundRemainingMs: 5_400_000, timeBoundTriggered: false }]);
     return response(watched ?? { status: 'running', steering: [{ kind: 'wrap-up', targets: [{ id: 'agent-002', title: 'Child',
@@ -46,7 +43,6 @@ function loadDesk(storage, post, { active, watched, agents, roots } = {}) {
     submit: () => form.submit({ preventDefault() {} }) };
 }
 
-// @relation(RF-SW-FLOOR-182, scope=range_start, role=Test)
 test('the Goal Desk offers one thinking dropdown per reachable agent and submits the choices', async () => {
   const settle = async () => { for (let i = 0; i < 6; i++) await setImmediate(); };
   const agents = [
@@ -84,13 +80,11 @@ test('the Goal Desk offers one thinking dropdown per reachable agent and submits
   // Switching the root re-derives the tree: unreachable kinds drop out, and the
   // operator’s choices survive for the kinds that stay reachable.
   desk.form.elements.root.value = 'programmer';
-  // @relation(RF-SW-FLOOR-182, scope=line, role=Test)
   desk.form.elements.root.onchange();
   const rebased = desk.dom['#agent-level-rows'].children;
   assert.deepEqual(rebased.map(row => row.children[0].children[0]), ['Programmer', 'Worker']);
   assert.deepEqual(rebased.map(row => row.children[1].value), ['xhigh', 'off']);
 });
-// @relation(RF-SW-FLOOR-182, scope=range_end)
 
 // @relation(RF-SWT-NOC-019, scope=range_start, role=Test)
 test('the Goal Desk restores thinking choices for a submit retry after a lost response', async () => {
@@ -161,7 +155,7 @@ for (const [type, action, retry] of [['submit', null, 'Retry same goal'], ['canc
   });
 }
 
-// @relation(RF-SW-FLOOR-177, scope=range_start, role=Test)
+// @relation(RF-SWT-FLOOR-122, scope=range_start, role=Test)
 test('goal desk submits the selected time bound and shows the remaining budget on rows', async () => {
   const storage = new Map(), attempts = [];
   const desk = loadDesk(storage, (path, options) => {
@@ -194,4 +188,4 @@ test('goal desk distinguishes soft Wrap up, grace countdown, and time-bound canc
   assert.match(grace.children[1].textContent, /hard Wrap up · forced cancellation: 10m left/);
   assert.match(desk.dom['#request-state'].textContent, /cancelled after time bound/);
 });
-// @relation(RF-SW-FLOOR-177, scope=range_end, role=Test)
+// @relation(RF-SWT-FLOOR-122, scope=range_end, role=Test)
