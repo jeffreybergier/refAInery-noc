@@ -4,10 +4,12 @@
 // scenario here fails startup before any vault read or external contact; the
 // synthetic environment never names a real vault, item or credential.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { chmod, lstat, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -96,6 +98,78 @@ async function listeningV4Addresses(port) {
     .filter(([, local, , state]) => local?.split(':')[1] === hex && state === '0A')
     .map(([, local]) => local.split(':')[0]);
 }
+
+/** An ephemeral loopback port the kernel has just offered and released for reuse. */
+async function freePort() {
+  const server = createServer();
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  const { port } = server.address();
+  await new Promise(resolve => server.close(resolve));
+  return port;
+}
+
+// @relation(RF-SWT-NOC-018, scope=line, role=Test)
+test('main.js starts fully offline on a complete synthetic configuration and shuts down cleanly', async t => {
+  const dir = await sandbox(t);
+  const [modulePort, webPort, localPort] = await Promise.all([freePort(), freePort(), freePort()]);
+  assert.equal(new Set([modulePort, webPort, localPort]).size, 3, 'three distinct ephemeral ports');
+  for (const port of [modulePort, webPort, localPort]) {
+    assert.ok(port !== 8000 && port !== 8001 && port !== 8012,
+      'the production ports may belong to a live service and are never bound here');
+  }
+  const socketPath = join(dir, 'run', 'control.sock');
+  const child = spawn(process.execPath, [main], { env: {
+    REFAINERY_FLOOR_MODULE_KEY_FILE: await keyFile(t, dir),
+    REFAINERY_NOC_MODULE_PORT: String(modulePort),
+    REFAINERY_NOC_WEB_PORT: String(webPort),
+    REFAINERY_NOC_LOCAL_WEB_PORT: String(localPort),
+    REFAINERY_OP_VAULT: 'synthetic-vault',
+    REFAINERY_OP_ITEM: 'synthetic-item',
+    // A nonexistent credentials directory fails the vault read before /usr/bin/op can run.
+    CREDENTIALS_DIRECTORY: join(dir, 'no-credentials'),
+    REFAINERY_NOC_CONTROL_SOCKET: socketPath,
+  } });
+  t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
+  let stdout = '', stderr = '';
+  child.stdout.on('data', chunk => { stdout += chunk; });
+  child.stderr.on('data', chunk => { stderr += chunk; });
+  const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
+  const listening = await Promise.race([
+    (async () => {
+      for (let waits = 0; !stdout.includes('local web on') && waits < 500; waits += 1) await delay(20);
+      return stdout.includes('local web on');
+    })(),
+    exited.then(() => false),
+  ]);
+  assert.ok(listening, `NOC never reported its listeners (exit: ${JSON.stringify(child.exitCode)}, stderr: ${stderr})`);
+  assert.match(stdout, new RegExp(
+    `internal module listener on 127\\.0\\.0\\.1:${modulePort}; PAT web on 127\\.0\\.0\\.1:${webPort}; local web on 127\\.0\\.0\\.1:${localPort}`),
+    'the listener line names the configured ephemeral loopback ports');
+  assert.match(stderr, /PAT refresh failed; retaining the last successful snapshot/,
+    'the vault read failed on the nonexistent credentials directory, so no external credential store was contacted');
+
+  const hubResponse = await fetch(`http://127.0.0.1:${modulePort}/api/status`);
+  assert.equal(hubResponse.status, 404, 'the module hub exposes no client route');
+  await hubResponse.text();
+  const localResponse = await fetch(`http://127.0.0.1:${localPort}/`);
+  assert.equal(localResponse.status, 200, 'the PAT-free local listener serves its page without a credential');
+  assert.match(localResponse.headers.get('content-type'), /text\/html/);
+  await localResponse.text();
+  const protectedResponse = await fetch(`http://127.0.0.1:${webPort}/api/status`);
+  assert.equal(protectedResponse.status, 401, 'the protected listener refuses an absent credential');
+  assert.equal(protectedResponse.headers.get('www-authenticate'), 'Bearer');
+  await protectedResponse.text();
+
+  const socketStat = await lstat(socketPath);
+  assert.ok(socketStat.isSocket(), 'the control socket exists at the configured path');
+  assert.equal(socketStat.mode & 0o777, 0o600, 'the control socket is private');
+  const dirStat = await stat(join(dir, 'run'));
+  assert.equal(dirStat.mode & 0o777, 0o700, 'the control socket directory is private');
+
+  child.kill('SIGTERM');
+  assert.deepEqual(await Promise.race([exited, delay(5000).then(() => 'timeout')]),
+    { code: 0, signal: null }, 'SIGTERM shuts NOC down cleanly');
+});
 
 test('the internal module hub binds only to the IPv4 loopback interface', async t => {
   const h = await listenForFloor({ port: 0, key, heartbeat: 100 });
