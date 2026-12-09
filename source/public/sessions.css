@@ -10,31 +10,84 @@
 .config-schema-table { --bs-table-bg: transparent; }
 .config-schema-table th, .config-schema-table td { vertical-align: top; }
 /* @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_start, role=Implementation) */
-/* The Goal Desk tab: a compact two-column layout — intake form beside active goals. */
-#goal-desk .desk-header { display: flex; align-items: baseline; gap: .75rem; flex-wrap: wrap; margin-bottom: .6rem; }
-#goal-desk .desk-status { font-size: .82rem; color: var(--bs-secondary-color); }
-#goal-desk .desk-layout { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: .9rem; align-items: start; }
-@media (max-width: 991.98px) { #goal-desk .desk-layout { grid-template-columns: minmax(0, 1fr); } }
-#goal-desk .desk-panel { background: #171819; border: 1px solid var(--bs-border-color); border-radius: .65rem; padding: .85rem .95rem; min-width: 0; }
-#goal-desk .desk-panel-title { font-size: .95rem; font-weight: 650; margin: 0 0 .5rem; }
-#goal-desk .desk-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; margin-bottom: .6rem; }
-@media (max-width: 575.98px) { #goal-desk .desk-grid { grid-template-columns: minmax(0, 1fr); } }
-#goal-desk .desk-grid .form-label { font-size: .78rem; margin-bottom: .2rem; color: var(--bs-secondary-color); font-weight: 600; }
-#goal-desk #intake > .form-label { font-size: .78rem; margin-bottom: .2rem; color: var(--bs-secondary-color); font-weight: 600; }
-#goal-desk #agent-levels { border: 1px solid var(--bs-border-color); border-radius: .5rem; padding: .5rem .65rem; margin-bottom: .6rem; background: #141516; }
-#goal-desk .desk-agents-heading { font-size: .78rem; font-weight: 650; margin-bottom: .4rem; }
-#goal-desk .desk-agents-heading span { font-weight: 400; color: var(--bs-secondary-color); }
-#goal-desk .desk-agent-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .5rem; padding: .22rem 0; }
-#goal-desk .desk-agent-row + .desk-agent-row { border-top: 1px solid #232527; }
-#goal-desk .desk-agent-name { font-size: .85rem; font-weight: 550; min-width: 0; overflow-wrap: anywhere; }
-#goal-desk .desk-agent-model { display: block; font-size: .72rem; color: var(--bs-secondary-color); font-weight: 400; }
-#goal-desk .desk-agent-row select { width: 9.5rem; font-size: .8rem; padding: .25rem 1.9rem .25rem .5rem; }
-#goal-desk .desk-submit { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; margin-top: .6rem; }
-#goal-desk #receipt, #goal-desk #request-state, #goal-desk #steering-state { font-size: .82rem; }
-#goal-desk #requests { --bs-list-group-bg: transparent; --bs-list-group-border-color: #232527; }
-#goal-desk #requests .list-group-item { background: transparent; padding: .55rem .25rem; }
-#goal-desk #requests .list-group-item:first-child { padding-top: .15rem; }
+/* The thinking-level rows survive the Goal Desk's move into the toolbar popover:
+   the tree, the preselection and the override map are unchanged, only their home. */
+.desk-agents { border: 1px solid var(--bs-border-color); border-radius: .5rem; padding: .5rem .65rem; margin-bottom: .6rem; background: #141516; }
+.desk-agents-heading { font-size: .78rem; font-weight: 650; margin-bottom: .4rem; }
+.desk-agents-heading span { font-weight: 400; color: var(--bs-secondary-color); }
+.desk-agents .desk-agent-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .5rem; padding: .22rem 0; }
+.desk-agents .desk-agent-row + .desk-agent-row { border-top: 1px solid #232527; }
+.desk-agent-name { font-size: .85rem; font-weight: 550; min-width: 0; overflow-wrap: anywhere; }
+.desk-agent-model { display: block; font-size: .72rem; color: var(--bs-secondary-color); font-weight: 400; }
+.desk-agents .desk-agent-row select { width: 9.5rem; font-size: .8rem; padding: .25rem 1.9rem .25rem .5rem; }
 /* @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_end) */
+/* @relation(RF-SW-NOC-023, scope=range_start, role=Implementation) */
+/* The page reserves the pinned toolbar's height so no list content hides behind
+   it; sessions.js keeps --session-toolbar-height measured from the bar, and this
+   static default keeps the page usable before or without that script. */
+:root { --session-toolbar-height: 6.5rem; }
+#main { padding-bottom: calc(var(--session-toolbar-height) + 1.5rem); }
+.session-row { scroll-margin-bottom: calc(var(--session-toolbar-height) + .75rem); }
+/* The pinned bottom toolbar: FLOOR availability left, the one goal composer
+   centre, the whole intake behind one settings popover right. It floats above
+   the list (z-index 1030, below any Bootstrap modal) and reserves its measured
+   height through --session-toolbar-height. Modelled on the session view's
+   .detail-toolbar; the declarations are transcribed rather than shared because
+   session-detail.css is not loaded by this page. */
+.page-toolbar {
+  position: fixed; inset: auto 0 0 0; z-index: 1030;
+  display: flex; align-items: center; gap: .5rem .9rem;
+  padding: .55rem clamp(.75rem, 2.5vw, 1.4rem);
+  padding-bottom: calc(.55rem + env(safe-area-inset-bottom));
+  background: #17181af0; border-top: 1px solid #45413e;
+  box-shadow: 0 -.35rem 1.1rem #00000059;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+.page-toolbar-run { display: flex; align-items: center; min-width: 0; }
+.page-toolbar-health { font-size: .78rem; color: var(--bs-secondary-color); overflow-wrap: anywhere; }
+.page-toolbar-composer { flex: 1 1 20rem; min-width: 0; max-width: 44rem; margin-inline: auto; }
+.page-toolbar-form { margin: 0; }
+.page-toolbar-input { display: flex; align-items: flex-end; gap: .5rem; }
+/* refainery.css gives every textarea.form-control a 180px min-height; the bar
+   would be that tall without this override. */
+.page-toolbar-input textarea.form-control {
+  flex: 1; min-width: 0; min-height: 2.3rem; resize: none;
+  padding-block: .38rem; font-size: .87rem;
+}
+.page-toolbar-input button { flex: none; white-space: nowrap; font-size: .87rem; }
+.page-toolbar-note { margin: .1rem 0 0; font-size: .74rem; color: var(--bs-secondary-color); overflow-wrap: anywhere; }
+.page-toolbar-note:empty { display: none; }
+/* The settings cluster stretches to the bar's full height so the popover's
+   anchor is the bar's top edge even when a tall composer pushes the button. */
+.page-toolbar-view { position: relative; flex: none; align-self: stretch; display: flex; align-items: center; }
+.page-toolbar-toggle {
+  padding: .34rem .8rem; border: 1px solid #565453; border-radius: .5rem;
+  background: #202123; color: var(--bs-body-color);
+  font-size: .72rem; font-weight: 650; letter-spacing: .085em; text-transform: uppercase;
+  cursor: pointer;
+}
+.page-toolbar-toggle:hover { border-color: var(--furnace); color: var(--furnace); }
+.page-toolbar-toggle[aria-expanded="true"] { border-color: var(--furnace); color: var(--furnace); background: #241d17; }
+.page-toolbar-panel {
+  position: absolute; bottom: calc(100% + .55rem); right: 0; z-index: 1;
+  width: min(26rem, calc(100vw - 1.5rem)); max-height: min(70vh, 30rem); overflow-y: auto;
+  padding: .7rem .8rem .55rem;
+  background: #1a1b1d; border: 1px solid #45413e; border-radius: .6rem; box-shadow: 0 .4rem 1.2rem #0009;
+}
+.page-toolbar-fields { display: flex; flex-wrap: wrap; gap: .35rem .75rem; align-items: end; margin-bottom: .6rem; }
+.page-toolbar-field { display: grid; min-width: 0; flex: 1 1 7rem; gap: .17rem; }
+.page-toolbar-field label { font-size: .78rem; margin-bottom: .2rem; color: var(--bs-secondary-color); font-weight: 600; }
+.page-toolbar-field select { min-width: 0; background-color: #141517; font-size: .81rem; }
+/* @relation(RF-SW-NOC-023, scope=range_end) */
+@media (max-width: 575.98px) {
+  /* @relation(RF-SW-NOC-023, scope=range_start, role=Implementation) */
+  .page-toolbar { flex-wrap: wrap; gap: .45rem .6rem; }
+  .page-toolbar-run { flex: 1 1 auto; }
+  .page-toolbar-composer { order: 3; flex: 1 1 100%; max-width: none; margin-inline: 0; }
+  .page-toolbar-panel { width: calc(100vw - 1.5rem); }
+  .desk-agents .desk-agent-row select { width: 7.5rem; }
+  /* @relation(RF-SW-NOC-023, scope=range_end) */
+}
 /* @relation(RF-SW-FLOOR-078, scope=range_start, role=Implementation) */
 .session-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.25rem; background: #171819; }
 .session-toolbar input[type="search"] { flex: 1 1 18rem; width: auto; min-width: 0; }
@@ -96,3 +149,21 @@
 @keyframes session-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .session-status-live::before { animation: none; } }
 /* @relation(RF-SW-FLOOR-085, scope=range_end) */
+/* @relation(RF-SW-NOC-024, scope=range_start, role=Implementation) */
+/* The active run row's one bounded extra: the time-bound budget line, using the
+   shared boundText wording. The metadata separators come from .session-metadata. */
+.session-budget { color: var(--bs-link-color); }
+/* @relation(RF-SW-NOC-024, scope=range_end) */
+/* @relation(RF-SW-NOC-023, RF-SW-NOC-024, scope=range_start, role=Implementation) */
+/* The run's expandable detail: budget stage, recovery notes and the steering
+   ledger live here, behind the run's one disclosure, so the row face keeps
+   exactly one status statement and the unbounded ledger cannot stretch the
+   list. It reads before the spawned transcripts inside the same unit. */
+.session-run-detail {
+  display: grid; gap: .3rem; margin-left: .7rem; padding: .5rem .65rem;
+  border-left: 2px solid #594032; border-radius: 0 .45rem .45rem 0; background: #17181a;
+  color: var(--bs-secondary-color); font-size: .82rem; overflow-wrap: anywhere;
+}
+.session-detail-line { min-width: 0; }
+.session-detail-line strong { color: var(--bs-body-color); font-weight: 600; }
+/* @relation(RF-SW-NOC-023, RF-SW-NOC-024, scope=range_end) */

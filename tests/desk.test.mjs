@@ -5,18 +5,24 @@ import { setImmediate } from 'node:timers/promises';
 import { runInNewContext } from 'node:vm';
 import test from 'node:test';
 
-const script = await readFile(new URL('../source/public/desk.js', import.meta.url), 'utf8');
+// The desk.js under test shares its status, budget and delivery wording with the
+// run rows through session-ui.js, so the harness loads both — the page does.
+const script = (await readFile(new URL('../source/public/session-ui.js', import.meta.url), 'utf8'))
+  + '\n' + (await readFile(new URL('../source/public/desk.js', import.meta.url), 'utf8'));
 
-function loadDesk(storage, post, { active, watched, agents, roots } = {}) {
+function loadDesk(storage, post, { active, watched, agents, roots, confirm = () => true } = {}) {
   const element = () => ({ value: '', children: [], addEventListener(name, callback) { this[name === 'close' ? 'closeCallback' : name] = callback; },
     append(...nodes) { this.children.push(...nodes); }, replaceChildren(...nodes) { this.children = nodes; },
     querySelectorAll() { return this.children.flatMap(node => node?.type === 'button' ? [node] : node?.querySelectorAll?.() ?? []); },
     showModal() { this.open = true; }, close() { this.open = false; this['closeCallback']?.(); }, focus() {}, setAttribute() {} });
-  const form = element(), requests = element(), receipt = element();
+  const form = element(), receipt = element();
   const button = element();
   form.querySelector = () => button;
   form.elements = { goal: element(), root: element(), priority: { value: 'background' }, timeBound: { value: '8h' } };
-  const dom = { '#intake': form, '#requests': requests, '#receipt': receipt, '#status': element(), '#request-state': element(),
+  // The active-goals panel is gone: the desk no longer owns a #requests list. Its
+  // health sentence moved to the toolbar chip, and its Wrap up/Cancel reach the
+  // command machine through the refainery-desk-command event the run rows send.
+  const dom = { '#intake': form, '#receipt': receipt, '#desk-health': element(), '#request-state': element(),
     '#steering-state': element(),
     '#agent-levels': element(), '#agent-level-rows': element()
   };
@@ -34,11 +40,23 @@ function loadDesk(storage, post, { active, watched, agents, roots } = {}) {
     return response(watched ?? { status: 'running', steering: [{ kind: 'wrap-up', targets: [{ id: 'agent-002', title: 'Child',
       state: 'not-delivered', skipped: true }] }] });
   };
+  const confirms = [];
+  const windowListeners = {};
+  const published = [];
+  const windowStub = {
+    addEventListener(name, handler) { (windowListeners[name] ??= []).push(handler); },
+    // Fire an event the way the run rows do: one dispatch per click.
+    dispatch(name, detail) { for (const handler of windowListeners[name] ?? []) handler({ type: name, detail }); },
+    dispatchEvent(event) { published.push(event); for (const handler of windowListeners[event.type] ?? []) handler(event); },
+    confirm: text => { confirms.push(text); return confirm(text); },
+  };
   runInNewContext(script, { document: { querySelector: id => dom[id], createElement: element }, crypto: { randomUUID },
     sessionStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value),
-      removeItem: key => storage.delete(key) }, fetch, window: { confirm: () => true },
+      removeItem: key => storage.delete(key) }, fetch, window: windowStub,
+    CustomEvent: class CustomEvent { constructor(type, options = {}) { this.type = type; this.detail = options.detail; } },
     setInterval() {}, Option: function (text, value) { Object.assign(this, { text, value }); } });
-  return { form, button, receipt, dom, action: title => requests.querySelectorAll().find(control => control.textContent === title).click(),
+  return { form, button, receipt, dom, confirms, published, window: windowStub,
+    act: (type, id = 'request-live') => windowStub.dispatch('refainery-desk-command', { type, id }),
     submit: () => form.submit({ preventDefault() {} }) };
 }
 
@@ -110,21 +128,27 @@ test('the Goal Desk restores thinking choices for a submit retry after a lost re
 // @relation(RF-SWT-NOC-019, scope=range_end)
 
 // @relation(RF-SWT-FLOOR-174, scope=range_start, role=Test)
-test('the Goal Desk no longer offers a job-wide steer: only a pointer to the agent timeline pages', async () => {
-  const desk = loadDesk(new Map(), () => { throw new Error('not used'); });
+test('the Goal Desk offers no job-wide steer: it publishes the rows and leaves the actions to them', async () => {
+  const storage = new Map();
+  const desk = loadDesk(storage, () => { throw new Error('not used'); });
+  const rows = [];
+  desk.window.addEventListener('refainery-request-rows', event => rows.push(event.detail));
   await setImmediate();
-  const row = desk.dom['#requests'].children[0];
-  const texts = node => [node.textContent ?? '', ...(node.children ?? []).flatMap(texts)];
-  const labels = texts(row);
-  assert.ok(!labels.includes('Steer'), 'the broadcast Steer dialog is gone from the Desk');
-  assert.ok(labels.includes('Wrap up') && labels.includes('Cancel'));
-  assert.ok(labels.some(text => /Steer individual agents from their timeline pages\./.test(text)),
-    'the row points the operator at the per-agent entry point');
+  // The mandatory refresh publishes what it fetched: the run rows join against
+  // exactly these rows, and the desk renders no active-goal list of its own.
+  assert.equal(rows.length, 1, 'one publish per successful refresh');
+  assert.deepEqual(rows[0].rows.map(row => row.id), ['request-live']);
+  assert.equal(desk.dom['#desk-health'].textContent, 'FLOOR is ready.');
+  // A steer is still not a desk command: the run rows carry Wrap up and Cancel
+  // only, and a steer event sends nothing.
+  desk.act('steer');
+  await setImmediate();
+  assert.equal(desk.confirms.length, 0, 'a steer never reaches the confirmations');
+  assert.equal(storage.has('refainery.noc.pending.v2'), false, 'a steer saves no retry');
 });
 // @relation(RF-SWT-FLOOR-174, scope=range_end, role=Test)
 
-for (const [type, action, retry] of [['submit', null, 'Retry same goal'], ['cancel', 'Cancel', 'Retry cancellation'],
-  ['wrap-up', 'Wrap up', 'Retry Wrap up']]) {
+for (const [type, retry] of [['submit', 'Retry same goal'], ['cancel', 'Retry cancellation'], ['wrap-up', 'Retry Wrap up']]) {
   test(`browser ${type} retries the exact saved command after reload`, async () => {
     const storage = new Map(), attempts = [];
     const first = loadDesk(storage, (path, options) => {
@@ -135,7 +159,7 @@ for (const [type, action, retry] of [['submit', null, 'Retry same goal'], ['canc
     if (type === 'submit') {
       first.form.elements.goal.value = '  Exact goal\n🎯  ';
       first.submit();
-    } else first.action(action);
+    } else first.act(type);
     await setImmediate();
     assert.match(first.receipt.textContent, /outcome unknown/);
     assert.equal(attempts.length, 1);
@@ -160,6 +184,52 @@ for (const [type, action, retry] of [['submit', null, 'Retry same goal'], ['canc
   });
 }
 
+test('the run-row actions confirm before sending, and send nothing when declined', async () => {
+  const storage = new Map(), attempts = [];
+  let accepted = false;
+  const desk = loadDesk(storage, (path, options) => {
+    attempts.push({ path, ...options });
+    return { ok: true, status: 202, json: async () => ({ requestId: 'request-live', cancellationAccepted: true,
+      steeringAccepted: true, kind: 'cancel', operationId: JSON.parse(options.body).operationId }) };
+  }, { confirm: () => accepted });
+  await setImmediate();
+  // Wrap up keeps the confirmation it already asked; Cancel now asks too.
+  desk.act('wrap-up');
+  desk.act('cancel');
+  await setImmediate();
+  assert.equal(attempts.length, 0, 'a declined confirmation sends nothing');
+  assert.deepEqual(desk.confirms, [
+    'Ask this job to submit early? Running tools can finish, but unstarted subagents will be skipped.',
+    'Cancel this job? The run will be stopped and unfinished work will not be submitted.',
+  ]);
+  assert.equal(storage.has('refainery.noc.pending.v2'), false, 'nothing is saved either');
+  accepted = true;
+  desk.act('cancel');
+  await setImmediate();
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].path, '/api/requests/request-live/cancel');
+  assert.match(desk.receipt.textContent, /accepted: request-live/);
+});
+
+test('the desk publishes its busy state on change so the run rows lock with it', async () => {
+  const storage = new Map();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const desk = loadDesk(storage, async () => {
+    await gate;
+    return { ok: true, status: 202, json: async () => ({ requestId: 'request-live', cancellationAccepted: true }) };
+  });
+  const busy = [];
+  desk.window.addEventListener('refainery-desk-busy', event => busy.push(event.detail));
+  await setImmediate();
+  desk.act('cancel');
+  await setImmediate();
+  assert.deepEqual(busy, [true], 'the rows lock while the cancel command is in flight');
+  release();
+  await setImmediate();
+  assert.deepEqual(busy, [true, false], 'the rows unlock once the outcome is confirmed');
+});
+
 // @relation(RF-SWT-FLOOR-174, scope=range_start, role=Test)
 test('the Desk shows a steer delivery as its single addressed target', async () => {
   const desk = loadDesk(new Map([['refainery.noc.watching', 'request-live']]), null, {
@@ -174,25 +244,27 @@ test('the Desk shows a steer delivery as its single addressed target', async () 
 // @relation(RF-SWT-FLOOR-174, scope=range_end, role=Test)
 
 // @relation(RF-SWT-FLOOR-122, scope=range_start, role=Test)
-test('goal desk submits the selected time bound and shows the remaining budget on rows', async () => {
+test('the toolbar submits the selected time bound and carries it into the saved retry', async () => {
   const storage = new Map(), attempts = [];
   const desk = loadDesk(storage, (path, options) => {
     attempts.push({ path, body: JSON.parse(options.body) });
-    return { ok: true, status: 202, json: async () => ({ requestId: 'request-bounded' }) };
+    throw new Error('lost reply');
   });
   await setImmediate();
-  const row = desk.dom['#requests'].children[0];
-  assert.match(row.children[1].textContent, /4 hours bound · 1h 30m left/);
-  assert.doesNotMatch(row.children[1].textContent, /expired/);
   desk.form.elements.goal.value = 'Bounded goal';
   desk.form.elements.timeBound.value = '4h';
   desk.submit();
   await setImmediate();
   assert.equal(attempts.length, 1);
   assert.equal(attempts[0].body.timeBound, '4h');
-  assert.match(desk.receipt.textContent, /accepted: request-bounded/);
+  // The bound rides the saved retry, and the row's budget wording is rendered
+  // from the published rows by the run rows (browser-sessions-toolbar.test.mjs).
+  const saved = JSON.parse(storage.get('refainery.noc.pending.v2'));
+  assert.equal(saved.body.timeBound, '4h');
+  const rows = desk.published.filter(event => event.type === 'refainery-request-rows').at(-1);
+  assert.deepEqual(rows.detail.rows.map(row => row.id), ['request-live']);
 });
-test('goal desk distinguishes soft Wrap up, grace countdown, and time-bound cancellation', async () => {
+test('the toolbar distinguishes time-bound cancellation on the watched request', async () => {
   const storage = new Map([['refainery.noc.watching', 'request-live']]);
   const row = { id: 'request-live', status: 'running', title: 'Running', timeBound: '2h' };
   const desk = loadDesk(storage, null, {
@@ -201,9 +273,6 @@ test('goal desk distinguishes soft Wrap up, grace countdown, and time-bound canc
     watched: { ...row, status: 'cancelled', cancelRequested: true, cancellationReason: 'time-bound' },
   });
   await setImmediate();
-  const [warning, grace] = desk.dom['#requests'].children;
-  assert.match(warning.children[1].textContent, /29m left · soft Wrap up/);
-  assert.match(grace.children[1].textContent, /hard Wrap up · forced cancellation: 10m left/);
   assert.match(desk.dom['#request-state'].textContent, /cancelled after time bound/);
 });
 // @relation(RF-SWT-FLOOR-122, scope=range_end, role=Test)

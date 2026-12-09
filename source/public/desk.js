@@ -1,4 +1,8 @@
-// The Goal Desk tab on the sessions page; block-scoped so it can coexist with the other page scripts.
+// The Goal Desk on the sessions page: the pinned toolbar's intake composer and
+// the page's command authority. Block-scoped so it can coexist with the other
+// page scripts. The active-goal list is gone — the managed run rows own it —
+// but the five-second refresh stays: it publishes the /api/requests rows the
+// run rows join against, and the run rows now depend on it.
 {
 const form = document.querySelector('#intake');
 const button = form.querySelector('button');
@@ -6,44 +10,13 @@ const root = form.elements.root;
 // @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_start, role=Implementation)
 const agentLevels = document.querySelector('#agent-levels');
 const agentRows = document.querySelector('#agent-level-rows');
-const requests = document.querySelector('#requests');
 const receipt = document.querySelector('#receipt');
-const statusLine = document.querySelector('#status');
+const statusLine = document.querySelector('#desk-health');
 const requestState = document.querySelector('#request-state');
 const steeringState = document.querySelector('#steering-state');
 // @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation)
 const timeBoundField = form.elements.timeBound;
-const boundNames = { '2h': '2 hours', '4h': '4 hours', '8h': '8 hours', unbound: 'unbound' };
-const remaining = ms => {
-  if (!Number.isFinite(ms)) return '';
-  const minutes = Math.ceil(ms / 60_000);
-  return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m left` : `${minutes}m left`;
-};
-const boundText = row => {
-  if (!row.timeBound) return '';
-  if (row.timeBound === 'unbound') return 'unbound';
-  const parts = [`${boundNames[row.timeBound] ?? row.timeBound} bound`];
-  if (row.cancellationReason === 'time-bound') parts.push('cancelled after time bound');
-  else if (row.timeBoundStage === 'grace') {
-    parts.push('hard Wrap up');
-    if (Number.isFinite(row.timeBoundCancelRemainingMs)) {
-      parts.push(row.timeBoundCancelRemainingMs > 0
-        ? `forced cancellation: ${remaining(row.timeBoundCancelRemainingMs)}` : 'forced cancellation due');
-    }
-  } else if (Number.isFinite(row.timeBoundRemainingMs)) {
-    parts.push(remaining(row.timeBoundRemainingMs));
-    if (row.timeBoundStage === 'warning') parts.push('soft Wrap up');
-    else if (row.timeBoundTriggered) parts.push('expired; wrapping up'); // older FLOOR
-  }
-  return parts.join(' · ');
-};
 // @relation(RF-SW-FLOOR-177, scope=range_end)
-const recoveryText = ({ status, piAbortRecovery: recovery }) => {
-  if (recovery?.reason !== 'unexpected-pi-abort') return '';
-  const agents = recovery.agents.join(', ');
-  return status === 'interrupted' ? `Pi abort recovery did not complete (${agents}); see the transcript for last progress.`
-    : `Recovering (${recovery.attempt}/${recovery.limit}) after an unexpected Pi abort (${agents}).`;
-};
 const pendingKey = 'refainery.noc.pending.v2';
 const watchKey = 'refainery.noc.watching';
 const labels = { submit: ['Retry same goal', 'Goal accepted'], cancel: ['Retry cancellation', 'Cancellation accepted'],
@@ -129,32 +102,25 @@ function controls() {
   button.textContent = pending ? labels[pending.type][0] : 'Submit goal';
   button.formNoValidate = !!pending;
   button.disabled = sending || (!pending && !ready);
-  for (const action of requests.querySelectorAll('button')) action.disabled = !!pending || sending;
+  // @relation(RF-SW-NOC-024, scope=range_start, role=Implementation)
+  // The run rows lock their Wrap up and Cancel exactly when the desk does: a
+  // command is in flight or its outcome is unknown. Published on change only,
+  // so the event is a state transition and not a heartbeat.
+  const busy = !!(pending || sending);
+  if (busy !== busyPublished) {
+    busyPublished = busy;
+    window.dispatchEvent(new CustomEvent('refainery-desk-busy', { detail: busy }));
+  }
+  // @relation(RF-SW-NOC-024, scope=range_end)
 }
+
+let busyPublished;
 
 function watch(id) {
   watching = id;
   try { sessionStorage.setItem(watchKey, id); } catch { /* Tracking still works in this page. */ }
   requestState.textContent = `${id}: checking state…`;
   steeringState.replaceChildren();
-}
-
-function deliveries(container, operations = []) {
-  container.replaceChildren(...operations.map(operation => {
-    const line = document.createElement('div');
-    const title = document.createElement('strong');
-    // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
-    title.textContent = `${operation.kind === 'wrap-up' ? 'Wrap up' : 'Steering'}${
-      operation.trigger === 'time-bound' ? ' (time bound expired)' : ''}: `;
-    // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
-    // A steer names the one agent it was addressed to; only wrap-up fans out.
-    const target = agent => `${agent.title} (${agent.id}): ${agent.skipped && agent.state !== 'delivered'
-      ? 'skipped before start' : agent.state.replaceAll('-', ' ')}`;
-    line.append(title, operation.kind === 'steer'
-      ? `to ${operation.targets.map(target).join(', ')}`
-      : operation.targets.map(target).join(' · '));
-    return line;
-  }));
 }
 
 async function refresh() {
@@ -184,7 +150,8 @@ async function refresh() {
     statusLine.textContent = status.halted ? 'FLOOR is halted.' : !status.enabled ? 'FLOOR is not ready.'
       : status.busy ? 'FLOOR is busy.' : 'FLOOR is ready.';
     if (!roots.ok || !goals.ok) {
-      requests.textContent = 'Active goals unavailable.';
+      statusLine.textContent = 'Active goals unavailable.';
+      window.dispatchEvent(new CustomEvent('refainery-request-rows', { detail: { rows: null } }));
       ready = false;
       return;
     }
@@ -199,58 +166,16 @@ async function refresh() {
     root.onchange = () => { levelsSignature = ''; syncAgentLevels(); controls(); };
     syncAgentLevels();
     // @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_end)
-    requests.replaceChildren(...active.map(row => {
-      const li = document.createElement('li');
-      li.className = 'list-group-item';
-      const header = document.createElement('div');
-      header.className = 'd-flex flex-wrap align-items-start justify-content-between gap-2';
-      const label = document.createElement('span');
-      label.className = 'text-break';
-      label.textContent = `${row.status}: ${row.title} (${row.id})`;
-      // @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation)
-      const bound = document.createElement('div');
-      bound.className = 'small text-body-secondary';
-      bound.textContent = [boundText(row), recoveryText(row)].filter(Boolean).join(' · ');
-      // @relation(RF-SW-FLOOR-177, scope=range_end)
-      const actions = document.createElement('div');
-      actions.className = 'd-flex flex-wrap gap-2';
-      const action = (label, style, run) => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = `btn btn-sm ${style}`;
-        button.textContent = label;
-        button.setAttribute('aria-label', `${label}: ${row.title}`);
-        button.addEventListener('click', () => { if (!pending && !sending) run(button); });
-        actions.append(button);
-      };
-      // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
-      // There is no job-wide steer anymore: the entry point lives on each agent's
-      // own timeline page. The Desk only points the operator there.
-      if (row.canSteer) {
-        const note = document.createElement('span');
-        note.className = 'small text-body-secondary';
-        note.textContent = 'Steer individual agents from their timeline pages.';
-        actions.append(note);
-      }
-      if (row.canWrapUp) action('Wrap up', 'btn-outline-warning', () => {
-        if (window.confirm('Ask this job to submit early? Running tools can finish, but unstarted subagents will be skipped.')) {
-          void command({ type: 'wrap-up', id: row.id });
-        }
-      });
-      action('Cancel', 'btn-outline-danger', () => void command({ type: 'cancel', id: row.id }));
-      header.append(label, actions);
-      const progress = document.createElement('div');
-      progress.className = 'small text-break';
-      deliveries(progress, row.steering);
-      // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
-      li.append(header, bound, progress);
-      return li;
-    }));
-    if (!active.length) requests.textContent = 'No active goals.';
+    // @relation(RF-SW-NOC-024, scope=range_start, role=Implementation)
+    // The active-goal panel is gone: the managed run rows render the active
+    // requests, joined against exactly these rows. Publish what this mandatory
+    // refresh already fetched — no second poll, no new HTTP call.
     ready = status.enabled && catalog.roots.includes(root.value);
+    window.dispatchEvent(new CustomEvent('refainery-request-rows', { detail: { rows: active } }));
+    // @relation(RF-SW-NOC-024, scope=range_end)
   } catch {
     statusLine.textContent = 'FLOOR is unavailable.';
-    requests.textContent = 'Active goals unavailable.';
+    window.dispatchEvent(new CustomEvent('refainery-request-rows', { detail: { rows: null } }));
     if (tracked && watching === tracked) requestState.textContent = `${tracked}: state unavailable`;
     ready = false;
   } finally {
@@ -294,6 +219,28 @@ async function command(next) {
   } catch { receipt.textContent = `Command outcome unknown. Retry the saved command. Operation: ${body.operationId}`; }
   finally { sending = false; controls(); void refresh(); }
 }
+
+// @relation(RF-SW-NOC-024, RF-SW-FLOOR-065, scope=range_start, role=Implementation)
+// The run rows' Wrap up and Cancel arrive here, one event per click. The desk
+// owns the confirmations and the gate: a command never starts while another is
+// pending or its outcome is unknown. Wrap up keeps the confirmation it already
+// asked; Cancel now asks before it sends, and sends nothing when it is declined.
+// The routes, the retry-safe operation identifier and the feedback ordering are
+// the ones command() has always used.
+window.addEventListener('refainery-desk-command', event => {
+  if (pending || sending) return;
+  const { type, id } = event.detail ?? {};
+  if (type === 'wrap-up') {
+    if (window.confirm('Ask this job to submit early? Running tools can finish, but unstarted subagents will be skipped.')) {
+      void command({ type, id });
+    }
+  } else if (type === 'cancel') {
+    if (window.confirm('Cancel this job? The run will be stopped and unfinished work will not be submitted.')) {
+      void command({ type, id });
+    }
+  }
+});
+// @relation(RF-SW-NOC-024, RF-SW-FLOOR-065, scope=range_end)
 
 form.addEventListener('submit', event => {
   event.preventDefault();
