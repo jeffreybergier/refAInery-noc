@@ -1,0 +1,739 @@
+// Deterministic tests for the sessions page's browser scripts: the pinned
+// goal-desk toolbar and the managed run rows that are now the page's only
+// statement of an active run. The public scripts are classic (non-module)
+// globals, so each test loads the real page scripts — session-ui.js,
+// session-list.js, sessions.js, session-actions.js and desk.js — into a vm
+// context with the minimal DOM stub browser-detail.test.mjs uses, a scripted
+// fetch and a scripted SSE stream. Nothing here touches a network, a live NOC
+// or any persisted state.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+const source = name => readFileSync(new URL(`../source/public/${name}`, import.meta.url), 'utf8');
+const key = 'a'.repeat(64);
+
+function makeNode(tag) {
+  const node = {
+    tagName: tag,
+    children: [],
+    parent: null,
+    dataset: {},
+    attributes: {},
+    listeners: {},
+    style: { setProperty() {} },
+    classList: { classes: new Set(),
+      toggle(name, on) { if (on) this.classes.add(name); else this.classes.delete(name); } },
+    textContent: '',
+    value: '',
+    checked: false,
+    disabled: false,
+    hidden: false,
+    title: '',
+    tabIndex: 0,
+    isConnected: true,
+    dateTime: undefined,
+    className: '',
+    setAttribute(name, value) { this.attributes[name] = String(value); },
+    removeAttribute(name) { delete this.attributes[name]; },
+    get options() { return this.children; },
+    get firstElementChild() { return this.children[0] ?? null; },
+    get childElementCount() { return this.children.length; },
+    get nextElementSibling() {
+      if (!this.parent) return null;
+      return this.parent.children[this.parent.children.indexOf(this) + 1] ?? null;
+    },
+    append(...nodes) {
+      for (let child of nodes) {
+        if (typeof child !== 'object') child = { textContent: String(child), children: [], parent: null };
+        // A document fragment contributes its children, like the real DOM.
+        if (child.isFragment) { this.append(...child.children); continue; }
+        child.parent = this; this.children.push(child);
+      }
+    },
+    appendChild(child) { this.append(child); return child; },
+    prepend(...nodes) { this.children.unshift(...nodes.filter(Boolean)); for (const child of nodes) child.parent = this; },
+    insertBefore(child, before) {
+      const index = before ? this.children.indexOf(before) : -1;
+      this.children.splice(index < 0 ? this.children.length : index, 0, child);
+      child.parent = this;
+    },
+    before(...nodes) {
+      if (!this.parent) return;
+      const index = this.parent.children.indexOf(this);
+      this.parent.children.splice(index, 0, ...nodes);
+      for (const node of nodes) node.parent = this.parent;
+    },
+    remove() {
+      if (this.parent) this.parent.children = this.parent.children.filter(item => item !== this);
+      this.parent = null;
+    },
+    replaceChildren(...nodes) { this.children = []; this.append(...nodes); },
+    contains(candidate) {
+      // Like the real DOM, a node contains itself.
+      return candidate === this || this.children.includes(candidate) || this.children.some(child => child.contains?.(candidate));
+    },
+    addEventListener(name, handler) { (this.listeners[name] ??= []).push(handler); },
+    dispatch(name, event = {}) { for (const handler of this.listeners[name] ?? []) handler({ target: this, ...event }); },
+    hasChildNodes() { return this.children.length > 0; },
+    querySelector() { return null; },
+    querySelectorAll(selector) {
+      const matches = node => (node.className ?? '').split(/\s+/).includes(selector.replace('.', ''))
+        || Object.keys(node.dataset ?? {}).some(name => `-${name}` === selector.replace('.', ''));
+      return this.children.flatMap(child => [...(matches(child) ? [child] : []), ...(child.querySelectorAll?.(selector) ?? [])]);
+    },
+    closest() { return null; },
+    focus() {},
+    scrollIntoView() {},
+    getBoundingClientRect() { return { top: 0, bottom: 0, height: 10 }; },
+  };
+  return node;
+}
+
+/** A managed root run item, shaped like FLOOR's /api/pi-sessions projection. */
+const runItem = (extra = {}) => ({
+  key, title: 'Redesign the sessions page', modified: 1_700_000_000_000,
+  managed: { isRoot: true, agentId: 'agent-001', sessionId: `session-${key}`, runId: 'run-1', requestId: 'request-1',
+    run: { objective: 'Redesign the sessions page', agent: 'agent-001' } },
+  job: { status: 'running', cancelRequested: false, rootAgent: 'agent-001', priority: 'background' },
+  ...extra,
+});
+
+/** A rich /api/requests projection row — the join's source of capability flags. */
+const requestRow = (extra = {}) => ({
+  id: 'request-1', root: 'agent-001', priority: 'background', status: 'running', runId: 'run-1',
+  title: 'Redesign the sessions page', canSteer: true, canWrapUp: true,
+  timeBound: '8h', timeBoundRemainingMs: 29 * 60_000, timeBoundStage: 'warning', timeBoundTriggered: false,
+  ...extra,
+});
+
+/** Load the sessions page's five scripts against scripted fetch and SSE streams. */
+function sessionsHarness(options = {}) {
+  const state = {
+    sessions: options.sessions ?? [],
+    requests: options.requests ?? [],
+    status: options.status ?? { enabled: true },
+    roots: options.roots ?? { defaultRoot: 'agent-001', roots: ['agent-001'] },
+    agents: options.agents ?? null,
+    watched: options.watched ?? null,
+    confirms: [],
+    confirmResults: [...(options.confirmResults ?? [])],
+    posts: [],
+    fetches: [],
+    post: options.post ?? null,
+  };
+  const nodesById = new Map();
+  const documentListeners = {};
+  // The intake form needs the shape desk.js reaches for: its submit button and
+  // its named elements. Everything else the page scripts ask for is created on
+  // demand, exactly like the detail harness.
+  const intake = makeNode('form');
+  const submit = makeNode('button');
+  intake.querySelector = selector => selector === 'button' ? submit : null;
+  intake.elements = { goal: makeNode('textarea'), root: makeNode('select'),
+    priority: makeNode('select'), timeBound: makeNode('select') };
+  // The stub mirrors the markup's defaults: the first option of each select.
+  intake.elements.priority.value = 'user-initiated';
+  intake.elements.timeBound.value = '8h';
+  nodesById.set('intake', intake);
+  nodesById.set('agent-levels', makeNode('div'));
+  // The stub DOM carries no static HTML; seed the popover's markup defaults so
+  // the initial-state assertions mirror the page (the markup test owns the rest).
+  const deskPanel = makeNode('section');
+  deskPanel.hidden = true;
+  nodesById.set('desk-panel', deskPanel);
+  const deskToggle = makeNode('button');
+  deskToggle.setAttribute('aria-expanded', 'false');
+  nodesById.set('desk-toggle', deskToggle);
+  const document = {
+    title: '', hidden: false, activeElement: null,
+    getElementById(id) {
+      if (!nodesById.has(id)) nodesById.set(id, makeNode(`#${id}`));
+      return nodesById.get(id);
+    },
+    createElement: makeNode,
+    createTextNode: textNode => ({ textContent: String(textNode), children: [], parent: null }),
+    createDocumentFragment() {
+      const fragment = makeNode('#fragment');
+      fragment.isFragment = true;
+      return fragment;
+    },
+    querySelector(selector) {
+      const id = selector.startsWith('#') ? selector.slice(1) : null;
+      return id ? document.getElementById(id) : null;
+    },
+    querySelectorAll(selector) { return selector === '[data-scope]' ? scopeButtons : []; },
+    addEventListener(name, handler) { (documentListeners[name] ??= []).push(handler); },
+    // The toolbar measures itself into this custom property to reserve page space.
+    documentElement: { style: { properties: new Map(),
+      setProperty(name, value) { this.properties.set(name, String(value)); } } },
+    dispatch(name, event = {}) { for (const handler of documentListeners[name] ?? []) handler({ target: null, ...event }); },
+  };
+  const scopeButtons = ['managed', 'pi', 'all'].map(name => {
+    const button = makeNode('button');
+    button.dataset.scope = name;
+    return button;
+  });
+  const location = { pathname: '/', search: options.search ?? '', hash: '',
+    href: `http://noc.test/${options.search ?? ''}` };
+  const streams = [];
+  class StubEventSource {
+    constructor(url) { this.url = url; this.readyState = 0; this.handlers = {}; streams.push(this); }
+    addEventListener(name, handler) { (this.handlers[name] ??= []).push(handler); }
+    emit(name, data) { for (const handler of this.handlers[name] ?? []) handler({ data: JSON.stringify(data) }); }
+    close() { this.readyState = 2; }
+  }
+  StubEventSource.CLOSED = 2;
+  const resizeObservers = [];
+  class StubResizeObserver {
+    constructor(callback) { this.callback = callback; resizeObservers.push(this); }
+    observe() {} unobserve() {}
+  }
+  const format = value => value == null ? '' : String(value);
+  // Locale-independent formatters keep the assertions deterministic.
+  const stubIntl = {
+    NumberFormat: class { format = format; },
+    DateTimeFormat: class { format = value => String(value); },
+  };
+  const windowListeners = {}, windowEvents = [];
+  const windowStub = {
+    addEventListener(name, handler) { (windowListeners[name] ??= []).push(handler); },
+    dispatch(name, event = {}) { for (const handler of windowListeners[name] ?? []) handler(event); },
+    dispatchEvent(event) { windowEvents.push(event); for (const handler of windowListeners[event.type] ?? []) handler(event); },
+    confirm: question => {
+      state.confirms.push(question);
+      const answer = state.confirmResults.shift();
+      return answer === undefined ? true : answer;
+    },
+  };
+  const fetchImpl = async (url, init) => {
+    const parsed = new URL(url, 'http://noc.test');
+    state.fetches.push(parsed.pathname);
+    if (init?.method === 'POST') {
+      const body = JSON.parse(init.body);
+      state.posts.push({ path: parsed.pathname, body });
+      if (state.post) return state.post(parsed.pathname, body);
+      const segments = parsed.pathname.split('/');
+      const id = segments[3] ?? 'request-1';
+      return { ok: true, status: 202, json: async () => ({ requestId: id, cancellationAccepted: true,
+        steeringAccepted: true, ...(segments[4] ? { kind: segments[4] } : {}), operationId: body.operationId }) };
+    }
+    if (parsed.pathname === '/api/pi-sessions') return { ok: true, json: async () => ({ sessions: state.sessions }) };
+    if (parsed.pathname === '/api/status') return { ok: true, json: async () => state.status };
+    if (parsed.pathname === '/api/roots') {
+      return { ok: true, json: async () => ({ defaultRoot: state.roots.defaultRoot, roots: state.roots.roots,
+        ...(state.agents ? { agents: state.agents } : {}) }) };
+    }
+    if (parsed.pathname === '/api/requests') return { ok: true, json: async () => state.requests };
+    if (parsed.pathname.startsWith('/api/request-state/')) {
+      assert.ok(state.watched, 'the watched request-state route needs a fixture');
+      return { ok: true, json: async () => state.watched };
+    }
+    throw new Error(`unexpected fetch: ${parsed.pathname}`);
+  };
+  const localStorageMap = new Map();
+  const sandbox = {
+    document, location,
+    history: { state: null, replaceState(_state, _title, url) {
+      const parsed = new URL(url, 'http://noc.test');
+      location.pathname = parsed.pathname; location.search = parsed.search; location.href = parsed.href; } },
+    window: windowStub,
+    innerHeight: 800,
+    EventSource: StubEventSource,
+    ResizeObserver: StubResizeObserver,
+    Option: function (text, value) { this.textContent = String(text); this.value = String(value); },
+    Intl: stubIntl,
+    console,
+    URL, URLSearchParams, AbortController, AbortSignal,
+    Event: class Event { constructor(type) { this.type = type; } },
+    CustomEvent: class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } },
+    CSS: { escape: value => String(value) },
+    localStorage: { getItem: id => localStorageMap.get(id) ?? null, setItem: (id, value) => localStorageMap.set(id, String(value)),
+      removeItem: id => localStorageMap.delete(id) },
+    setInterval: () => 0, clearInterval: () => {}, queueMicrotask,
+    fetch: fetchImpl,
+    crypto: { randomUUID: () => 'op-fixed-1' },
+    sessionStorage: { getItem: id => sessionStorageMap.get(id) ?? null, setItem: (id, value) => sessionStorageMap.set(id, value),
+      removeItem: id => sessionStorageMap.delete(id) },
+  };
+  const sessionStorageMap = new Map();
+  const context = vm.createContext(sandbox);
+  const page = source('session-ui.js') + '\n' + source('session-list.js') + '\n' + source('sessions.js')
+    + '\n' + source('session-actions.js') + '\n' + source('desk.js') + `
+;globalThis.__page = {
+  setDeskPanel, renderList, measureToolbar, applySessions, applySnapshot,
+  getScope: () => scope, isPanelOpen: () => panelOpen,
+  sessionRow, runDetailNode, filterSessionUnits, expandedRuns,
+};`;
+  vm.runInContext(page, context, { filename: 'sessions-page.js' });
+  const list = nodesById.get('sessions');
+  return { context, page: context.__page, nodesById, document, location, window: windowStub,
+    streams, resizeObservers, state, scopeButtons, intake, submit, list,
+    sessionStorage: sessionStorageMap, localStorage: localStorageMap, windowEvents,
+    rowButtons(action) {
+      return walk(list).filter(node => node.dataset?.action === action && node.tagName === 'button');
+    },
+    rows() { return list.children.flatMap(section => walk(section).filter(node => node.className?.split(' ').includes('session-row'))); },
+  };
+}
+
+const flush = async () => { for (let round = 0; round < 12; round += 1) await new Promise(resolve => setImmediate(resolve)); };
+const text = node => (node.textContent ?? '') + node.children.map(text).join('');
+const walk = node => [node, ...node.children.flatMap(walk)];// @relation(RF-SWT-NOC-026, scope=range_start, role=Test)
+test('the ?tab=desk query opens the intake popover instead of a retired view', async () => {
+  const harness = sessionsHarness({ search: '?tab=desk' });
+  await flush();
+  const panel = harness.nodesById.get('desk-panel');
+  const toggle = harness.nodesById.get('desk-toggle');
+  assert.equal(harness.page.isPanelOpen(), true, 'the bookmarked tab opens the popover');
+  assert.equal(panel.hidden, false);
+  assert.equal(toggle.attributes['aria-expanded'], 'true');
+  assert.equal(harness.page.getScope(), 'managed', 'the popover is not a scope of its own');
+  // The FLOOR availability chip is the toolbar's left-hand status.
+  assert.equal(harness.nodesById.get('desk-health').textContent, 'FLOOR is ready.');
+  // The retired view leaves no trace in the script's storage either.
+  assert.equal(harness.localStorage.has('refainery-session-view'), false, 'the old desk view key is never written');
+
+  const plain = sessionsHarness();
+  await flush();
+  assert.equal(plain.page.isPanelOpen(), false, 'a plain load starts collapsed');
+  assert.equal(plain.nodesById.get('desk-panel').hidden, true);
+  const pi = sessionsHarness({ search: '?tab=pi' });
+  await flush();
+  assert.equal(pi.page.getScope(), 'pi', 'another known tab still switches scope');
+  assert.equal(pi.page.isPanelOpen(), false, 'and does not open the popover');
+});
+
+test('the intake popover opens, closes on Escape and on an outside press, and refocuses the toggle', async () => {
+  const harness = sessionsHarness();
+  await flush();
+  const toggle = harness.nodesById.get('desk-toggle');
+  const panel = harness.nodesById.get('desk-panel');
+  toggle.dispatch('click');
+  assert.equal(panel.hidden, false, 'the settings affordance opens the popover');
+  assert.equal(toggle.attributes['aria-expanded'], 'true');
+
+  // Escape closes it and returns focus to the toggle.
+  let focused = false;
+  toggle.focus = () => { focused = true; };
+  harness.document.dispatch('keydown', { key: 'Escape' });
+  assert.equal(panel.hidden, true, 'Escape closes the popover');
+  assert.equal(toggle.attributes['aria-expanded'], 'false');
+  assert.equal(focused, true, 'focus returns to the settings toggle');
+
+  // A press outside closes it; a press inside keeps it open. (The stub DOM has
+  // no HTML tree, so an inside press uses a node parented in the panel.)
+  const insideControl = makeNode('select');
+  panel.append(insideControl);
+  toggle.dispatch('click');
+  harness.document.dispatch('pointerdown', { target: makeNode('outside') });
+  assert.equal(panel.hidden, true, 'a press outside closes the popover');
+  toggle.dispatch('click');
+  harness.document.dispatch('pointerdown', { target: insideControl });
+  assert.equal(panel.hidden, false, 'interacting with the controls keeps the popover open');
+});
+
+test('the toolbar measures itself into the reserved page height', async () => {
+  const harness = sessionsHarness();
+  await flush();
+  const properties = harness.document.documentElement.style.properties;
+  assert.equal(properties.get('--session-toolbar-height'), '10px', 'the initial measure reserves the bar height');
+  // A resize (or any reflow the ResizeObserver reports) re-measures.
+  const toolbarNode = harness.nodesById.get('desk-toolbar');
+  toolbarNode.getBoundingClientRect = () => ({ top: 0, bottom: 0, height: 55 });
+  harness.window.dispatch('resize');
+  assert.equal(properties.get('--session-toolbar-height'), '55px', 'a window resize re-measures the bar');
+  const observer = harness.resizeObservers.at(-1);
+  assert.ok(observer, 'the toolbar observes itself for height changes');
+  toolbarNode.getBoundingClientRect = () => ({ top: 0, bottom: 0, height: 72 });
+  observer.callback([{ target: toolbarNode }]);
+  assert.equal(properties.get('--session-toolbar-height'), '72px',
+    'the ResizeObserver keeps the reservation in step with a wrapped or taller bar');
+});
+
+test('the toolbar markup is the single home of the relocated intake', () => {
+  const html = source('sessions.html');
+  const occurrences = pattern => (html.match(pattern) ?? []).length;
+  // Every relocated control appears exactly once in the page.
+  for (const id of ['intake', 'goal', 'root', 'priority', 'time-bound', 'agent-levels', 'agent-level-rows',
+    'receipt', 'request-state', 'steering-state', 'desk-toolbar', 'desk-toggle', 'desk-panel']) {
+    assert.equal(occurrences(new RegExp(`id="${id}"`, 'g')), 1, `#${id} occurs exactly once`);
+  }
+  // The retired surfaces occur zero times.
+  for (const pattern of [/id="goal-desk"/g, /id="goal-desk-title"/g, /id="requests"/g, /id="active-goals/g,
+    /data-view="desk"/g, /session-queue\.js/g]) {
+    assert.equal(occurrences(pattern), 0, `${pattern} is gone from the page`);
+  }
+  // The composer limits and the collapsed popover state are markup facts.
+  assert.match(html, /id="goal"[^>]*maxlength="65536"/);
+  assert.match(html, /id="desk-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="desk-panel"/);
+  assert.match(html, /id="desk-panel"[^>]*aria-label="Goal intake"[^>]*hidden/);
+  assert.match(html, /id="desk-toolbar"[^>]*class="page-toolbar"[^>]*role="region"[^>]*aria-label="Goal desk"/);
+  // The bar is pinned outside the scrolling main.
+  assert.ok(html.indexOf('<div id="desk-toolbar"') > html.indexOf('</main>'), 'the toolbar is outside main');
+  // The intake controls live inside the popover; the composer sits in the toolbar
+  // but outside the popover. The toolbar is the last block before the config
+  // dialog, so the panel runs to the toolbar's own closing tag.
+  const toolbarEnd = html.indexOf('<dialog id="config-dialog"');
+  const toolbar = html.slice(html.indexOf('<div id="desk-toolbar"'), toolbarEnd);
+  const panelStart = html.indexOf('<div id="desk-panel"');
+  const panel = html.slice(panelStart, toolbarEnd);
+  for (const marker of ['id="root"', 'id="priority"', 'id="time-bound"', 'id="agent-levels"', 'id="request-state"',
+    'id="steering-state"']) {
+    assert.ok(toolbar.includes(marker), `${marker} is inside the toolbar`);
+    assert.ok(panel.includes(marker), `${marker} is inside the intake popover, not the page body`);
+  }
+  for (const marker of ['id="goal"', 'id="receipt"']) {
+    assert.ok(toolbar.includes(marker), `${marker} is inside the toolbar`);
+    assert.ok(!panel.includes(marker), `${marker} is the composer, not an intake setting`);
+  }
+  // The page keeps the controls the toolbar does not own.
+  for (const id of ['session-panel', 'session-search', 'unread-only', 'mark-all-read', 'session-refresh',
+    'list-status', 'sessions', 'config-dialog']) {
+    assert.ok(html.includes(`id="${id}"`), `#${id} stays on the page`);
+  }
+});
+
+test('the composer submits the same override map and keeps the preselected time bound', async () => {
+  const harness = sessionsHarness();
+  await flush();
+  harness.intake.elements.goal.value = 'Ship the toolbar';
+  harness.intake.dispatch('submit', { preventDefault() {} });
+  await flush();
+  assert.equal(harness.state.posts.length, 1);
+  const { path, body } = harness.state.posts[0];
+  assert.equal(path, '/api/requests');
+  assert.equal(body.goal, 'Ship the toolbar');
+  assert.equal(body.root, 'agent-001');
+  assert.equal(body.priority, 'user-initiated', "the select's first option is the default");
+  assert.equal(body.timeBound, '8h', 'the preselected time bound rides the submit');
+  assert.equal(body.thinkingLevels, undefined, 'no agent offers levels without a catalog');
+  assert.match(text(harness.nodesById.get('receipt')), /accepted: request-1/);
+
+  // With a catalog, the thinking-level choices ride the same override map.
+  const catalog = sessionsHarness({ agents: [{ id: 'agent-001', name: 'Orchestrator',
+    model: { provider: 'gufo', model: 'm1' }, thinkingLevels: ['off', 'medium'], defaultThinkingLevel: 'medium',
+    allowedAgents: [] }] });
+  await flush();
+  catalog.intake.elements.goal.value = 'Levels too';
+  catalog.intake.dispatch('submit', { preventDefault() {} });
+  await flush();
+  assert.deepEqual(catalog.state.posts[0].body.thinkingLevels, { 'agent-001': 'medium' },
+    'the per-agent-kind choices ride the override map unchanged');
+});
+
+test('the intake disables while a command outcome is unknown and saves the retry', async () => {
+  const harness = sessionsHarness({ requests: [requestRow()], post: () => { throw new Error('lost reply'); } });
+  await flush();
+  assert.equal(harness.rowButtons('cancel').length, 1, 'the active run renders its actions');
+  harness.intake.elements.goal.value = 'Unconfirmed goal';
+  harness.intake.dispatch('submit', { preventDefault() {} });
+  await flush();
+  assert.match(text(harness.nodesById.get('receipt')), /outcome unknown/i);
+  // RF-SW-NOC-016: the choices are disabled while a command outcome is unknown,
+  // and the composer turns into its own retry rather than sending a second goal.
+  for (const field of [harness.intake.elements.goal, harness.intake.elements.root,
+    harness.intake.elements.priority, harness.intake.elements.timeBound]) {
+    assert.equal(field.disabled, true, 'the intake waits for the retry');
+  }
+  assert.equal(harness.submit.textContent, 'Retry same goal');
+  const saved = JSON.parse(harness.sessionStorage.get('refainery.noc.pending.v2'));
+  assert.equal(saved.body.goal, 'Unconfirmed goal');
+  assert.equal(saved.body.timeBound, '8h');
+  assert.equal(harness.rowButtons('cancel')[0].disabled, true, 'the run rows lock with the desk');
+  assert.equal(harness.rowButtons('wrap-up')[0].disabled, true);
+});
+// @relation(RF-SWT-NOC-026, scope=range_end, role=Test)// The slim SSE queue row: FLOOR's own statement of which requests are active.
+const slimRow = (extra = {}) => ({ id: 'request-1', title: 'Redesign the sessions page', rootAgent: 'agent-001',
+  priority: 'background', status: 'running', runId: 'run-1', cancelRequested: false, ...extra });
+
+// @relation(RF-SWT-NOC-027, scope=range_start, role=Test)
+test('an active managed run renders in exactly one place — its row', async () => {
+  const harness = sessionsHarness({ sessions: [runItem()], requests: [requestRow()] });
+  await flush();
+  // The stream's snapshot frame carries the session and the matching request.
+  harness.streams[0].emit('snapshot', { sessions: [runItem()], requests: [slimRow()] });
+  await flush();
+  const runNodes = harness.rows().filter(row => row.dataset.key === key);
+  assert.equal(runNodes.length, 1, 'the run renders once, as a managed row');
+  assert.match(text(runNodes[0]), /Redesign the sessions page/);
+  // The retired surfaces were never asked for, and the markup no longer carries them.
+  for (const id of ['active-goals', 'active-goals-list', 'requests', 'goal-desk', 'goal-desk-title']) {
+    assert.ok(!harness.nodesById.has(id), `the script never asks for the retired #${id}`);
+  }
+  assert.equal(harness.rows().length, 1, 'no second surface renders the run');
+});
+
+test('a run whose root session is absent still renders, and gains its link with the session', async () => {
+  const harness = sessionsHarness({ requests: [{ id: 'request-9', status: 'running', title: 'Unseated run',
+    root: 'agent-001', priority: 'background', runId: 'run-9', canSteer: true, canWrapUp: true }] });
+  await flush();
+  const rows = harness.rows();
+  assert.equal(rows.length, 1, 'the active request renders even without its session');
+  const row = rows[0];
+  assert.match(text(row), /Unseated run/, 'the row carries the title');
+  assert.match(text(row), /Running/, 'the row carries the state');
+  assert.match(text(row), /agent-001/, 'the row carries the root');
+  assert.match(text(row), /Background/, 'the row carries the priority');
+  assert.ok(!walk(row).some(node => node.tagName === 'a'), 'no session link while the session is absent');
+  assert.equal(harness.rowButtons('cancel').length, 1, "the synthesized row offers the run's actions");
+  // The session appears: the phantom is replaced by the real row, which links.
+  harness.page.applySessions([{ key, title: 'Unseated run', modified: 1_700_000_000_001,
+    managed: { isRoot: true, agentId: 'agent-001', sessionId: `session-${key}`, runId: 'run-9', requestId: 'request-9',
+      run: { objective: 'Unseated run', agent: 'agent-001' } },
+    job: { status: 'running', cancelRequested: false, rootAgent: 'agent-001', priority: 'background' } }]);
+  await flush();
+  assert.equal(harness.rows().length, 1, 'the real session replaces the phantom, never doubling it');
+  const link = walk(harness.list).find(node => node.tagName === 'a');
+  assert.ok(link, 'the seated run links to its session');
+  assert.equal(link.href, `/sessions/${key}`);
+});
+
+test('the row indicator reads Cancelling and pulses only for a run running right now', async () => {
+  const indicator = (jobStatus, requestExtra = {}) => {
+    const harness = sessionsHarness({
+      sessions: [runItem({ job: { status: jobStatus, cancelRequested: !!requestExtra.cancelRequested,
+        rootAgent: 'agent-001', priority: 'background' } })],
+      requests: [requestRow({ status: jobStatus, ...requestExtra })],
+    });
+    return { harness, badge: () => walk(harness.list).find(node => node.className?.includes('session-status')) };
+  };
+  const running = indicator('running');
+  await flush();
+  assert.equal(running.badge().textContent, 'Running');
+  assert.match(running.badge().className, /session-status-live/, 'a running run pulses');
+  for (const status of ['starting', 'waiting']) {
+    const live = indicator(status);
+    await flush();
+    assert.match(live.badge().className, /session-status-live/, `${status} pulses`);
+  }
+  const cancelling = indicator('running', { cancelRequested: true });
+  await flush();
+  assert.equal(cancelling.badge().textContent, 'Cancelling', 'a requested cancellation reads Cancelling');
+  assert.doesNotMatch(cancelling.badge().className, /session-status-live/, 'Cancelling does not pulse');
+  const queued = indicator('queued');
+  await flush();
+  assert.equal(queued.badge().textContent, 'Queued');
+  assert.doesNotMatch(queued.badge().className, /session-status-live/, 'queued waits quietly');
+  assert.match(text(queued.harness.list), /In progress/, 'queued still lands in In progress');
+  const done = indicator('complete');
+  await flush();
+  assert.doesNotMatch(done.badge().className, /session-status-live/, 'a finished run does not pulse');
+  assert.match(text(done.harness.list), /Recent runs/);
+});
+
+test("Wrap up rides canWrapUp and Cancel rides the request's own status", async () => {
+  // The scripted fixture carries no cancellation-capability flag: the join has
+  // none to read, and the requirement adds none.
+  assert.ok(!('canCancel' in requestRow()), 'the projection serves no cancellation-capability flag');
+  const noWrap = sessionsHarness({ sessions: [runItem()], requests: [requestRow({ canWrapUp: false })] });
+  await flush();
+  assert.equal(noWrap.rowButtons('wrap-up').length, 0, 'no canWrapUp, no Wrap up');
+  assert.equal(noWrap.rowButtons('cancel').length, 1, "Cancel rides the request's own status");
+
+  const withWrap = sessionsHarness({ sessions: [runItem()], requests: [requestRow()] });
+  await flush();
+  const wrapUp = withWrap.rowButtons('wrap-up')[0];
+  assert.equal(wrapUp.textContent, 'Wrap up');
+  assert.equal(wrapUp.attributes['aria-label'], 'Wrap up: Redesign the sessions page');
+  assert.equal(wrapUp.dataset.request, 'request-1');
+  assert.equal(wrapUp.dataset.action, 'wrap-up');
+
+  // A request the projection no longer reports offers neither action.
+  const absent = sessionsHarness({ sessions: [runItem()], requests: [] });
+  await flush();
+  assert.equal(absent.rowButtons('wrap-up').length, 0);
+  assert.equal(absent.rowButtons('cancel').length, 0);
+
+  // A terminal request state forbids both actions.
+  const terminal = sessionsHarness({ sessions: [runItem()],
+    requests: [requestRow({ status: 'cancelled', cancelRequested: true, canWrapUp: false, canSteer: false })] });
+  await flush();
+  assert.equal(terminal.rowButtons('cancel').length, 0, 'a cancelled request offers no Cancel');
+  assert.equal(terminal.rowButtons('wrap-up').length, 0, 'a cancelled request offers no Wrap up');
+});
+
+test('Cancel asks for confirmation and sends nothing when declined', async () => {
+  const harness = sessionsHarness({ sessions: [runItem()], requests: [requestRow()], confirmResults: [false] });
+  await flush();
+  harness.rowButtons('cancel')[0].dispatch('click');
+  await flush();
+  assert.equal(harness.state.posts.length, 0, 'a declined confirmation sends nothing');
+  assert.deepEqual(harness.state.confirms,
+    ['Cancel this job? The run will be stopped and unfinished work will not be submitted.']);
+  harness.state.confirmResults.push(true);
+  harness.rowButtons('cancel')[0].dispatch('click');
+  await flush();
+  assert.equal(harness.state.posts.length, 1);
+  assert.equal(harness.state.posts[0].path, '/api/requests/request-1/cancel');
+  assert.equal(harness.state.posts[0].body.operationId, 'op-fixed-1', 'the retry-safe identifier rides the cancel');
+});
+
+test('Cancel stays disabled while its command is pending and until FLOOR confirms', async () => {
+  let resolvePost;
+  const gate = new Promise(resolve => { resolvePost = resolve; });
+  const harness = sessionsHarness({ sessions: [runItem()], requests: [requestRow()],
+    post: () => gate.then(() => ({ ok: true, status: 202,
+      json: async () => ({ requestId: 'request-1', cancellationAccepted: true, operationId: 'op-fixed-1' }) })) });
+  await flush();
+  harness.rowButtons('cancel')[0].dispatch('click');
+  await flush();
+  assert.equal(harness.rowButtons('cancel')[0].disabled, true, 'the control locks while the command is in flight');
+  resolvePost();
+  await flush();
+  assert.equal(harness.rowButtons('cancel')[0].disabled, true,
+    'the control stays disabled until FLOOR reports the cancellation');
+  // FLOOR reports the cancellation request — the session projection and the
+  // request projection both move: still disabled, and the row reads Cancelling.
+  harness.page.applySessions([runItem({ job: { status: 'running', cancelRequested: true,
+    rootAgent: 'agent-001', priority: 'background' } })]);
+  harness.window.dispatch('refainery-request-rows', { detail: { rows: [requestRow({ cancelRequested: true })] } });
+  await flush();
+  assert.equal(harness.rowButtons('cancel')[0].disabled, true, 'a requested cancellation keeps Cancel disabled');
+  assert.equal(text(walk(harness.list).find(node => node.className?.includes('session-status'))), 'Cancelling');
+  // The request settles and leaves the projection: the row loses its actions.
+  harness.state.requests = [];
+  harness.window.dispatch('refainery-request-rows', { detail: { rows: [] } });
+  await flush();
+  assert.equal(harness.rowButtons('cancel').length, 0, 'a settled request offers no Cancel');
+});
+
+test('the row shows success feedback before the queue refresh republishes it', async () => {
+  let resolvePost;
+  const gate = new Promise(resolve => { resolvePost = resolve; });
+  const harness = sessionsHarness({ sessions: [runItem()], requests: [requestRow()],
+    post: () => gate.then(() => ({ ok: true, status: 202,
+      json: async () => ({ requestId: 'request-1', cancellationAccepted: true, operationId: 'op-fixed-1' }) })) });
+  await flush();
+  const receipt = harness.nodesById.get('receipt');
+  const seen = [];
+  harness.window.addEventListener('refainery-desk-busy', event => seen.push(`busy:${event.detail}`));
+  harness.window.addEventListener('refainery-request-rows', () => seen.push(text(receipt)));
+  harness.rowButtons('cancel')[0].dispatch('click');
+  await flush();
+  assert.deepEqual(seen, ['busy:true'], 'the in-flight window locks the rows with no feedback yet');
+  resolvePost();
+  await flush();
+  assert.deepEqual(seen, ['busy:true', 'busy:false', 'Cancellation accepted: request-1'],
+    'the feedback lands before the refreshed rows are republished');
+});
+
+test('a queue frame newer than an in-flight refresh survives the late stale response', async () => {
+  // The desk's mandatory refresh reads the pre-cancellation snapshot while the
+  // stream already reports the cancellation; the stale response lands late.
+  let resolveStale;
+  const gate = new Promise(resolve => { resolveStale = resolve; });
+  const harness = sessionsHarness({ sessions: [runItem()], requests: [requestRow()] });
+  await flush();
+  const staleRead = (async () => {
+    const response = await harness.context.fetch('/api/requests');
+    const snapshot = await response.json();
+    await gate;
+    return snapshot;
+  })();
+  await new Promise(resolve => setImmediate(resolve));
+  // The newer queue event renders immediately…
+  harness.streams[0].emit('queue', [slimRow({ cancelRequested: true })]);
+  await flush();
+  assert.equal(harness.rowButtons('cancel')[0].disabled, true, 'the newer queue event disables Cancel');
+  // …and the late stale publish does not roll the join back.
+  resolveStale();
+  harness.window.dispatch('refainery-request-rows', { detail: { rows: await staleRead } });
+  await flush();
+  assert.equal(harness.rowButtons('cancel')[0].disabled, true,
+    'a stale HTTP refresh does not replace a newer queue event');
+});
+
+test('the row detail opens for a run with no transcripts and carries budget, stages and recovery', async () => {
+  const harness = sessionsHarness({ sessions: [runItem()], requests: [requestRow()] });
+  await flush();
+  // No child transcripts: the unit still opens for its joined detail.
+  const toggle = harness.rowButtons('detail')[0];
+  assert.equal(toggle.textContent, 'Show run detail');
+  toggle.dispatch('click');
+  await flush();
+  const detail = walk(harness.list).find(node => node.className?.includes('session-run-detail'));
+  assert.ok(detail, 'a run with no transcripts opens its detail');
+  assert.equal(detail.attributes['role'], 'group');
+  assert.equal(detail.attributes['aria-label'], 'Run detail');
+  // The one bounded exception on the row face: the budget line.
+  const budget = walk(harness.list).find(node => node.className?.includes('session-budget'));
+  assert.match(text(budget), /8 hours bound · 29m left · soft Wrap up/);
+  assert.equal(budget.dataset.bound, 'request-1');
+
+  // The hard stage and the grace countdown use the same shared wording.
+  const grace = sessionsHarness({ sessions: [runItem()],
+    requests: [requestRow({ timeBoundStage: 'grace', timeBoundRemainingMs: 0, timeBoundCancelRemainingMs: 10 * 60_000 })] });
+  await flush();
+  assert.match(text(walk(grace.list).find(node => node.className?.includes('session-budget'))),
+    /hard Wrap up · forced cancellation: 10m left/);
+
+  // The steering ledger and the recovery note live in the detail, not the row face.
+  const ledger = sessionsHarness({ sessions: [runItem()],
+    requests: [requestRow({ steering: [{ kind: 'wrap-up', trigger: 'time-bound',
+      targets: [{ id: 'agent-002', title: 'Child', state: 'not-delivered', skipped: true }] }],
+      piAbortRecovery: { reason: 'unexpected-pi-abort', attempt: 1, limit: 1, agents: ['agent-002'] } })] });
+  await flush();
+  ledger.rowButtons('detail')[0].dispatch('click');
+  await flush();
+  const ledgerDetail = walk(ledger.list).find(node => node.className?.includes('session-run-detail'));
+  assert.match(text(ledgerDetail), /Wrap up \(time bound expired\): Child \(agent-002\): skipped before start/);
+  assert.match(text(ledgerDetail), /Recovering \(1\/1\) after an unexpected Pi abort \(agent-002\)/);
+  // A recovery note only appears for the unexpected-pi-abort reason.
+  const other = sessionsHarness({ sessions: [runItem()],
+    requests: [requestRow({ piAbortRecovery: { reason: 'host-shutdown', attempt: 1, limit: 1, agents: ['agent-002'] } })] });
+  await flush();
+  other.rowButtons('detail')[0].dispatch('click');
+  await flush();
+  assert.doesNotMatch(text(walk(other.list).find(node => node.className?.includes('session-run-detail'))),
+    /Recovering/);
+});
+
+test('a forced-open unit says what is shown, and an unchanged joined row keeps its node', async () => {
+  const childItem = { key: 'b'.repeat(64), title: 'Redesign the transcripts', modified: 1_700_000_000_002,
+    managed: { agentId: 'agent-002', sessionId: `session-${'b'.repeat(64)}`, runId: 'run-1', requestId: 'request-1', depth: 1 },
+    job: { status: 'running', cancelRequested: false, rootAgent: 'agent-001' } };
+  const harness = sessionsHarness({ sessions: [runItem(), childItem], requests: [requestRow()] });
+  await flush();
+  // A search that matches transcripts forces the unit open and labels it.
+  harness.nodesById.get('session-search').value = 'transcripts';
+  harness.page.renderList();
+  const forced = harness.rowButtons('detail')[0];
+  assert.equal(forced.textContent, 'Matching transcripts shown');
+  assert.equal(forced.disabled, true, 'a forced-open unit offers no toggle');
+  // Clearing the search closes the unit again: it was only forced open.
+  harness.nodesById.get('session-search').value = '';
+  harness.page.renderList();
+  assert.equal(harness.rowButtons('detail')[0].textContent, 'Show run detail');
+
+  // Re-publishing identical rows reuses the row node: byte-identical markup.
+  const rowNode = harness.rows().find(row => row.dataset.key === key);
+  harness.window.dispatch('refainery-request-rows', { detail: { rows: [requestRow()] } });
+  await flush();
+  assert.equal(harness.rows().find(row => row.dataset.key === key), rowNode,
+    'an unchanged joined row keeps its node');
+  // Open the detail; a changed budget rebuilds the row — the open detail survives.
+  harness.rowButtons('detail')[0].dispatch('click');
+  await flush();
+  harness.window.dispatch('refainery-request-rows', { detail: { rows: [requestRow({ timeBoundRemainingMs: 28 * 60_000 })] } });
+  await flush();
+  assert.ok(walk(harness.list).some(node => node.className?.includes('session-run-detail')),
+    'the open detail survives a budget change');
+});
+
+test('the join adds no polling of its own', async () => {
+  const harness = sessionsHarness({ sessions: [runItem()], requests: [requestRow()] });
+  await flush();
+  const reads = () => harness.state.fetches.filter(path => path === '/api/requests').length;
+  const before = reads();
+  assert.equal(before, 1, "the desk's mandatory refresh is the only reader");
+  // Drive the stream for a while: the join renders but never fetches.
+  for (let round = 0; round < 5; round += 1) {
+    harness.streams[0].emit('queue', [slimRow()]);
+    harness.streams[0].emit('sessions', { upserts: [runItem()], removals: [] });
+  }
+  await flush();
+  assert.equal(reads(), before, 'the row renderer performs zero fetches of its own');
+});
+// @relation(RF-SWT-NOC-027, scope=range_end, role=Test)

@@ -14,9 +14,48 @@ async function markListSession(item, button) {
 }
 
 const scopeButtons = [...document.querySelectorAll('[data-scope]')];
-const deskButton = document.querySelector('[data-view="desk"]');
-const deskPanel = byId('goal-desk'), sessionPanel = byId('session-panel');
+// @relation(RF-SW-NOC-023, scope=range_start, role=Implementation)
+// The Goal Desk is no longer a view: the toolbar is always pinned, and the whole
+// intake lives behind one settings popover. The popover reuses the session view
+// toggle's contract — aria-expanded tracks hidden, Escape closes and returns
+// focus to the toggle, a press outside closes and a press inside does not. There
+// is deliberately no focus trap, matching the session view's panel.
+const deskToggle = byId('desk-toggle'), deskPanel = byId('desk-panel');
+let panelOpen = false;
+function setDeskPanel(open, restoreFocus) {
+  if (panelOpen === open) return;
+  panelOpen = open;
+  deskPanel.hidden = !open;
+  deskToggle.setAttribute('aria-expanded', String(open));
+  if (!open && restoreFocus) deskToggle.focus();
+}
+deskToggle.addEventListener('click', () => {
+  setDeskPanel(!panelOpen, false);
+  rememberTab(panelOpen ? 'desk' : scope);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && panelOpen) setDeskPanel(false, true);
+});
+document.addEventListener('pointerdown', event => {
+  if (panelOpen && !deskPanel.contains(event.target) && !deskToggle.contains(event.target)) setDeskPanel(false, false);
+});
+
+// The page reserves the toolbar's measured height so no list content hides
+// behind it; a CSS default keeps the page usable before or without this script.
+// The safe-area inset is inside the bar's own padding, so the measured height
+// already accounts for it.
+const toolbar = byId('desk-toolbar');
+const measureToolbar = () => {
+  document.documentElement.style.setProperty('--session-toolbar-height', `${toolbar.getBoundingClientRect().height}px`);
+};
+if (typeof ResizeObserver === 'function') new ResizeObserver(measureToolbar).observe(toolbar);
+window.addEventListener('resize', measureToolbar);
+measureToolbar();
+// @relation(RF-SW-NOC-023, scope=range_end)
+
 let scope = 'managed', deskOpen = false;
+// `desk` stays a recognized value — it opens the settings popover — while the
+// Goal Desk stops being a view of its own.
 const tabPattern = /^(desk|managed|pi|all)$/;
 const tabParam = new URLSearchParams(location.search).get('tab');
 if (tabPattern.test(tabParam ?? '')) {
@@ -25,31 +64,19 @@ if (tabPattern.test(tabParam ?? '')) {
 } else try {
   const saved = localStorage.getItem('refainery-session-scope');
   if (scopeButtons.some(button => button.dataset.scope === saved)) scope = saved;
-  deskOpen = localStorage.getItem('refainery-session-view') === 'desk';
 } catch { /* A private browsing context can deny storage. */ }
 const showScope = () => scopeButtons.forEach(button =>
-  button.setAttribute('aria-pressed', String(!deskOpen && button.dataset.scope === scope)));
-function showView(desk) {
-  deskOpen = desk;
-  deskButton.setAttribute('aria-pressed', String(desk));
-  deskPanel.hidden = !desk;
-  sessionPanel.hidden = desk;
-  showScope();
-  try { localStorage.setItem('refainery-session-view', desk ? 'desk' : 'sessions'); } catch { /* Still switch the current view. */ }
-}
-showView(deskOpen);
+  button.setAttribute('aria-pressed', String(button.dataset.scope === scope)));
+showScope();
+if (deskOpen) setDeskPanel(true, false);
 const rememberTab = tab => {
   const url = new URL(location.href);
   url.searchParams.set('tab', tab);
   history.replaceState(history.state, '', url);
 };
-deskButton.addEventListener('click', () => {
-  showView(true);
-  rememberTab('desk');
-});
 for (const button of scopeButtons) button.addEventListener('click', () => {
   scope = button.dataset.scope;
-  showView(false);
+  showScope();
   try { localStorage.setItem('refainery-session-scope', scope); } catch { /* Still switch the current view. */ }
   rememberTab(scope);
   renderList();
@@ -61,7 +88,11 @@ function renderList() {
   const focused = document.activeElement;
   const focusKey = list.contains(focused) ? focused.closest('.session-row')?.dataset.key : undefined;
   const query = search.value.trim().toLowerCase();
-  const units = filterSessionUnits(sessions, scope, query, unreadOnly.checked);
+  // @relation(RF-SW-FLOOR-064, scope=line, role=Implementation)
+  // Active requests whose root session is absent from the session list still
+  // render, as managed run rows: the retired active-goals strip covered exactly
+  // this gap, and the run row now owns it.
+  const units = filterSessionUnits([...sessions, ...phantomRunItems()], scope, query, unreadOnly.checked);
   const matching = units.flatMap(unit => [unit.item, ...unit.children]);
   const shown = units.reduce((count, unit) => count + 1 + (unit.open ? unit.children.length : 0), 0);
   const unread = matching.filter(item => item.unread).length;
@@ -91,7 +122,20 @@ function renderList() {
     for (const unit of group) {
       const { id, item, open, children, forcedOpen } = unit;
       const headingLevel = label ? 3 : 2;
-      const signature = JSON.stringify([item, open, open ? children : children.length, forcedOpen, headingLevel]);
+      // The joined request row joins the signature: a changed budget, stage,
+      // recovery note or steering delivery rebuilds the row — including an open
+      // detail — while an unchanged row stays byte-identical. The countdown
+      // granularity is the 5 s /api/requests refresh; remaining() rounds to whole
+      // minutes, so a faster ticker would be a second polling loop for nothing.
+      // @relation(RF-SW-NOC-024, scope=line, role=Implementation)
+      // The action lock rides the signature too: the Wrap up and Cancel disabled
+      // state is a function of the join — the desk busy, rows not yet known, a
+      // cancel in flight — so a change there rebuilds the row instead of leaving
+      // a stale control on screen.
+      const locked = !!item.managed?.requestId && !terminalStatus(runStatus(item))
+        && (requestRowsBusy() || !requestRowsKnown() || cancelInFlight.has(item.managed.requestId));
+      const signature = JSON.stringify([item, open, open ? children : children.length, forcedOpen, headingLevel,
+        runRequestRow(item), locked]);
       let row = rows.get(id);
       if (!row || row.signature !== signature) {
         const node = sessionUnitNode({ ...unit, headingLevel }, markListSession);

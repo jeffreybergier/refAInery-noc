@@ -7,7 +7,7 @@ import { createSessionFeed, cursorPattern, sessionKey } from './session-feed.js'
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
-const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-queue', 'config-view'];
+const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-actions', 'config-view'];
 const styles = ['refainery', 'sessions', 'session-detail'];
 const javascript = 'text/javascript; charset=utf-8', css = 'text/css; charset=utf-8';
 const files = [
@@ -165,7 +165,10 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
           // @relation(RF-SW-NOC-003, scope=range_end)
           ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site'])) return reject(403);
       const readMethod = req.method === 'GET' || req.method === 'HEAD';
-      if (readMethod && path === '/goals') { res.writeHead(303, { Location: '/' }).end(); return; }
+      // @relation(RF-SW-NOC-023, scope=line, role=Implementation)
+      // The Goal Desk tab is retired: a bookmarked /goals lands on the sessions
+      // page with the toolbar's settings popover already open.
+      if (readMethod && path === '/goals') { res.writeHead(303, { Location: '/?tab=desk' }).end(); return; }
       if (readMethod) {
         // @relation(RF-SW-NOC-002, RF-SW-NOC-003, scope=range_start, role=Implementation)
         const asset = assets.get(path === '/' ? '/sessions' : sessionPage ? 'detail' : path);

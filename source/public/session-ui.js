@@ -29,6 +29,74 @@ const isActiveStatus = status => status === 'running' || status === 'starting' |
 const isBadStatus = status => ['failed', 'blocked', 'cancelled', 'interrupted'].includes(status);
 const terminalStatus = status => isDoneStatus(status) || isBadStatus(status);
 
+// @relation(RF-SW-NOC-024, scope=range_start, role=Implementation)
+// One statement of a run's status for every surface: the Cancelling override for
+// a cancellation-requested run, the badge tone and the live pulse all come from
+// here, so the session list cannot drift from the status vocabulary.
+function runStatusView(status, cancelRequested) {
+  const cancelling = !!cancelRequested && !terminalStatus(status);
+  return { cancelling, label: cancelling ? 'Cancelling' : statusLabel(status),
+    tone: cancelling ? 'waiting' : status, live: isActiveStatus(status) && !cancelling };
+}
+// @relation(RF-SW-NOC-024, scope=range_end)
+
+// @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation)
+// The time-bound budget wording shared by the Goal Desk toolbar and the active
+// run rows: bound size, remaining budget, soft and hard Wrap up stages and the
+// cancellation grace countdown, exactly as the active-request projection serves them.
+const boundNames = { '2h': '2 hours', '4h': '4 hours', '8h': '8 hours', unbound: 'unbound' };
+const remaining = ms => {
+  if (!Number.isFinite(ms)) return '';
+  const minutes = Math.ceil(ms / 60_000);
+  return minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m left` : `${minutes}m left`;
+};
+const boundText = row => {
+  if (!row.timeBound) return '';
+  if (row.timeBound === 'unbound') return 'unbound';
+  const parts = [`${boundNames[row.timeBound] ?? row.timeBound} bound`];
+  if (row.cancellationReason === 'time-bound') parts.push('cancelled after time bound');
+  else if (row.timeBoundStage === 'grace') {
+    parts.push('hard Wrap up');
+    if (Number.isFinite(row.timeBoundCancelRemainingMs)) {
+      parts.push(row.timeBoundCancelRemainingMs > 0
+        ? `forced cancellation: ${remaining(row.timeBoundCancelRemainingMs)}` : 'forced cancellation due');
+    }
+  } else if (Number.isFinite(row.timeBoundRemainingMs)) {
+    parts.push(remaining(row.timeBoundRemainingMs));
+    if (row.timeBoundStage === 'warning') parts.push('soft Wrap up');
+    else if (row.timeBoundTriggered) parts.push('expired; wrapping up'); // older FLOOR
+  }
+  return parts.join(' · ');
+};
+// @relation(RF-SW-FLOOR-177, scope=range_end)
+
+const recoveryText = ({ status, piAbortRecovery: recovery }) => {
+  if (recovery?.reason !== 'unexpected-pi-abort') return '';
+  const agents = recovery.agents.join(', ');
+  return status === 'interrupted' ? `Pi abort recovery did not complete (${agents}); see the transcript for last progress.`
+    : `Recovering (${recovery.attempt}/${recovery.limit}) after an unexpected Pi abort (${agents}).`;
+};
+
+// One line per steering or Wrap up operation, shared by the desk's watched
+// request and the run rows' expandable detail.
+function deliveries(container, operations = []) {
+  container.replaceChildren(...operations.map(operation => {
+    const line = document.createElement('div');
+    const title = document.createElement('strong');
+    // @relation(RF-SW-FLOOR-177, scope=line, role=Implementation)
+    title.textContent = `${operation.kind === 'wrap-up' ? 'Wrap up' : 'Steering'}${
+      operation.trigger === 'time-bound' ? ' (time bound expired)' : ''}: `;
+    // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
+    // A steer names the one agent it was addressed to; only wrap-up fans out.
+    const target = agent => `${agent.title} (${agent.id}): ${agent.skipped && agent.state !== 'delivered'
+      ? 'skipped before start' : agent.state.replaceAll('-', ' ')}`;
+    line.append(title, operation.kind === 'steer'
+      ? `to ${operation.targets.map(target).join(', ')}`
+      : operation.targets.map(target).join(' · '));
+    return line;
+  }));
+}
+
 function formatDuration(ms) {
   if (!Number.isFinite(ms) || ms < 1000) return '';
   let rest = Math.floor(ms);

@@ -170,20 +170,34 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
   assert.equal(home.headers.get('referrer-policy'), 'same-origin');
   const homePage = await home.text();
   assert.match(homePage, /<h1[^>]*>Pi sessions<\/h1>/);
-  assert.match(homePage, /data-view="desk"[^>]*>Goal Desk<\/button>/);
-  assert.match(homePage, /<h2 id="goal-desk-title"[^>]*>Goal Desk<\/h2>/);
+  // @relation(RF-SW-NOC-023, scope=range_start, role=Test)
+  assert.doesNotMatch(homePage, /data-view="desk"/, 'the desk tab is retired');
+  assert.doesNotMatch(homePage, /id="goal-desk"/, 'the Goal Desk full-page view is gone');
+  assert.match(homePage, /id="desk-toolbar"[^>]*class="page-toolbar"[^>]*role="region"[^>]*aria-label="Goal desk"/);
+  assert.match(homePage, /id="desk-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="desk-panel"/);
+  assert.match(homePage, /id="desk-panel"[^>]*aria-label="Goal intake"[^>]*hidden/);
+  assert.equal((homePage.match(/id="active-goals/g) ?? []).length, 0, 'the active-goals strip is gone');
+  assert.equal((homePage.match(/id="requests"/g) ?? []).length, 0, 'the Active goals panel is gone');
+  assert.doesNotMatch(homePage, /session-queue\.js/, 'the retired strip script is no longer loaded');
+  assert.ok(homePage.indexOf('<div id="desk-toolbar"') > homePage.indexOf('</main>'),
+    'the bar is pinned outside the scrolling main');
+  // @relation(RF-SW-NOC-023, scope=range_end, role=Test)
   assert.match(homePage, /<form id="intake"/);
+  assert.match(homePage, /id="goal"[^>]*maxlength="65536"/);
   assert.match(homePage, /href="\/assets\/bootstrap\.min\.css\?v=[0-9a-f]{64}"/);
   assert.doesNotMatch(homePage, /href="\/goals">Goal Desk/);
   const desk = await fetch(base + '/goals', { headers, redirect: 'manual' });
   assert.equal(desk.status, 303);
-  assert.equal(desk.headers.get('location'), '/');
-  assert.equal((await fetch(base + '/goals', { headers })).url, `${base}/`);
+  assert.equal(desk.headers.get('location'), '/?tab=desk', 'a bookmarked /goals opens the toolbar popover');
+  assert.equal((await fetch(base + '/goals', { headers })).url, `${base}/?tab=desk`);
   assert.equal((await fetch(`${base}/?tab=desk`, { headers })).status, 200, 'the tab parameter is allowed on pages');
   assert.equal((await fetch(`${base}/sessions?tab=desk`, { headers })).status, 200);
   assert.equal((await fetch(`${base}/?tab=desk&tab=pi`, { headers })).status, 400);
   assert.equal((await fetch(`${base}/?tab=${'x'.repeat(200)}`, { headers })).status, 200, 'unknown values are still the plain page');
   assert.equal((await fetch(base + '/assets/desk.js', { headers })).status, 200);
+  assert.equal((await fetch(base + '/assets/session-actions.js', { headers })).status, 200);
+  assert.equal((await fetch(base + '/assets/session-queue.js', { headers })).status, 404,
+    'the retired strip script is gone from the asset allow-list');
   assert.equal((await fetch(base + '/api/status', { headers })).status, 503);
   const mutation = { ...headers, Origin: base, 'Content-Type': 'application/json', 'X-Refainery-Request': 'submit' };
   const send = headers => fetch(base + '/api/requests', { method: 'POST', headers,
