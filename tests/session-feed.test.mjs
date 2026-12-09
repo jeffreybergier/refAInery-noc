@@ -95,6 +95,7 @@ const start = ({ event, data }) => {
   return { cursor: data.cursor, rows: new Map(data.sessions.map(({ session }) => [session.key, session])) };
 };
 
+// @relation(RF-SYST-038, scope=line, role=Test)
 test('browser monitoring stops with the last viewer and returns a fresh baseline', async t => {
   const f = await fixture(t);
   const viewer = await f.stream({ path: '/api/pi-sessions/events' });

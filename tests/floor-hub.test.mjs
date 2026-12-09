@@ -310,6 +310,7 @@ test('NOC keeps the module connection live with periodic pings', async t => {
   assert.ok(pings.length >= 2, `observed ${pings.length} keepalive pings`);
 });
 
+// @relation(RF-SYST-042, scope=line, role=Test)
 test('NOC serves no user-facing HTTP route', async t => {
   const h = await hub(t);
   for (const path of ['/', '/api/status', '/api/requests', '/sessions', '/modules/floor']) {

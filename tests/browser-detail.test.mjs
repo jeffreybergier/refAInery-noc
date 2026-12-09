@@ -459,7 +459,7 @@ const chipText = chip => chip.children.filter(child => child.className === 'deta
 const chipClasses = chip => chip.className.split(/\s+/);
 const form_submit = form => form.dispatch('submit', { preventDefault() {} });
 
-// @relation(RF-SWT-NOC-024, scope=range_start, role=Test)
+// @relation(RF-SWT-NOC-024, RF-SYST-041, scope=range_start, role=Test)
 test('the toolbar run status names the run outcome, colour-coded, and pulses only while active', async () => {
   const managedRun = status => ({ managed: { ...managed, status }, title: 'Run', cwd: '/tmp' });
   const cases = [
@@ -528,9 +528,9 @@ test('the session header no longer repeats the run status the toolbar owns', asy
   assert.match(text(header), /Never read/, 'the read receipt stays in the header');
   assert.match(text(header), /\/tmp/, 'the cwd stays in the header');
 });
-// @relation(RF-SWT-NOC-024, scope=range_end)
+// @relation(RF-SWT-NOC-024, RF-SYST-041, scope=range_end)
 
-// @relation(RF-SWT-NOC-025, scope=range_start, role=Test)
+// @relation(RF-SWT-NOC-025, RF-SYST-041, scope=range_start, role=Test)
 test('the toolbar composer serves both session kinds with one message box and the original rules', async () => {
   // Ordinary Pi session: the follow-up box is the composer.
   const prompts = [];
@@ -614,9 +614,9 @@ test('the toolbar composer serves both session kinds with one message box and th
   assert.deepEqual(attempts[1], attempts[0], 'the retry replays the exact saved command');
   assert.equal(storage.size, 0, 'an accepted steer leaves nothing pending');
 });
-// @relation(RF-SWT-NOC-025, scope=range_end)
+// @relation(RF-SWT-NOC-025, RF-SYST-041, scope=range_end)
 
-// @relation(RF-SWT-NOC-025, scope=range_start, role=Test)
+// @relation(RF-SWT-NOC-025, RF-SYST-041, scope=range_start, role=Test)
 test('the view settings popover holds the relocated controls and still drives the filters', async () => {
   const harness = detailHarness({ title: 'Chat', cwd: '/tmp' }, null);
   await flush();
@@ -678,9 +678,9 @@ test('the view settings popover holds the relocated controls and still drives th
   harness.page.setViewPanel(false, true);
   assert.equal(panel.hidden, true);
 });
-// @relation(RF-SWT-NOC-025, scope=range_end)
+// @relation(RF-SWT-NOC-025, RF-SYST-041, scope=range_end)
 
-// @relation(RF-SWT-NOC-025, scope=range_start, role=Test)
+// @relation(RF-SWT-NOC-025, RF-SYST-041, scope=range_start, role=Test)
 test('the toolbar measures itself into the reserved page height', async () => {
   const harness = detailHarness({ title: 'Chat' }, null);
   await flush();
@@ -698,9 +698,9 @@ test('the toolbar measures itself into the reserved page height', async () => {
   assert.equal(properties.get('--session-toolbar-height'), '72px',
     'the ResizeObserver keeps the reservation in step with a wrapped or taller bar');
 });
-// @relation(RF-SWT-NOC-025, scope=range_end)
+// @relation(RF-SWT-NOC-025, RF-SYST-041, scope=range_end)
 
-// @relation(RF-SWT-NOC-025, scope=range_start, role=Test)
+// @relation(RF-SWT-NOC-025, RF-SYST-041, scope=range_start, role=Test)
 test('the toolbar markup is the single home of the moved controls', () => {
   const html = source('session-detail.html');
   const occurrences = pattern => (html.match(pattern) ?? []).length;
@@ -749,4 +749,4 @@ test('the toolbar markup is the single home of the moved controls', () => {
     assert.ok(html.includes(`id="${id}"`), `#${id} stays on the page`);
   }
 });
-// @relation(RF-SWT-NOC-025, scope=range_end)
+// @relation(RF-SWT-NOC-025, RF-SYST-041, scope=range_end)

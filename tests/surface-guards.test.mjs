@@ -40,7 +40,7 @@ async function intakeFixture(t) {
   ] };
 }
 
-// @relation(RF-SWT-NOC-020, scope=range_start, role=Test)
+// @relation(RF-SWT-NOC-020, RF-SYST-039, scope=range_start, role=Test)
 test('both web listeners validate goal text at the intake boundary and relay valid goals verbatim', async t => {
   const f = await intakeFixture(t);
   for (const { name, base, headers } of f.targets) {
@@ -100,7 +100,7 @@ test('both web listeners validate goal text at the intake boundary and relay val
     f.dispatched.length = 0;
   }
 });
-// @relation(RF-SWT-NOC-020, scope=range_end, role=Test)
+// @relation(RF-SWT-NOC-020, RF-SYST-039, scope=range_end, role=Test)
 
 /** A request with a literal, un-normalized path, exactly as a hostile client sends it. */
 const raw = (port, path, method, headers = {}) => new Promise((resolve, reject) => {
@@ -114,7 +114,7 @@ const raw = (port, path, method, headers = {}) => new Promise((resolve, reject) 
   request.end();
 });
 
-// @relation(RF-SWT-NOC-021, scope=range_start, role=Test)
+// @relation(RF-SWT-NOC-021, RF-SYST-040, scope=range_start, role=Test)
 test('both web listeners serve only the defined routes and never expose application files', async t => {
   let statusCalls = 0;
   const pats = createPatStore(() => [pat]);
@@ -157,7 +157,7 @@ test('both web listeners serve only the defined routes and never expose applicat
   }
   assert.ok(statusCalls >= 2, 'only the defined route reached the hub for all the refused paths');
 });
-// @relation(RF-SWT-NOC-021, scope=range_end, role=Test)
+// @relation(RF-SWT-NOC-021, RF-SYST-040, scope=range_end, role=Test)
 
 /** An upgraded WebSocket peer with buffered incoming frames, like a raw module. */
 async function rawPeer(t, h) {

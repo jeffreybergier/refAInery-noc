@@ -284,7 +284,7 @@ test('agent-addressed steering and whole-tree wrap-up are protected mutations wi
 });
 // @relation(RF-SWT-FLOOR-173, scope=range_end, role=Test)
 
-// @relation(RF-SWT-NOC-002, RF-SYST-021, scope=line, role=Test)
+// @relation(RF-SWT-NOC-002, RF-SYST-021, RF-SYST-042, scope=line, role=Test)
 test('CLI requires a PAT and refuses unsafe control paths', async t => {
   const dir = await sandbox(t), path = join(dir, 'private', 'control.sock');
   const pats = createPatStore(() => [first]);
@@ -333,7 +333,7 @@ test('CLI requires a PAT and refuses unsafe control paths', async t => {
   assert.equal(await readFile(file, 'utf8'), 'do not replace');
 });
 
-// @relation(RF-SWT-NOC-002, RF-SYST-021, scope=line, role=Test)
+// @relation(RF-SWT-NOC-002, RF-SYST-021, RF-SYST-039, scope=line, role=Test)
 test('the CLI control channel preserves goal bytes and refuses invalid input before dispatch', async t => {
   const dir = await sandbox(t), path = join(dir, 'private', 'control.sock');
   const pats = createPatStore(() => [first]);
@@ -460,7 +460,7 @@ test('the control socket relays every defined CLI type and refuses an unframable
 
 // @relation(RF-SWT-NOC-011, scope=range_end)
 
-// @relation(RF-SWT-NOC-014, scope=line, role=Test)
+// @relation(RF-SWT-NOC-014, RF-SYST-042, scope=line, role=Test)
 test('the local listener submits, lists and reads state without a PAT while the protected listener dispatches nothing', async t => {
   const rows = [{ id: 'request-local', status: 'running', title: 'Local goal' }];
   const dispatched = [];
