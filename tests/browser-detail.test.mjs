@@ -458,7 +458,7 @@ test('the timeline page offers resume on a terminal job and replays an unconfirm
   const send = harness.nodesById.get('resume-send');
   const status = harness.nodesById.get('resume-status');
   assert.equal(form.hidden, false, 'a terminal managed job offers resume on its own timeline');
-  assert.equal(send.textContent, 'Resume job');
+  assert.equal(send.textContent, 'Retry');
   form.dispatch('submit', { preventDefault() {} });
   await flush();
   assert.equal(attempts.length, 1);
@@ -475,7 +475,7 @@ test('the timeline page offers resume on a terminal job and replays an unconfirm
   assert.equal(attempts.length, 2);
   assert.deepEqual(attempts[1].body, attempts[0].body, 'the retry never generates a second operation id');
   assert.equal(storage.size, 0, 'an accepted resume leaves nothing pending');
-  assert.match(status.textContent, /Resumed as request-new\./);
+  assert.match(status.textContent, /restarted as request-new/);
 });
 
 test('the timeline page offers resume only for a terminal job of a managed request', async () => {

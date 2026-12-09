@@ -138,8 +138,8 @@ try {
 function renderResume() {
   resumeForm.hidden = !resumeTarget && !resumePending;
   resumeSend.disabled = resumeSending;
-  resumeSend.textContent = resumePending ? 'Retry resume' : 'Resume job';
-  resumeStatus.textContent = resumeSending ? 'Resuming…' : resumeError || resumeDone || (resumePending
+  resumeSend.textContent = resumePending ? 'Retry again' : 'Retry';
+  resumeStatus.textContent = resumeSending ? 'Retrying…' : resumeError || resumeDone || (resumePending
     ? `Outcome unconfirmed. A retry reuses operation ${resumePending.operationId}, so the job starts at most once.` : '');
 }
 
@@ -168,13 +168,13 @@ resumeForm.addEventListener('submit', async event => {
     const data = await response.json().catch(() => ({}));
     if (response.status === 202) {
       sessionStorage.removeItem(resumeStorageKey); resumePending = null;
-      resumeDone = typeof data.requestId === 'string' ? `Resumed as ${data.requestId}.` : 'Resume accepted.';
+      resumeDone = typeof data.requestId === 'string' ? `Retry accepted — restarted as ${data.requestId}.` : 'Retry accepted.';
     } else if ([400, 404, 409].includes(response.status)) {
       // A refusal is final for this identifier: drop it so the next click is new work.
       sessionStorage.removeItem(resumeStorageKey); resumePending = null;
-      resumeError = data.error || `Resume was refused (${response.status}).`;
-    } else resumeError = data.error || 'Resume outcome unknown. Retry the saved command.';
-  } catch { resumeError = 'Resume outcome unknown. Retry the saved command.'; }
+      resumeError = data.error || `Retry was refused (${response.status}).`;
+    } else resumeError = data.error || 'Retry outcome unknown. Retry the saved command.';
+  } catch { resumeError = 'Retry outcome unknown. Retry the saved command.'; }
   finally { resumeSending = false; renderResume(); }
 });
 renderResume();
