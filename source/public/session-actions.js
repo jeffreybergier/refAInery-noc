@@ -85,7 +85,7 @@ window.addEventListener('refainery-queue', event => {
     const current = requestRows.get(row.id);
     requestRows.set(row.id, { ...current, ...row });
   }
-  // @relation(RF-SW-FLOOR-064, scope=line, role=Implementation)
+  // @relation(RF-SW-FLOOR-064, scope=range_start, role=Implementation)
   const omitted = [...requestRows.keys()].filter(id => !seen.has(id));
   for (const id of requestRows.keys()) if (!seen.has(id)) requestRows.delete(id);
   streamStatement = statement;
