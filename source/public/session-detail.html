@@ -94,12 +94,16 @@
       <button id="session-new" class="btn btn-sm btn-primary transcript-new" type="button" hidden>New messages</button>
       <noscript><p>Enable JavaScript to browse Pi sessions.</p></noscript>
     </main>
+    <!-- @relation(RF-SW-NOC-022, scope=range_start, role=Implementation) -->
     <div id="session-toolbar" class="detail-toolbar" role="region" aria-label="Session controls">
+      <!-- @relation(RF-SW-NOC-020, scope=range_start, role=Implementation) -->
       <div class="detail-run">
         <span id="session-run-status" class="detail-run-status" role="status">
           <span class="detail-status-chip is-muted"><span class="detail-status-dot" aria-hidden="true"></span><span class="detail-status-label">Loading…</span></span>
         </span>
       </div>
+      <!-- @relation(RF-SW-NOC-020, scope=range_end) -->
+      <!-- @relation(RF-SW-NOC-021, scope=range_start, role=Implementation) -->
       <div class="detail-composer">
         <!-- @relation(RF-SW-FLOOR-052, scope=range_start, role=Implementation) -->
         <form id="session-followup" class="transcript-followup" hidden>
@@ -123,6 +127,7 @@
         </form>
         <!-- @relation(RF-SW-FLOOR-179, scope=range_end) -->
       </div>
+      <!-- @relation(RF-SW-NOC-021, scope=range_end) -->
       <div class="detail-view">
         <button id="session-view-toggle" class="detail-view-toggle" type="button" aria-expanded="false" aria-controls="session-view-panel">View</button>
         <div id="session-view-panel" class="detail-view-panel" role="group" aria-label="View settings" hidden>
@@ -160,5 +165,6 @@
         </div>
       </div>
     </div>
+    <!-- @relation(RF-SW-NOC-022, scope=range_end) -->
   </body>
 </html>

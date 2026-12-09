@@ -1,8 +1,10 @@
 /* The page reserves the pinned toolbar's height so nothing hides behind it.
    session-detail.js keeps --session-toolbar-height measured from the bar; this
    static default keeps the page usable before or without that script. */
+/* @relation(RF-SW-NOC-022, scope=range_start, role=Implementation) */
 :root { --session-toolbar-height: 4.75rem; }
 .session-detail { max-width: 72rem; padding-block: 1rem; padding-bottom: calc(var(--session-toolbar-height) + 1.5rem); }
+/* @relation(RF-SW-NOC-022, scope=range_end) */
 .transcript-followup { margin-block: 1rem; }
 /* @relation(RF-SW-FLOOR-078, scope=range_start, role=Implementation) */
 .transcript-followup-input { display: flex; align-items: flex-end; gap: .5rem; }
@@ -104,6 +106,7 @@
   .statistics-charts { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
 }
 
+/* @relation(RF-SW-NOC-022, scope=range_start, role=Implementation) */
 /* The pinned bottom toolbar: run status left, composer centre, view settings
    right. It floats above the transcript (z-index 1030, below any Bootstrap
    modal) and reserves its measured height through --session-toolbar-height. */
@@ -116,6 +119,7 @@
   box-shadow: 0 -.35rem 1.1rem #00000059;
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
+/* @relation(RF-SW-NOC-022, scope=range_end) */
 .detail-run { display: flex; align-items: center; min-width: 0; }
 .detail-run-status { display: inline-flex; min-width: 0; }
 .detail-status-chip {
@@ -136,6 +140,7 @@
 @keyframes detail-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .detail-status-chip.is-pulsing .detail-status-dot { animation: none; } }
 
+/* @relation(RF-SW-NOC-021, scope=range_start, role=Implementation) */
 /* One composer area holds both message boxes; only one is visible at a time. */
 .detail-composer { flex: 1 1 20rem; min-width: 0; max-width: 44rem; margin-inline: auto; }
 .detail-composer .transcript-followup { margin-block: 0; }
@@ -147,7 +152,9 @@
 .detail-composer .transcript-followup-input { margin-top: .05rem; }
 .detail-composer textarea.form-control { min-height: 2.3rem; padding-block: .38rem; font-size: .87rem; }
 .detail-composer .form-text { font-size: .74rem; }
+/* @relation(RF-SW-NOC-021, scope=range_end) */
 
+/* @relation(RF-SW-NOC-022, scope=range_start, role=Implementation) */
 /* View settings: a compact button plus a popover anchored above the bar. */
 .detail-view { position: relative; flex: none; }
 .detail-view-toggle {
@@ -170,6 +177,7 @@
   transform: rotate(45deg);
 }
 .detail-view-body { display: grid; gap: .45rem; }
+/* @relation(RF-SW-NOC-022, scope=range_end) */
 /* @relation(RF-SW-FLOOR-078, scope=range_start, role=Implementation) */
 .transcript-filter-row { display: flex; flex-wrap: wrap; gap: .35rem .75rem; align-items: end; }
 .transcript-field { display: grid; min-width: 0; gap: .17rem; }
@@ -309,6 +317,7 @@
 .transcript-image-note { font-style: italic; color: var(--bs-secondary-color); }
 .transcript-image { max-width: 100%; max-height: 30rem; object-fit: contain; justify-self: start; border-radius: .25rem; }
 #session-more { margin: .55rem 0 0 1.35rem; }
+/* @relation(RF-SW-NOC-022, scope=range_start, role=Implementation) */
 /* The live tail keeps its own reserve as well, so streamed entries never sit
    under the pinned toolbar even before main's padding is accounted for. */
 #session-live-entries { margin-top: .65rem; padding-bottom: calc(var(--session-toolbar-height) + 1.5rem); }
@@ -321,6 +330,7 @@
   .detail-run { flex: 1 1 auto; }
   .detail-composer { order: 3; flex: 1 1 100%; max-width: none; margin-inline: 0; }
   .detail-status-chip { padding-block: .2rem; font-size: .74rem; }
+  /* @relation(RF-SW-NOC-022, scope=range_end) */
   .transcript-overrides { margin-left: 0; }
   .transcript-timeline { --rail: .21rem; --dot-left: -.64rem; --dot-size: .37rem; padding-left: .85rem; }
   .transcript-card, .transcript-usage, .transcript-scope, .transcript-preview-toggle { scroll-margin-top: .5rem; }

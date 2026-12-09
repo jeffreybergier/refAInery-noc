@@ -18,6 +18,7 @@ let request, pageState, markRequest, opened = false;
 let cursor, busy = false, dirty = false, branchOptions;
 let followup = null, sending = false, sendError = '';
 
+// @relation(RF-SW-NOC-021, scope=range_start, role=Implementation)
 // @relation(RF-SW-FLOOR-052, scope=range_start, role=Implementation)
 function renderFollowup() {
   followupForm.hidden = followup == null || !!chosenTip;
@@ -119,7 +120,9 @@ steerForm.addEventListener('submit', async event => {
 });
 renderSteer();
 // @relation(RF-SW-FLOOR-179, scope=range_end)
+// @relation(RF-SW-NOC-021, scope=range_end)
 
+// @relation(RF-SW-NOC-020, scope=range_start, role=Implementation)
 // The bottom toolbar owns the page's single run status; the header metadata no
 // longer repeats it. Colour follows the outcome class — live, success, failure,
 // cancelled — reusing the shared status vocabulary from session-ui.js, including
@@ -150,6 +153,7 @@ function renderRunStatus(summary, job) {
   chip.append(dot, element('span', label, 'detail-status-label'));
   runStatusNode.replaceChildren(chip);
 }
+// @relation(RF-SW-NOC-020, scope=range_end)
 
 // @relation(RF-SW-FLOOR-053, scope=range_start, role=Implementation)
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
@@ -851,6 +855,7 @@ function renderHeader({ summary, tips, latest, job, followup: nextFollowup, stat
   renderFollowup();
   // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
   showSteer(summary.managed, job);
+  // @relation(RF-SW-NOC-020, scope=line, role=Implementation)
   renderRunStatus(summary, job);
   title.textContent = summary.title;
   document.title = `${summary.title} · refAInery`;
@@ -1079,6 +1084,7 @@ for (const control of [tier, order, branch, errors, usage]) control.addEventList
 });
 // @relation(RF-SW-FLOOR-056, scope=range_end)
 
+// @relation(RF-SW-NOC-022, scope=range_start, role=Implementation)
 // The view settings popover: anchored above the toolbar, keyboard- and
 // screen-reader-accessible, closed by Escape (focus returns to the button) or a
 // press outside the bar's view cluster.
@@ -1108,6 +1114,7 @@ const measureToolbar = () => {
 if (typeof ResizeObserver === 'function') new ResizeObserver(measureToolbar).observe(toolbar);
 window.addEventListener('resize', measureToolbar);
 measureToolbar();
+// @relation(RF-SW-NOC-022, scope=range_end)
 // @relation(RF-SW-FLOOR-057, scope=range_start, role=Implementation)
 more.addEventListener('click', () => {
   if (pageState?.nextOffset) {
@@ -1128,6 +1135,7 @@ visibleSessionStream(`/api/pi-sessions/events?key=${key}`, 'session', {
       byId('session-statistics').hidden = byId('statistics-dashboard').hidden = byId('statistics-breakdown').hidden = true;
       followup = null;
       renderFollowup();
+      // @relation(RF-SW-NOC-020, scope=line, role=Implementation)
       renderRunStatus(null, null);
       status.textContent = 'Session not found.';
     }
