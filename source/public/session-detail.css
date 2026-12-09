@@ -155,8 +155,10 @@
 /* @relation(RF-SW-NOC-021, scope=range_end) */
 
 /* @relation(RF-SW-NOC-022, scope=range_start, role=Implementation) */
-/* View settings: a compact button plus a popover anchored above the bar. */
-.detail-view { position: relative; flex: none; }
+/* View settings: a compact button plus a popover anchored above the bar. The
+   cluster stretches to the bar's full height so the popover's anchor is the
+   bar's top edge even when a tall composer pushes the button downwards. */
+.detail-view { position: relative; flex: none; align-self: stretch; display: flex; align-items: center; }
 .detail-view-toggle {
   padding: .34rem .8rem; border: 1px solid #565453; border-radius: .5rem;
   background: #202123; color: var(--bs-body-color);
