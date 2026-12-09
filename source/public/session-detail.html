@@ -126,6 +126,16 @@
           <span id="steer-status" class="form-text" role="status"></span>
         </form>
         <!-- @relation(RF-SW-FLOOR-179, scope=range_end) -->
+        <!-- @relation(RF-SW-NOC-025, scope=range_start, role=Implementation) -->
+        <form id="session-resume" class="transcript-followup" hidden>
+          <label for="resume-job" class="form-label">Resume job</label>
+          <p class="form-text">Starts the same goal again as a new job. This session keeps its own transcript.</p>
+          <div class="transcript-followup-input">
+            <button id="resume-send" class="btn btn-submit" type="submit">Resume job</button>
+          </div>
+          <span id="resume-status" class="form-text" role="status"></span>
+        </form>
+        <!-- @relation(RF-SW-NOC-025, scope=range_end) -->
       </div>
       <!-- @relation(RF-SW-NOC-021, scope=range_end) -->
       <div class="detail-view">

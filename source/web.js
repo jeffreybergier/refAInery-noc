@@ -257,7 +257,8 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       // @relation(RF-SW-NOC-012, RF-SW-NOC-007, scope=range_end)
       }
       const state = /^\/api\/request-state\/(request-[\w-]+)$/.exec(path);
-      const action = /^\/api\/requests\/(request-[\w-]+)\/(cancel|wrap-up)$/.exec(path);
+      // @relation(RF-SW-NOC-025, scope=line, role=Implementation)
+      const action = /^\/api\/requests\/(request-[\w-]+)\/(cancel|resume|wrap-up)$/.exec(path);
       // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
       // Per-agent steering: request-scoped, addressed to one agent instance.
       const agentSteer = /^\/api\/requests\/(request-[\w-]+)\/agents\/(agent-\d{3,6})\/steer$/.exec(path);

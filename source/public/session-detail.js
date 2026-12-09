@@ -122,6 +122,64 @@ renderSteer();
 // @relation(RF-SW-FLOOR-179, scope=range_end)
 // @relation(RF-SW-NOC-021, scope=range_end)
 
+// @relation(RF-SW-NOC-025, scope=range_start, role=Implementation)
+// Resume for terminal managed jobs: the button restarts the same goal as a new
+// job through FLOOR's intake, so the terminal row is never rewritten. An
+// unconfirmed outcome keeps its operation id so a retry replays the exact
+// command instead of starting the job twice.
+const resumeForm = byId('session-resume'), resumeSend = byId('resume-send'), resumeStatus = byId('resume-status');
+const resumeStorageKey = `refainery.noc.resume.${key}`;
+let resumeTarget = null, resumePending = null, resumeSending = false, resumeError = '', resumeDone = '';
+try {
+  const saved = JSON.parse(sessionStorage.getItem(resumeStorageKey)) ?? null;
+  if (saved && /^request-[\w-]+$/.test(saved.requestId ?? '') && typeof saved.operationId === 'string') resumePending = saved;
+} catch { /* No recoverable pending resume. */ }
+
+function renderResume() {
+  resumeForm.hidden = !resumeTarget && !resumePending;
+  resumeSend.disabled = resumeSending;
+  resumeSend.textContent = resumePending ? 'Retry resume' : 'Resume job';
+  resumeStatus.textContent = resumeSending ? 'Resuming…' : resumeError || resumeDone || (resumePending
+    ? `Outcome unconfirmed. A retry reuses operation ${resumePending.operationId}, so the job starts at most once.` : '');
+}
+
+function showResume(managed, job) {
+  resumeTarget = managed?.requestId && job && ['interrupted', 'cancelled'].includes(job.status)
+    ? { requestId: managed.requestId } : null;
+  renderResume();
+}
+
+resumeForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (resumeForm.hidden || resumeSend.disabled) return;
+  if (!resumePending) {
+    if (!resumeTarget) return;
+    resumePending = { ...resumeTarget, operationId: crypto.randomUUID() };
+    try { sessionStorage.setItem(resumeStorageKey, JSON.stringify(resumePending)); }
+    catch { resumeStatus.textContent = 'Could not save the retry information in this tab.'; }
+  }
+  resumeSending = true; resumeError = ''; resumeDone = '';
+  renderResume();
+  try {
+    const response = await fetch(`/api/requests/${resumePending.requestId}/resume`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Refainery-Request': 'resume' },
+      body: JSON.stringify({ operationId: resumePending.operationId }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 202) {
+      sessionStorage.removeItem(resumeStorageKey); resumePending = null;
+      resumeDone = typeof data.requestId === 'string' ? `Resumed as ${data.requestId}.` : 'Resume accepted.';
+    } else if ([400, 404, 409].includes(response.status)) {
+      // A refusal is final for this identifier: drop it so the next click is new work.
+      sessionStorage.removeItem(resumeStorageKey); resumePending = null;
+      resumeError = data.error || `Resume was refused (${response.status}).`;
+    } else resumeError = data.error || 'Resume outcome unknown. Retry the saved command.';
+  } catch { resumeError = 'Resume outcome unknown. Retry the saved command.'; }
+  finally { resumeSending = false; renderResume(); }
+});
+renderResume();
+// @relation(RF-SW-NOC-025, scope=range_end)
+
 // @relation(RF-SW-NOC-020, scope=range_start, role=Implementation)
 // The bottom toolbar owns the page's single run status; the header metadata no
 // longer repeats it. Colour follows the outcome class — live, success, failure,
@@ -855,6 +913,8 @@ function renderHeader({ summary, tips, latest, job, followup: nextFollowup, stat
   renderFollowup();
   // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
   showSteer(summary.managed, job);
+  // @relation(RF-SW-NOC-025, scope=line, role=Implementation)
+  showResume(summary.managed, job);
   // @relation(RF-SW-NOC-020, scope=line, role=Implementation)
   renderRunStatus(summary, job);
   title.textContent = summary.title;

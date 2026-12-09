@@ -258,6 +258,42 @@ test('web cancellation is PAT-gated and requires same-origin JSON and an operati
   assert.deepEqual(calls, [['floor.cancel', { requestId: 'request-test', operationId: 'cancel-1' }]]);
 });
 
+// @relation(RF-SWT-NOC-028, scope=line, role=Test)
+test('web resume is PAT-gated and relays the operation ID to the FLOOR hub', async t => {
+  const pats = createPatStore(() => [first]);
+  t.after(pats.close);
+  await pats.refresh();
+  const calls = [];
+  const hub = { call(method, params) {
+    calls.push([method, params]);
+    return { result: { requestId: 'request-new', runId: null, status: 'queued', timeBound: '8h' } };
+  } };
+  const web = await listenForWeb({ hub, pats, port: 0 });
+  t.after(web.close);
+  const base = `http://127.0.0.1:${web.port}`;
+  const valid = { ...bearer(first), Origin: base, 'X-RefAInery-Request': 'resume', 'Content-Type': 'application/json' };
+  const resume = (headers, operationId = 'resume-1') => new Promise((resolve, reject) => {
+    httpRequest(`${base}/api/requests/request-test/resume`, { method: 'POST', headers }, res => {
+      let body = '';
+      res.on('data', chunk => { body += chunk; });
+      res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
+      res.on('error', reject);
+    }).on('error', reject).end(JSON.stringify({ operationId }));
+  });
+  assert.equal((await resume({ ...valid, Authorization: '' })).status, 401);
+  for (const headers of [{ Host: 'bad.test' }, { Origin: 'http://bad.test' },
+    { 'X-RefAInery-Request': 'submit' }, { 'Sec-Fetch-Site': 'cross-site' }]) {
+    assert.equal((await resume({ ...valid, ...headers })).status, 403, Object.keys(headers)[0]);
+  }
+  assert.equal((await resume({ ...valid, 'Content-Type': 'text/plain' })).status, 415);
+  assert.equal((await resume(valid, '')).status, 400);
+  assert.deepEqual(calls, []);
+  const accepted = await resume(valid);
+  assert.equal(accepted.status, 202);
+  assert.deepEqual(accepted.body, { requestId: 'request-new', runId: null, status: 'queued', timeBound: '8h' });
+  assert.deepEqual(calls, [['floor.resume', { requestId: 'request-test', operationId: 'resume-1', source: 'web' }]]);
+});
+
 // @relation(RF-SWT-FLOOR-173, scope=range_start, role=Test)
 test('agent-addressed steering and whole-tree wrap-up are protected mutations with bounded input', async t => {
   const pats = createPatStore(() => [first]);
