@@ -19,11 +19,6 @@ let cursor, busy = false, dirty = false, branchOptions;
 let followup = null, sending = false, sendError = '';
 
 // @relation(RF-SW-FLOOR-052, scope=range_start, role=Implementation)
-function positionFollowup() {
-  const next = order.value === 'desc' ? entries : newMessages;
-  if (followupForm.nextElementSibling !== next) next.before(followupForm);
-}
-
 function renderFollowup() {
   followupForm.hidden = followup == null || !!chosenTip;
   followupSend.disabled = sending || followup === 'running' || !followupPrompt.value.trim();
@@ -124,6 +119,37 @@ steerForm.addEventListener('submit', async event => {
 });
 renderSteer();
 // @relation(RF-SW-FLOOR-179, scope=range_end)
+
+// The bottom toolbar owns the page's single run status; the header metadata no
+// longer repeats it. Colour follows the outcome class — live, success, failure,
+// cancelled — reusing the shared status vocabulary from session-ui.js, including
+// the Cancelling case the header used to render for a cancelRequested run.
+const runStatusNode = byId('session-run-status');
+let runStatusRendered = '';
+function renderRunStatus(summary, job) {
+  const source = job ?? (summary?.managed ? { status: summary.managed.status, cancelRequested: false } : null);
+  let outcome, label;
+  if (!source) {
+    outcome = 'muted';
+    label = 'No run';
+  } else {
+    const cancelling = source.cancelRequested && ['starting', 'running'].includes(source.status);
+    label = cancelling ? 'Cancelling' : statusLabel(source.status);
+    outcome = cancelling || source.status === 'cancelled' ? 'cancelled'
+      : isBadStatus(source.status) ? 'failure'
+      : isDoneStatus(source.status) ? 'success'
+      : 'live';
+  }
+  const pulsing = outcome === 'live' && isActiveStatus(source?.status ?? '');
+  const signature = `${outcome}|${label}|${pulsing}`;
+  if (signature === runStatusRendered) return;
+  runStatusRendered = signature;
+  const chip = element('span', null, `detail-status-chip is-${outcome}${pulsing ? ' is-pulsing' : ''}`);
+  const dot = element('span', null, 'detail-status-dot');
+  dot.setAttribute('aria-hidden', 'true');
+  chip.append(dot, element('span', label, 'detail-status-label'));
+  runStatusNode.replaceChildren(chip);
+}
 
 // @relation(RF-SW-FLOOR-053, scope=range_start, role=Implementation)
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
@@ -825,6 +851,7 @@ function renderHeader({ summary, tips, latest, job, followup: nextFollowup, stat
   renderFollowup();
   // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
   showSteer(summary.managed, job);
+  renderRunStatus(summary, job);
   title.textContent = summary.title;
   document.title = `${summary.title} · refAInery`;
   const metadata = element('div', null, 'transcript-meta');
@@ -835,8 +862,6 @@ function renderHeader({ summary, tips, latest, job, followup: nextFollowup, stat
   // @relation(RF-SW-FLOOR-055, scope=range_end)
   metadata.append(sessionBadge(summary.managed));
   if (summary.managed) metadata.append(element('span', summary.managed.agentId, 'transcript-context'));
-  if (job) metadata.append(element('span', job.cancelRequested && ['starting', 'running'].includes(job.status) ? 'Cancelling' : job.status,
-    'transcript-context text-capitalize'));
   const modified = element('span', 'Modified ');
   modified.append(modifiedTime(summary.modified));
   metadata.append(modified, receipt);
@@ -1048,12 +1073,41 @@ markReadButton.addEventListener('click', () => void markThisRead());
 byId('detail-refresh').addEventListener('click', () => { chosenTip = ''; rememberView(); void show(0, true); });
 for (const control of [tier, order, branch, errors, usage]) control.addEventListener('change', () => {
   if (control === branch) chosenTip = branch.value;
-  positionFollowup();
   renderFollowup();
   rememberView();
   void show();
 });
 // @relation(RF-SW-FLOOR-056, scope=range_end)
+
+// The view settings popover: anchored above the toolbar, keyboard- and
+// screen-reader-accessible, closed by Escape (focus returns to the button) or a
+// press outside the bar's view cluster.
+const viewToggle = byId('session-view-toggle'), viewPanel = byId('session-view-panel');
+let viewPanelOpen = false;
+function setViewPanel(open, restoreFocus) {
+  if (viewPanelOpen === open) return;
+  viewPanelOpen = open;
+  viewPanel.hidden = !open;
+  viewToggle.setAttribute('aria-expanded', String(open));
+  if (!open && restoreFocus) viewToggle.focus();
+}
+viewToggle.addEventListener('click', () => setViewPanel(!viewPanelOpen, false));
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && viewPanelOpen) setViewPanel(false, true);
+});
+document.addEventListener('pointerdown', event => {
+  if (viewPanelOpen && !viewPanel.contains(event.target) && !viewToggle.contains(event.target)) setViewPanel(false, false);
+});
+
+// The page reserves the toolbar's measured height so no content hides behind
+// it; a CSS default keeps the page usable before or without this script.
+const toolbar = byId('session-toolbar');
+const measureToolbar = () => {
+  document.documentElement.style.setProperty('--session-toolbar-height', `${toolbar.getBoundingClientRect().height}px`);
+};
+if (typeof ResizeObserver === 'function') new ResizeObserver(measureToolbar).observe(toolbar);
+window.addEventListener('resize', measureToolbar);
+measureToolbar();
 // @relation(RF-SW-FLOOR-057, scope=range_start, role=Implementation)
 more.addEventListener('click', () => {
   if (pageState?.nextOffset) {
@@ -1062,7 +1116,6 @@ more.addEventListener('click', () => {
   }
 });
 // @relation(RF-SW-FLOOR-057, scope=range_end)
-positionFollowup();
 void show();
 // @relation(RF-SW-FLOOR-058, scope=range_start, role=Implementation)
 visibleSessionStream(`/api/pi-sessions/events?key=${key}`, 'session', {
@@ -1075,6 +1128,7 @@ visibleSessionStream(`/api/pi-sessions/events?key=${key}`, 'session', {
       byId('session-statistics').hidden = byId('statistics-dashboard').hidden = byId('statistics-breakdown').hidden = true;
       followup = null;
       renderFollowup();
+      renderRunStatus(null, null);
       status.textContent = 'Session not found.';
     }
   },
