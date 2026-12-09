@@ -371,3 +371,89 @@ test('browser and sync streams enforce PAT revocation and explicitly reset after
   assert.equal((await reconnect.next()).event, 'reset');
   assert.deepEqual([...start(await reconnect.next()).rows.keys()], [keyA]);
 });
+
+// @relation(RF-SYST-043, scope=line, role=Test)
+test('a keyed detail stream signals only its selected session and refuses a malformed key', async t => {
+  const f = await fixture(t);
+  const events = key => `/api/pi-sessions/events${key === undefined ? '' : `?key=${key}`}`;
+  // A detail view addresses the one session it shows. The key grammar is the
+  // router's, so a malformed key is refused before the feed is ever reached.
+  for (const bad of ['zz', keyA.slice(0, 63), `${keyA}z`, 'A'.repeat(64)]) {
+    const refused = await f.get(events(bad));
+    assert.equal(refused.status, 400, `the malformed key ${JSON.stringify(bad)} is refused`);
+    assert.deepEqual(await refused.json(), { error: 'Invalid request or ineligible root.' });
+  }
+  assert.deepEqual(f.monitoring, [], 'a refused key registers no viewer and switches no monitoring');
+
+  // A reader that can be asked whether the feed wrote anything without taking
+  // the frame a later read waits for: parsed frames are queued as they arrive.
+  const silent = {};
+  const watch = async path => {
+    const response = await f.get(path);
+    assert.equal(response.status, 200, `the ${path} stream is admitted`);
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    t.after(() => reader.cancel().catch(() => {}));
+    const queue = [], awake = [];
+    let buffer = '';
+    (async () => {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) return;
+        buffer += chunk.value;
+        let cut;
+        while ((cut = buffer.indexOf('\n\n')) !== -1) {
+          const match = /^event: (\w+)\ndata: (.*)$/s.exec(buffer.slice(0, cut));
+          buffer = buffer.slice(cut + 2);
+          if (match) queue.push({ event: match[1], data: JSON.parse(match[2]) });
+        }
+        while (awake.length) awake.shift()();
+      }
+    })().catch(() => {}); // A torn-down fixture stream is asserted through other answers.
+    return {
+      /** The next frame, or `silent` when the feed wrote none within the window. */
+      async next(window = 200) {
+        for (;;) {
+          if (queue.length) return queue.shift();
+          const arrival = new Promise(resolve => awake.push(resolve));
+          if (await Promise.race([arrival, delay(window).then(() => silent)]) !== silent) continue;
+          return silent;
+        }
+      },
+    };
+  };
+
+  // The keyed stream opens on its selected session's availability, not on the
+  // list baseline an unkeyed browser viewer is given.
+  const detail = await watch(events(keyA));
+  assert.deepEqual(await detail.next(), { event: 'session', data: { available: true } },
+    'a keyed detail stream opens with its selected session availability, not a list snapshot');
+  assert.deepEqual(f.monitoring, [true], 'the admitted keyed viewer is the viewer that switches monitoring on');
+  const list = await f.stream({ path: events() });
+  assert.equal((await list.next()).event, 'snapshot', 'an unkeyed browser viewer keeps the list baseline');
+
+  // The unrelated session moving is the whole point of the keyed branch: the
+  // unkeyed viewer is patched for it while the keyed viewer hears nothing.
+  await f.set([row(keyA, '1'), row(keyB, '2')]);
+  assert.deepEqual(await list.next(), { event: 'sessions', data: { upserts: [row(keyB, '2').session], removals: [] } },
+    'the unkeyed browser viewer on the same feed is patched for the unrelated session');
+  assert.equal(await detail.next(), silent, 'an unrelated session upsert emits no frame on the keyed stream');
+
+  await f.set([row(keyA, '2'), row(keyB, '2')]);
+  assert.deepEqual(await detail.next(), { event: 'session', data: { available: true } },
+    'a change to the selected session signals its availability');
+  assert.equal(await detail.next(), silent, 'one change to the selected session signals once and not again');
+  assert.deepEqual(await list.next(), { event: 'sessions', data: { upserts: [row(keyA, '2').session], removals: [] } },
+    'the same change still patches the unkeyed viewer, so the feed is not quiesced');
+
+  // Removing an unrelated session is silent too; removing the selected one
+  // reports its disappearance instead of leaving a view of a gone session.
+  await f.set([row(keyA, '2')]);
+  assert.equal(await detail.next(), silent, 'an unrelated session removal emits no frame on the keyed stream');
+  assert.deepEqual(await list.next(), { event: 'sessions', data: { upserts: [], removals: [keyB] } },
+    'the unkeyed browser viewer is patched for the unrelated removal');
+  await f.set([]);
+  assert.deepEqual(await detail.next(), { event: 'session', data: { available: false } },
+    'removing the selected session signals that it is no longer available');
+  assert.deepEqual(await list.next(), { event: 'sessions', data: { upserts: [], removals: [keyA] } },
+    'the unkeyed browser viewer is patched for the selected session removal');
+});
