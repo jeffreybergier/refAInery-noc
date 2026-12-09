@@ -26,7 +26,10 @@
    it; sessions.js keeps --session-toolbar-height measured from the bar, and this
    static default keeps the page usable before or without that script. */
 :root { --session-toolbar-height: 6.5rem; }
-#main { padding-bottom: calc(var(--session-toolbar-height) + 1.5rem); }
+/* The page's own block padding, not a Bootstrap utility: .py-4 would put an
+   !important padding-bottom on <main> that outranks this reservation and lets the
+   list scroll under the bar. The top keeps the 1.5rem .py-4 used to give. */
+#main { padding-top: 1.5rem; padding-bottom: calc(var(--session-toolbar-height) + 1.5rem); }
 .session-row { scroll-margin-bottom: calc(var(--session-toolbar-height) + .75rem); }
 /* The pinned bottom toolbar: FLOOR availability left, the one goal composer
    centre, the whole intake behind one settings popover right. It floats above

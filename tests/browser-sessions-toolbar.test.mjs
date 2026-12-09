@@ -395,6 +395,183 @@ test('the toolbar markup is the single home of the relocated intake', () => {
   }
 });
 
+// @relation(RF-SWT-NOC-026, RF-SW-NOC-016, RF-SW-NOC-023, scope=range_start, role=Test)
+// The two defects this block exists to prevent were both invisible to the stub
+// harness above: it hand-builds the intake form and never reads the page. So the
+// real markup is parsed here and reconciled against what the real scripts reach
+// for. A control that moves out of the form, or an id a script renames, fails
+// here rather than in a browser.
+
+const VOID_ELEMENTS = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta',
+  'param', 'source', 'track', 'wbr']);
+const FORM_CONTROLS = new Set(['button', 'input', 'meter', 'object', 'output', 'progress', 'select', 'textarea']);
+
+/**
+ * A tag scanner good enough for the hand-written pages. Comments are dropped
+ * first (the @relation markers sit between elements), and every element keeps
+ * its ancestor chain so form ownership can be resolved without a DOM.
+ */
+function parseMarkup(html) {
+  const clean = html.replace(/<!--[\s\S]*?-->/g, '');
+  const elements = [];
+  const stack = [];
+  const tags = /<(\/)?([a-zA-Z][\w-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)(\/)?>/g;
+  for (const match of clean.matchAll(tags)) {
+    const [, closing, rawName, rawAttributes, selfClosing] = match;
+    const name = rawName.toLowerCase();
+    if (closing) {
+      const open = stack.map(node => node.name).lastIndexOf(name);
+      if (open >= 0) stack.length = open;
+      continue;
+    }
+    const attributes = {};
+    for (const attribute of rawAttributes.matchAll(/([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g)) {
+      attributes[attribute[1].toLowerCase()] = attribute[2] ?? attribute[3] ?? attribute[4] ?? '';
+    }
+    const node = { name, attributes, ancestors: [...stack] };
+    elements.push(node);
+    if (!selfClosing && !VOID_ELEMENTS.has(name)) stack.push(node);
+  }
+  return elements;
+}
+
+/** The form a control belongs to: its own `form` attribute, else its nearest ancestor form. */
+function formOwnerOf(node) {
+  if (node.attributes.form !== undefined) return node.attributes.form;
+  return [...node.ancestors].reverse().find(ancestor => ancestor.name === 'form')?.attributes.id;
+}
+
+/** The ids, named controls and Bootstrap padding utilities of one real page. */
+function pageMarkup(page) {
+  const elements = parseMarkup(source(page));
+  const ids = elements.flatMap(node => node.attributes.id ? [node.attributes.id] : []);
+  const controls = elements
+    .filter(node => FORM_CONTROLS.has(node.name) && node.attributes.name)
+    .map(node => ({ name: node.attributes.name, id: node.attributes.id ?? '', owner: formOwnerOf(node) }));
+  return { elements, ids, controls, main: elements.find(node => node.name === 'main') };
+}
+
+/** Every literal element the page's scripts ask the document for. */
+function lookupsIn(script) {
+  const text = source(script);
+  const byId = [...text.matchAll(/\b(?:byId|getElementById)\(\s*['"]([^'"]+)['"]\s*\)/g)].map(match => match[1]);
+  const selectors = [...text.matchAll(/querySelector(?:All)?\(\s*['"]#([\w-]+)['"]\s*\)/g)].map(match => match[1]);
+  const named = [...text.matchAll(/\.elements\s*\.\s*([A-Za-z_$][\w$]*)|\.elements\s*\[\s*['"]([^'"]+)['"]\s*\]/g)]
+    .map(match => match[1] ?? match[2]);
+  return { ids: [...new Set([...byId, ...selectors])], named: [...new Set(named)] };
+}
+
+test('every element the sessions page scripts reach for exists in the real markup', () => {
+  const markup = pageMarkup('sessions.html');
+  const scripts = ['session-ui.js', 'session-list.js', 'sessions.js', 'session-actions.js', 'config-view.js',
+    'desk.js'];
+  const reached = new Set();
+  for (const script of scripts) {
+    const lookups = lookupsIn(script);
+    for (const id of lookups.ids) {
+      reached.add(id);
+      const matches = markup.ids.filter(candidate => candidate === id);
+      assert.ok(matches.length, `${script} asks for #${id}, which sessions.html does not serve`);
+      assert.equal(matches.length, 1, `#${id} is served exactly once, so a lookup cannot hit the wrong node`);
+    }
+    for (const name of lookups.named) {
+      const owned = markup.controls.filter(control => control.name === name && control.owner === 'intake');
+      assert.ok(owned.length,
+        `${script} reads form.elements.${name}, which sessions.html does not serve as a control of #intake`);
+    }
+  }
+  // The scan found the page's own anchors: a regex that matched nothing would
+  // otherwise pass every assertion above.
+  for (const id of ['sessions', 'list-status', 'desk-toggle', 'desk-panel', 'agent-levels', 'config-dialog']) {
+    assert.ok(reached.has(id), `the reconciliation really looked at #${id}`);
+  }
+});
+
+test('the intake controls desk.js resolves through the form are form-associated with it', () => {
+  const markup = pageMarkup('sessions.html');
+  const { named } = lookupsIn('desk.js');
+  assert.ok(named.length >= 4, `desk.js resolves the intake through the form; found ${named.join(', ')}`);
+  const intake = markup.elements.find(node => node.name === 'form' && node.attributes.id === 'intake');
+  assert.ok(intake, 'the page serves the one intake form');
+  for (const name of named) {
+    const owned = markup.controls.filter(control => control.name === name && control.owner === 'intake');
+    assert.ok(owned.length, `desk.js reads form.elements.${name}: a control named ${name} must belong to #intake`);
+    assert.equal(owned.length, 1, `exactly one control named ${name} belongs to #intake`);
+  }
+  // The relocated popover is outside the form element, so ownership is stated by
+  // the control's own form attribute — the only way form.elements can see it.
+  for (const id of ['root', 'priority', 'time-bound']) {
+    const node = markup.elements.find(candidate => candidate.attributes.id === id);
+    assert.ok(node, `#${id} is on the page`);
+    assert.equal(formOwnerOf(node), 'intake', `#${id} belongs to the intake form`);
+    assert.ok(intake.ancestors.includes(node) || node.attributes.form === 'intake',
+      `#${id} is either nested in #intake or names it as its form owner`);
+  }
+  // And the composer keeps the semantics the form is for.
+  const goal = markup.elements.find(node => node.attributes.id === 'goal');
+  assert.equal(formOwnerOf(goal), 'intake', 'the goal textarea is the form\u2019s own control');
+  assert.equal(goal.attributes.required, '', 'the goal stays required');
+  assert.equal(goal.attributes.maxlength, '65536', 'the goal keeps its length limit');
+  const submit = markup.elements.find(node => node.name === 'button' && node.attributes.type === 'submit');
+  assert.ok(submit && formOwnerOf(submit) === 'intake', 'the submit button belongs to the same form');
+});
+
+/** The classes a stylesheet declares an !important block-end padding for. */
+function outrankingPaddingClasses(css) {
+  const beats = declarations => /(^|;)\s*padding(?:-(?:bottom|block|block-end))?\s*:[^;]*!important/
+    .test(`;${declarations}`);
+  const found = new Map();
+  for (const [, selectors, declarations] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!beats(declarations)) continue;
+    for (const selector of selectors.split(',')) {
+      for (const [, className] of selector.trim().matchAll(/\.([\w-]+)/g)) {
+        found.set(className, declarations.trim());
+      }
+    }
+  }
+  return found;
+}
+
+// The reserved-space rule of RF-SW-NOC-023 lives in the page's own stylesheet, so
+// the assertion is the cascade relationship itself: nothing on <main> may carry a
+// rule that beats it. The detector is checked against the utility that caused the
+// defect, so it cannot pass by matching nothing.
+test('no padding utility on the sessions page main outranks the reserved-space rule', () => {
+  // The stylesheet the page is actually served, straight from the dependency
+  // source/web.js maps onto /assets/bootstrap.min.css.
+  const served = readFileSync(new URL('../node_modules/bootstrap/dist/css/bootstrap.min.css', import.meta.url),
+    'utf8');
+  const outranking = outrankingPaddingClasses(served);
+  assert.ok(outranking.has('py-4'), 'the detector finds the utility that caused the defect');
+  assert.match(outranking.get('py-4'), /padding-bottom\s*:[^;]*!important/);
+  // An id selector loses to any !important declaration, whoever wrote it, so the
+  // page's own stylesheets are held to the same rule.
+  for (const name of ['refainery.css', 'sessions.css', 'session-detail.css']) {
+    for (const className of outrankingPaddingClasses(source(name)).keys()) {
+      assert.ok(!outranking.has(className), `.${className} is not a padding utility on top of Bootstrap's`);
+    }
+  }
+
+  for (const [htmlPage, styles] of [['sessions.html', 'sessions.css'], ['session-detail.html', 'session-detail.css']]) {
+    const main = pageMarkup(htmlPage).main;
+    assert.ok(main, `${htmlPage} has a main element`);
+    const classes = (main.attributes.class ?? '').split(/\s+/).filter(Boolean);
+    for (const className of classes) {
+      assert.ok(!outranking.has(className),
+        `${htmlPage} <main class="${main.attributes.class}"> carries .${className}, whose !important padding ` +
+        'beats the reserved-space rule and lets the list scroll under the pinned toolbar');
+    }
+    // The reservation is the page's own rule, expressed in the measured variable
+    // rather than as a literal the toolbar can outgrow.
+    const reservation = [...source(styles).matchAll(/#main\s*\{([^}]*)\}|\.session-detail\s*\{([^}]*)\}/g)]
+      .map(match => match[1] ?? match[2]).find(body => /padding-bottom/.test(body));
+    assert.ok(reservation, `${styles} reserves the toolbar height on the page's main element`);
+    assert.match(reservation, /padding-bottom\s*:\s*calc\(\s*var\(--session-toolbar-height\)/,
+      `${styles} reserves the measured toolbar height, not a fixed gap`);
+  }
+});
+// @relation(RF-SWT-NOC-026, RF-SW-NOC-016, RF-SW-NOC-023, scope=range_end, role=Test)
+
 test('the composer submits the same override map and keeps the preselected time bound', async () => {
   const harness = sessionsHarness();
   await flush();

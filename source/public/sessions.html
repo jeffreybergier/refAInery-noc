@@ -29,7 +29,12 @@
       </div>
     </header>
     <!-- @relation(RF-SW-FLOOR-061, scope=range_start, role=Implementation) -->
-    <main id="main" class="container-xl py-4">
+    <!-- No Bootstrap padding utility here: .py-4's !important padding-bottom would
+         outrank the reserved-space rule and hide the list under the toolbar.
+         sessions.css owns #main's block padding instead, as session-detail.css does
+         for .session-detail. -->
+    <!-- @relation(RF-SW-NOC-023, scope=line, role=Implementation) -->
+    <main id="main" class="container-xl">
       <h1 class="display-6 fw-semibold">Pi sessions</h1>
       <p id="session-unavailable" class="alert alert-warning" role="status" hidden></p>
       <p class="text-body-secondary mb-4">Track goals and outcomes, or browse saved Pi conversations.</p>
@@ -71,13 +76,20 @@
         <button id="desk-toggle" class="page-toolbar-toggle" type="button" aria-expanded="false" aria-controls="desk-panel">Intake</button>
         <div id="desk-panel" class="page-toolbar-panel" role="group" aria-label="Goal intake" hidden>
           <div class="page-toolbar-fields">
+            <!-- The popover sits outside the intake form element, so each control
+                 names its form owner explicitly: without form="intake" these selects
+                 belong to no form, desk.js's form.elements lookups come back
+                 undefined and the whole intake is dead. The attribute is the
+                 markup's own statement of ownership, and
+                 tests/browser-sessions-toolbar.test.mjs reconciles it against
+                 desk.js on every run. -->
             <div class="page-toolbar-field">
               <label for="root">Root</label>
-              <select id="root" name="root" class="form-select form-select-sm" required><option value="">Waiting for FLOOR…</option></select>
+              <select id="root" name="root" form="intake" class="form-select form-select-sm" required><option value="">Waiting for FLOOR…</option></select>
             </div>
             <div class="page-toolbar-field">
               <label for="priority">Priority</label>
-              <select id="priority" name="priority" class="form-select form-select-sm">
+              <select id="priority" name="priority" form="intake" class="form-select form-select-sm">
                 <option value="user-initiated">Normal</option>
                 <option value="user-interactive">Interactive</option>
                 <option value="background">Background</option>
@@ -86,7 +98,7 @@
             <!-- @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation) -->
             <div class="page-toolbar-field">
               <label for="time-bound">Time bound</label>
-              <select id="time-bound" name="timeBound" class="form-select form-select-sm" title="Wall-clock budget of prompted work. Queue and seat waits never count. FLOOR warns at 30 minutes remaining, starts Wrap up at expiry, and cancels unfinished jobs after 15 more wall-clock minutes.">
+              <select id="time-bound" name="timeBound" form="intake" class="form-select form-select-sm" title="Wall-clock budget of prompted work. Queue and seat waits never count. FLOOR warns at 30 minutes remaining, starts Wrap up at expiry, and cancels unfinished jobs after 15 more wall-clock minutes.">
                 <option value="2h">2 hours</option>
                 <option value="4h">4 hours</option>
                 <option value="8h" selected>8 hours</option>
