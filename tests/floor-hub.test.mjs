@@ -405,3 +405,58 @@ for (const command of durableCommands) {
     }
   });
 }
+
+// @relation(RF-SWT-NOC-030, scope=line, role=Test)
+test('a submitted goal is acknowledged only by a queued acceptance receipt', async t => {
+  const h = await hub(t);
+  const params = { goal: 'fixture', operationId: 'submit-receipt-1', source: 'web' };
+  assert.deepEqual(await h.call('floor.submit', params), { status: 503 },
+    'with no module connected the submission is never sent, so nothing is acknowledged');
+
+  // A submission that reached FLOOR but whose reply never arrives stays outcome-unknown.
+  const lostPeer = await register(t, h);
+  const lost = h.call('floor.submit', params);
+  const dispatched = await lostPeer.next();
+  assert.equal(dispatched.method, 'floor.submit');
+  assert.deepEqual(dispatched.params, params);
+  lostPeer.ws.terminate();
+  assert.deepEqual(await lost, { status: 504 }, 'a dispatched submission without a reply is outcome-unknown');
+  await closeOf(h, lostPeer);
+  assert.deepEqual(await h.status(), { available: false }, 'the lost module is reported unavailable, not still connected');
+
+  // A replacement peer's valid queued acceptance is the acknowledgment, relayed verbatim.
+  const acceptance = { requestId: 'request-queued', runId: null, status: 'queued' };
+  let peer = await register(t, h);
+  const acknowledged = h.call('floor.submit', params);
+  const requested = await peer.next();
+  peer.send({ jsonrpc: '2.0', id: requested.id, result: acceptance });
+  assert.deepEqual(await acknowledged, { result: acceptance },
+    'the acceptance FLOOR reports is passed through unchanged, never rewritten or synthesised');
+
+  // Every other answer to the submission is not an acknowledgment: the caller
+  // learns nothing was accepted, the lying peer is dropped, and NOC has no module.
+  const replies = [
+    ['a receipt claiming a run has already started', { requestId: 'request-queued', runId: 'run-1', status: 'queued' }],
+    ['a receipt reporting a state other than queued', { requestId: 'request-queued', runId: null, status: 'running' }],
+    ['a receipt with a malformed request id', { requestId: 'req-1', runId: null, status: 'queued' }],
+    ['a receipt naming a run instead of a request', { requestId: 'run-7', runId: null, status: 'queued' }],
+    ['an empty receipt object', {}],
+    ['a null receipt', null],
+  ];
+  for (const [label, receipt] of replies) {
+    const refused = h.call('floor.submit', params);
+    const request = await peer.next();
+    const closed = new Promise(resolve => peer.ws.once('close', resolve));
+    peer.send({ jsonrpc: '2.0', id: request.id, result: receipt });
+    assert.deepEqual(await refused, { status: 504 }, `${label} is not an acknowledgment`);
+    await closed;
+    assert.notEqual(peer.ws.readyState, WebSocket.OPEN, `${label} drops the peer`);
+    assert.equal(h.floorConnected(), false, `${label} leaves the module disconnected`);
+    assert.deepEqual(await h.status(), { available: false }, `${label} leaves no module behind`);
+    peer = await register(t, h);
+  }
+  const final = h.call('floor.submit', params);
+  const last = await peer.next();
+  peer.send({ jsonrpc: '2.0', id: last.id, result: acceptance });
+  assert.deepEqual(await final, { result: acceptance }, 'a later peer with a valid receipt is accepted again');
+});
