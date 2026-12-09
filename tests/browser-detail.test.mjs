@@ -65,7 +65,8 @@ function makeNode(tag) {
     },
     replaceChildren(...nodes) { this.children = []; this.append(...nodes); },
     contains(candidate) {
-      return this.children.includes(candidate) || this.children.some(child => child.contains?.(candidate));
+      // Like the real DOM, a node contains itself.
+      return candidate === this || this.children.includes(candidate) || this.children.some(child => child.contains?.(candidate));
     },
     addEventListener(name, handler) { (this.listeners[name] ??= []).push(handler); },
     dispatch(name, event = {}) { for (const handler of this.listeners[name] ?? []) handler({ target: this, ...event }); },
@@ -87,6 +88,7 @@ function makeNode(tag) {
 /** Load the detail page scripts against a scripted fetch and expose their bindings. */
 function loadPage({ fetchImpl, storage = new Map() }) {
   const nodesById = new Map();
+  const documentListeners = {};
   const document = {
     title: '',
     hidden: false,
@@ -103,7 +105,11 @@ function loadPage({ fetchImpl, storage = new Map() }) {
       return fragment;
     },
     querySelectorAll: () => [],
-    addEventListener() {},
+    addEventListener(name, handler) { (documentListeners[name] ??= []).push(handler); },
+    // The toolbar measures itself into this custom property to reserve page space.
+    documentElement: { style: { properties: new Map(),
+      setProperty(name, value) { this.properties.set(name, String(value)); } } },
+    dispatch(name, event = {}) { for (const handler of documentListeners[name] ?? []) handler({ target: null, ...event }); },
   };
   const location = { pathname: `/sessions/${key}`, search: '' };
   const streams = [];
@@ -112,17 +118,25 @@ function loadPage({ fetchImpl, storage = new Map() }) {
     addEventListener() {}
     close() { this.readyState = 2; }
   }
-  class StubResizeObserver { observe() {} unobserve() {} }
+  const resizeObservers = [];
+  class StubResizeObserver {
+    constructor(callback) { this.callback = callback; resizeObservers.push(this); }
+    observe() {} unobserve() {}
+  }
   const format = value => value == null ? '' : String(value);
   // Locale-independent formatters keep the assertions deterministic.
   const stubIntl = {
     NumberFormat: class { format = format; },
     DateTimeFormat: class { format = value => String(value); },
   };
+  const windowListeners = {};
+  const windowStub = { addEventListener(name, handler) { (windowListeners[name] ??= []).push(handler); },
+    dispatch(name, event = {}) { for (const handler of windowListeners[name] ?? []) handler(event); },
+    getSelection: () => ({ isCollapsed: true }), scrollBy() {} };
   const sandbox = {
     document, location,
     history: { state: null, replaceState(_state, _title, url) { location.pathname = url.split('?')[0]; location.search = url.slice(url.indexOf('?')); } },
-    window: { addEventListener() {}, getSelection: () => ({ isCollapsed: true }), scrollBy() {} },
+    window: windowStub,
     innerHeight: 800,
     EventSource: StubEventSource,
     ResizeObserver: StubResizeObserver,
@@ -143,9 +157,10 @@ function loadPage({ fetchImpl, storage = new Map() }) {
 ;globalThis.__page = {
   cacheMissNotice, usageStrip, usageView, pageView, entryView, delegationPanel, delegationCards,
   updateDelegations, replaceCards, show, updateLive, element,
+  renderRunStatus, setViewPanel, viewToggle, viewPanel, filters, rememberView, renderHeader,
 };`;
   vm.runInContext(page, context, { filename: 'session-detail-page.js' });
-  return { context, page: context.__page, nodesById, streams };
+  return { context, page: context.__page, nodesById, streams, document, location, window: windowStub, resizeObservers };
 }
 
 const flush = async () => { for (let round = 0; round < 12; round += 1) await new Promise(resolve => setImmediate(resolve)); };
@@ -418,3 +433,320 @@ test('the timeline page offers steering only for an unfinished agent of a runnin
     'a waiting agent still accepts steering for its next phase');
 });
 // @relation(RF-SWT-FLOOR-174, scope=range_end, role=Test)
+
+// ---- The persistent bottom toolbar ----
+
+/** A detail page for one summary/job/followup shape, with every read scripted. */
+function detailHarness(summary, job, followup = null, storage) {
+  const reads = [];
+  const harness = loadPage({
+    storage,
+    fetchImpl: async url => {
+      const target = new URL(url, 'http://noc.test');
+      if (target.pathname === `/api/pi-sessions/${key}`) {
+        reads.push(target);
+        return { ok: true, json: async () => childPage([entry(1)], { summary, job, followup }) };
+      }
+      throw new Error(`unexpected read of ${target.pathname}`);
+    },
+  });
+  return { ...harness, reads };
+}
+
+const runChip = harness => harness.nodesById.get('session-run-status').firstElementChild;
+const chipText = chip => chip.children.filter(child => child.className === 'detail-status-label')
+  .map(child => child.textContent).join('');
+const chipClasses = chip => chip.className.split(/\s+/);
+const form_submit = form => form.dispatch('submit', { preventDefault() {} });
+
+// @relation(RF-SWT-NOC-024, scope=range_start, role=Test)
+test('the toolbar run status names the run outcome, colour-coded, and pulses only while active', async () => {
+  const managedRun = status => ({ managed: { ...managed, status }, title: 'Run', cwd: '/tmp' });
+  const cases = [
+    [managedRun('running'), { status: 'running', cancelRequested: false }, 'is-live', 'Running'],
+    [managedRun('starting'), { status: 'starting', cancelRequested: false }, 'is-live', 'Starting'],
+    [managedRun('completed'), { status: 'completed', cancelRequested: false }, 'is-success', 'Completed'],
+    [managedRun('complete'), { status: 'complete', cancelRequested: false }, 'is-success', 'Completed'],
+    [managedRun('failed'), { status: 'failed', cancelRequested: false }, 'is-failure', 'Failed'],
+    [managedRun('blocked'), { status: 'blocked', cancelRequested: false }, 'is-failure', 'Blocked'],
+    [managedRun('cancelled'), { status: 'cancelled', cancelRequested: false }, 'is-cancelled', 'Cancelled'],
+    [managedRun('running'), { status: 'running', cancelRequested: true }, 'is-cancelled', 'Cancelling'],
+    [managedRun('starting'), { status: 'starting', cancelRequested: true }, 'is-cancelled', 'Cancelling'],
+    [{ title: 'Ordinary chat', cwd: '/tmp' }, null, 'is-muted', 'No run'],
+  ];
+  for (const [summary, job, outcome, label] of cases) {
+    const harness = detailHarness(summary, job);
+    await flush();
+    const chip = runChip(harness);
+    assert.ok(chip, `a status chip renders for ${JSON.stringify(job)}`);
+    const classes = chipClasses(chip);
+    assert.ok(classes.includes(`detail-status-chip`) && classes.includes(outcome),
+      `the ${JSON.stringify(job)} run is classed ${outcome}, got ${chip.className}`);
+    assert.equal(chipText(chip), label, `the ${JSON.stringify(job)} run is labelled ${label}`);
+    const dot = chip.children.find(child => child.className === 'detail-status-dot');
+    assert.ok(dot && dot.attributes['aria-hidden'] === 'true', 'the status dot is decorative');
+    const active = job != null && ['running', 'starting', 'waiting'].includes(job.status) && !job.cancelRequested;
+    assert.equal(classes.includes('is-pulsing'), active,
+      `only an active, non-cancelling run pulses (${JSON.stringify(job)})`);
+  }
+});
+
+test('the toolbar run status tracks the live run and stays quiet while unchanged', async () => {
+  const harness = detailHarness({ managed: { ...managed, status: 'running' }, title: 'Run' },
+    { status: 'running', cancelRequested: false });
+  await flush();
+  const first = runChip(harness);
+  // A settled run replaces the chip once.
+  harness.page.renderRunStatus({ managed: { ...managed, status: 'completed' } }, { status: 'completed', cancelRequested: false });
+  const settled = runChip(harness);
+  assert.notEqual(settled, first, 'the chip is replaced when the outcome changes');
+  assert.ok(chipClasses(settled).includes('is-success'));
+  assert.equal(chipText(settled), 'Completed');
+  // The same outcome again keeps the very same node: no aria-live chatter, no DOM churn.
+  harness.page.renderRunStatus({ managed: { ...managed, status: 'completed' } }, { status: 'completed', cancelRequested: false });
+  assert.equal(runChip(harness), settled, 'an unchanged status is not re-rendered');
+});
+
+test('the session header no longer repeats the run status the toolbar owns', async () => {
+  const running = detailHarness({ managed: { ...managed, status: 'running' }, title: 'Run', cwd: '/tmp' },
+    { status: 'running', cancelRequested: false });
+  await flush();
+  const header = running.nodesById.get('session-header');
+  assert.ok(walk(header).every(node => !(node.className ?? '').includes('text-capitalize')),
+    'the old status span is gone from the header metadata');
+  assert.doesNotMatch(text(header), /running/i, 'the header does not repeat the run status');
+  assert.equal(chipText(runChip(running)), 'Running', 'the toolbar renders the one status');
+  // The Cancelling case moved with it.
+  const cancelling = detailHarness({ managed: { ...managed, status: 'running' }, title: 'Run' },
+    { status: 'running', cancelRequested: true });
+  await flush();
+  assert.doesNotMatch(text(cancelling.nodesById.get('session-header')), /cancelling/i);
+  assert.equal(chipText(runChip(cancelling)), 'Cancelling');
+  // The header keeps the genuinely different information.
+  assert.match(text(header), /agent-002/, 'the agent id stays in the header');
+  assert.match(text(header), /Modified/, 'the modified time stays in the header');
+  assert.match(text(header), /Never read/, 'the read receipt stays in the header');
+  assert.match(text(header), /\/tmp/, 'the cwd stays in the header');
+});
+// @relation(RF-SWT-NOC-024, scope=range_end)
+
+// @relation(RF-SWT-NOC-025, scope=range_start, role=Test)
+test('the toolbar composer serves both session kinds with one message box and the original rules', async () => {
+  // Ordinary Pi session: the follow-up box is the composer.
+  const prompts = [];
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  const ordinary = loadPage({
+    fetchImpl: async (url, init) => {
+      const target = new URL(url, 'http://noc.test');
+      if (target.pathname === `/api/pi-sessions/${key}`) {
+        return { ok: true, json: async () => childPage([entry(1)], { summary: { title: 'Chat' }, job: null, followup: 'idle' }) };
+      }
+      assert.equal(target.pathname, `/api/pi-sessions/${key}/prompt`);
+      prompts.push({ headers: init.headers, body: JSON.parse(init.body) });
+      await held;
+      return { ok: true, status: 202, json: async () => ({ accepted: true }) };
+    },
+  });
+  await flush();
+  const followupForm = ordinary.nodesById.get('session-followup');
+  const steerForm = ordinary.nodesById.get('session-steer');
+  assert.equal(followupForm.hidden, false, 'an ordinary session gets the follow-up composer');
+  assert.equal(steerForm.hidden, true, 'an ordinary session gets no steering box: exactly one message box');
+  const prompt = ordinary.nodesById.get('followup-prompt');
+  const send = ordinary.nodesById.get('followup-send');
+  const statusLine = ordinary.nodesById.get('followup-status');
+  assert.equal(send.disabled, true, 'an empty prompt is not sendable');
+  prompt.value = 'Keep going.';
+  prompt.dispatch('input');
+  assert.equal(send.disabled, false);
+  form_submit(followupForm);
+  assert.equal(send.disabled, true, 'the button locks while the reply is in flight');
+  assert.equal(statusLine.textContent, 'Sending…');
+  release();
+  await flush();
+  assert.equal(prompts.length, 1);
+  assert.equal(prompts[0].headers['X-Refainery-Request'], 'submit', 'the original request-integrity header is kept');
+  assert.deepEqual(prompts[0].body, { prompt: 'Keep going.' });
+  assert.equal(prompt.value, '', 'an accepted prompt is cleared');
+  assert.equal(send.disabled, true, 'an emptied prompt is not sendable again');
+
+  // Managed session: the steering box is the composer, with the retry-safe flow.
+  const storage = new Map();
+  const attempts = [];
+  let lost = true;
+  const managedPage = loadPage({
+    storage,
+    fetchImpl: async (url, init) => {
+      const target = new URL(url, 'http://noc.test');
+      if (target.pathname === `/api/pi-sessions/${key}`) {
+        return { ok: true, json: async () => childPage([entry(1)],
+          { summary: { managed: { ...managed, status: 'running' }, title: 'Run' }, job: { status: 'running', cancelRequested: false } }) };
+      }
+      assert.equal(target.pathname, '/api/requests/request-1/agents/agent-002/steer');
+      attempts.push(JSON.parse(init.body));
+      if (lost) throw new Error('lost reply');
+      return { ok: true, status: 202, json: async () => ({ steeringAccepted: true }) };
+    },
+  });
+  await flush();
+  const steer = managedPage.nodesById.get('session-steer');
+  const steerPrompt = managedPage.nodesById.get('steer-instruction');
+  const steerSend = managedPage.nodesById.get('steer-send');
+  assert.equal(steer.hidden, false, 'a running managed agent offers steering in the toolbar');
+  assert.equal(managedPage.nodesById.get('session-followup').hidden, true,
+    'a managed session gets no follow-up box: exactly one message box');
+  assert.equal(steerSend.disabled, true, 'an empty instruction is not sendable');
+  steerPrompt.value = 'Prefer the durable store.';
+  steerPrompt.dispatch('input');
+  assert.equal(steerSend.disabled, false);
+  assert.equal(steerSend.textContent, 'Steer agent');
+  form_submit(steer);
+  await flush();
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0].operationId, 'steer-op-1');
+  assert.match(storage.get(`refainery.noc.steer.${key}`), /"operationId":"steer-op-1"/,
+    'the unconfirmed steer is saved for a retry');
+  assert.equal(steerSend.textContent, 'Retry steering', 'the label swaps for the retry');
+  lost = false;
+  form_submit(steer);
+  await flush();
+  assert.deepEqual(attempts[1], attempts[0], 'the retry replays the exact saved command');
+  assert.equal(storage.size, 0, 'an accepted steer leaves nothing pending');
+});
+// @relation(RF-SWT-NOC-025, scope=range_end)
+
+// @relation(RF-SWT-NOC-025, scope=range_start, role=Test)
+test('the view settings popover holds the relocated controls and still drives the filters', async () => {
+  const harness = detailHarness({ title: 'Chat', cwd: '/tmp' }, null);
+  await flush();
+  const toggle = harness.nodesById.get('session-view-toggle');
+  const panel = harness.nodesById.get('session-view-panel');
+  // The stub DOM carries no static HTML attributes; the markup test below owns
+  // the initial collapsed state (hidden + aria-expanded="false"), so only the
+  // transitions are checked here.
+  toggle.dispatch('click');
+  assert.equal(panel.hidden, false, 'the button opens the popover');
+  assert.equal(toggle.attributes['aria-expanded'], 'true');
+
+  // (The stub DOM has no HTML tree; the markup test below owns the fact that
+  // every relocated control sits inside the popover panel.)
+  const tier = harness.nodesById.get('session-tier');
+  const order = harness.nodesById.get('session-order');
+  const errors = harness.nodesById.get('session-errors');
+  const usage = harness.nodesById.get('session-usage');
+
+  // Toggling the controls updates the request filters and the URL exactly as before.
+  assert.deepEqual(Object.fromEntries(harness.page.filters()),
+    { tier: '2', order: 'asc', errors: '1' }, 'the default view filters');
+  tier.value = '4';
+  order.value = 'desc';
+  errors.checked = false;
+  usage.checked = true;
+  const before = harness.reads.length;
+  tier.dispatch('change');
+  order.dispatch('change');
+  errors.dispatch('change');
+  usage.dispatch('change');
+  await flush();
+  assert.ok(harness.reads.length > before, 'each control change re-reads the transcript');
+  const last = new URL(harness.reads.at(-1), 'http://noc.test').searchParams;
+  assert.deepEqual(Object.fromEntries(last), { tier: '4', order: 'desc', errors: '0', usage: '1' });
+  assert.match(harness.location.search, /\?tier=4&order=desc&errors=0&usage=1/,
+    'the URL remembers the chosen view');
+
+  // Escape closes the popover and returns focus to the button.
+  let focused = false;
+  toggle.focus = () => { focused = true; };
+  harness.document.dispatch('keydown', { key: 'Escape' });
+  assert.equal(panel.hidden, true, 'Escape closes the popover');
+  assert.equal(toggle.attributes['aria-expanded'], 'false');
+  assert.equal(focused, true, 'focus returns to the View button');
+
+  // A press outside the view cluster closes it; a press inside keeps it open.
+  // (The stub DOM has no HTML tree, so an inside press uses a node parented in the panel.)
+  const insideControl = makeNode('select');
+  panel.append(insideControl);
+  toggle.dispatch('click');
+  harness.document.dispatch('pointerdown', { target: makeNode('outside') });
+  assert.equal(panel.hidden, true, 'a click outside closes the popover');
+  toggle.dispatch('click');
+  harness.document.dispatch('pointerdown', { target: insideControl });
+  assert.equal(panel.hidden, false, 'interacting with the controls keeps the popover open');
+
+  // The exported helper closes with focus restored, too.
+  harness.page.setViewPanel(false, true);
+  assert.equal(panel.hidden, true);
+});
+// @relation(RF-SWT-NOC-025, scope=range_end)
+
+// @relation(RF-SWT-NOC-025, scope=range_start, role=Test)
+test('the toolbar measures itself into the reserved page height', async () => {
+  const harness = detailHarness({ title: 'Chat' }, null);
+  await flush();
+  const properties = harness.document.documentElement.style.properties;
+  assert.equal(properties.get('--session-toolbar-height'), '10px', 'the initial measure reserves the bar height');
+  // A resize (or any reflow the ResizeObserver reports) re-measures.
+  const toolbarNode = harness.nodesById.get('session-toolbar');
+  toolbarNode.getBoundingClientRect = () => ({ top: 0, bottom: 0, height: 55 });
+  harness.window.dispatch('resize');
+  assert.equal(properties.get('--session-toolbar-height'), '55px', 'a window resize re-measures the bar');
+  const observer = harness.resizeObservers.at(-1);
+  assert.ok(observer, 'the toolbar observes itself for height changes');
+  toolbarNode.getBoundingClientRect = () => ({ top: 0, bottom: 0, height: 72 });
+  observer.callback([{ target: toolbarNode }]);
+  assert.equal(properties.get('--session-toolbar-height'), '72px',
+    'the ResizeObserver keeps the reservation in step with a wrapped or taller bar');
+});
+// @relation(RF-SWT-NOC-025, scope=range_end)
+
+// @relation(RF-SWT-NOC-025, scope=range_start, role=Test)
+test('the toolbar markup is the single home of the moved controls', () => {
+  const html = source('session-detail.html');
+  const occurrences = pattern => (html.match(pattern) ?? []).length;
+  // Every relocated control appears exactly once in the page.
+  for (const id of ['session-tier', 'session-order', 'branch-tip', 'branch-control', 'session-errors',
+    'session-usage', 'tier-guide', 'session-followup', 'followup-prompt', 'followup-send', 'followup-status',
+    'session-steer', 'steer-instruction', 'steer-send', 'steer-status']) {
+    assert.equal(occurrences(new RegExp(`id="${id}"`, 'g')), 1, `#${id} occurs exactly once`);
+  }
+  // The composer limits and the collapsed popover state are markup facts.
+  assert.match(html, /id="followup-prompt"[^>]*maxlength="65536"/);
+  assert.match(html, /id="steer-instruction"[^>]*maxlength="4096"/);
+  assert.equal(occurrences(/class="transcript-controls"/g), 0, 'the old transcript-controls section is gone');
+  assert.equal(occurrences(/id="session-toolbar"/g), 1, 'the toolbar is one region');
+  // The popover is wired for assistive technology and starts collapsed.
+  assert.match(html, /id="session-view-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="session-view-panel"/);
+  assert.match(html, /id="session-view-panel"[^>]*aria-label="View settings"[^>]*hidden/);
+  // The composer forms and the view controls live inside the toolbar element,
+  // and every relocated view control lives inside the popover panel.
+  const toolbarEnd = html.lastIndexOf('</div>') + 6;
+  const toolbar = html.slice(html.indexOf('<div id="session-toolbar"'), toolbarEnd);
+  for (const marker of ['id="session-followup"', 'id="session-steer"', 'id="session-tier"', 'id="session-order"',
+    'id="branch-tip"', 'id="session-errors"', 'id="session-usage"', 'id="tier-guide"']) {
+    assert.ok(toolbar.includes(marker), `${marker} is inside the toolbar`);
+  }
+  // The view cluster is the toolbar's last cluster, so the panel runs to the
+  // toolbar's own closing tag. Both message boxes close before that cluster
+  // opens, which is what keeps them out of the popover slice below. (The slice
+  // ends on a tag rather than on a traceability marker so that this test file
+  // never spells marker syntax out loud for the StrictDoc scanner.)
+  const panelStart = html.indexOf('<div id="session-view-panel"');
+  assert.ok(html.lastIndexOf('</form>') < html.indexOf('<div class="detail-view">'),
+    'the composer forms close before the view cluster opens');
+  const panel = html.slice(panelStart, toolbarEnd);
+  for (const marker of ['id="session-tier"', 'id="session-order"', 'id="branch-tip"', 'id="branch-control"',
+    'id="session-errors"', 'id="session-usage"', 'id="tier-guide"']) {
+    assert.ok(panel.includes(marker), `${marker} is inside the view popover`);
+  }
+  // The composer forms sit in the toolbar but outside the view popover.
+  for (const marker of ['id="session-followup"', 'id="session-steer"']) {
+    assert.ok(!panel.includes(marker), `${marker} is not a view setting`);
+  }
+  // The page keeps the information the toolbar does not own.
+  for (const id of ['session-header', 'session-statistics', 'session-entries', 'session-live-entries',
+    'session-more', 'session-new', 'detail-mark-read', 'detail-refresh']) {
+    assert.ok(html.includes(`id="${id}"`), `#${id} stays on the page`);
+  }
+});
+// @relation(RF-SWT-NOC-025, scope=range_end)

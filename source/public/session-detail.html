@@ -84,67 +84,87 @@
           <div id="statistics-agent-rows" class="statistics-agent-rows"></div>
         </details>
       </section>
-      <!-- @relation(RF-SW-FLOOR-056, scope=range_start, role=Implementation) -->
-      <section class="transcript-controls" aria-label="Transcript filters">
-        <div class="transcript-filter-row">
-          <div class="transcript-field">
-            <label for="session-tier">Detail tier</label>
-            <select id="session-tier" class="form-select form-select-sm" aria-describedby="tier-guide">
-              <option value="1">1 · Goal &amp; reports</option>
-              <option value="2" selected>2 · Conversation</option>
-              <option value="3">3 · Activity</option>
-              <option value="4">4 · Thinking</option>
-            </select>
-          </div>
-          <div class="transcript-field">
-            <label for="session-order">Order</label>
-            <select id="session-order" class="form-select form-select-sm">
-              <option value="asc">Oldest first</option>
-              <option value="desc">Newest first</option>
-            </select>
-          </div>
-          <div id="branch-control" class="transcript-field transcript-branch" hidden>
-            <label for="branch-tip">Branch</label>
-            <select id="branch-tip" class="form-select form-select-sm"></select>
-          </div>
-          <div class="transcript-overrides">
-            <label for="session-errors"><input id="session-errors" type="checkbox" checked> Always show errors</label>
-            <label for="session-usage"><input id="session-usage" type="checkbox"> Always show usage</label>
-          </div>
-        </div>
-        <p id="tier-guide">Each tier includes the ones above it. Goal &amp; reports are for managed sessions only.</p>
-      </section>
-      <!-- @relation(RF-SW-FLOOR-056, scope=range_end) -->
       <p id="session-status" class="transcript-status" role="status">Loading session…</p>
       <div id="session-entries" class="transcript-timeline" aria-label="Transcript" role="region" aria-busy="true"></div>
       <!-- @relation(RF-SW-FLOOR-057, scope=line, role=Implementation) -->
       <button id="session-more" class="btn btn-sm btn-outline-secondary" type="button" hidden>Load more entries</button>
       <!-- @relation(RF-SW-FLOOR-058, scope=line, role=Implementation) -->
       <div id="session-live-entries" class="transcript-timeline" aria-label="Live entries after unloaded history" role="region" hidden></div>
-      <!-- @relation(RF-SW-FLOOR-052, scope=range_start, role=Implementation) -->
-      <form id="session-followup" class="transcript-followup" hidden>
-        <label for="followup-prompt" class="visually-hidden">Send a follow-up</label>
-        <div class="transcript-followup-input">
-          <textarea id="followup-prompt" class="form-control" rows="1" maxlength="65536" required></textarea>
-          <button id="followup-send" class="btn btn-submit" type="submit">Submit Reply</button>
-        </div>
-        <span id="followup-status" class="form-text" role="status"></span>
-      </form>
-      <!-- @relation(RF-SW-FLOOR-052, scope=range_end) -->
-      <!-- @relation(RF-SW-FLOOR-179, scope=range_start, role=Implementation) -->
-      <form id="session-steer" class="transcript-followup" hidden>
-        <label for="steer-instruction" class="form-label">Steer this agent</label>
-        <p class="form-text">The instruction reaches this agent only, at its next model turn or scheduled phase.</p>
-        <div class="transcript-followup-input">
-          <textarea id="steer-instruction" class="form-control" rows="2" maxlength="4096" required></textarea>
-          <button id="steer-send" class="btn btn-submit" type="submit">Steer agent</button>
-        </div>
-        <span id="steer-status" class="form-text" role="status"></span>
-      </form>
-      <!-- @relation(RF-SW-FLOOR-179, scope=range_end) -->
       <!-- @relation(RF-SW-FLOOR-059, scope=line, role=Implementation) -->
       <button id="session-new" class="btn btn-sm btn-primary transcript-new" type="button" hidden>New messages</button>
       <noscript><p>Enable JavaScript to browse Pi sessions.</p></noscript>
     </main>
+    <!-- @relation(RF-SW-NOC-022, scope=range_start, role=Implementation) -->
+    <div id="session-toolbar" class="detail-toolbar" role="region" aria-label="Session controls">
+      <!-- @relation(RF-SW-NOC-020, scope=range_start, role=Implementation) -->
+      <div class="detail-run">
+        <span id="session-run-status" class="detail-run-status" role="status">
+          <span class="detail-status-chip is-muted"><span class="detail-status-dot" aria-hidden="true"></span><span class="detail-status-label">Loading…</span></span>
+        </span>
+      </div>
+      <!-- @relation(RF-SW-NOC-020, scope=range_end) -->
+      <!-- @relation(RF-SW-NOC-021, scope=range_start, role=Implementation) -->
+      <div class="detail-composer">
+        <!-- @relation(RF-SW-FLOOR-052, scope=range_start, role=Implementation) -->
+        <form id="session-followup" class="transcript-followup" hidden>
+          <label for="followup-prompt" class="visually-hidden">Send a follow-up</label>
+          <div class="transcript-followup-input">
+            <textarea id="followup-prompt" class="form-control" rows="1" maxlength="65536" required></textarea>
+            <button id="followup-send" class="btn btn-submit" type="submit">Submit Reply</button>
+          </div>
+          <span id="followup-status" class="form-text" role="status"></span>
+        </form>
+        <!-- @relation(RF-SW-FLOOR-052, scope=range_end) -->
+        <!-- @relation(RF-SW-FLOOR-179, scope=range_start, role=Implementation) -->
+        <form id="session-steer" class="transcript-followup" hidden>
+          <label for="steer-instruction" class="form-label">Steer this agent</label>
+          <p class="form-text">The instruction reaches this agent only, at its next model turn or scheduled phase.</p>
+          <div class="transcript-followup-input">
+            <textarea id="steer-instruction" class="form-control" rows="2" maxlength="4096" required></textarea>
+            <button id="steer-send" class="btn btn-submit" type="submit">Steer agent</button>
+          </div>
+          <span id="steer-status" class="form-text" role="status"></span>
+        </form>
+        <!-- @relation(RF-SW-FLOOR-179, scope=range_end) -->
+      </div>
+      <!-- @relation(RF-SW-NOC-021, scope=range_end) -->
+      <div class="detail-view">
+        <button id="session-view-toggle" class="detail-view-toggle" type="button" aria-expanded="false" aria-controls="session-view-panel">View</button>
+        <div id="session-view-panel" class="detail-view-panel" role="group" aria-label="View settings" hidden>
+          <!-- @relation(RF-SW-FLOOR-056, scope=range_start, role=Implementation) -->
+          <div class="detail-view-body" role="group" aria-label="Transcript filters">
+            <div class="transcript-filter-row">
+              <div class="transcript-field">
+                <label for="session-tier">Detail tier</label>
+                <select id="session-tier" class="form-select form-select-sm" aria-describedby="tier-guide">
+                  <option value="1">1 · Goal &amp; reports</option>
+                  <option value="2" selected>2 · Conversation</option>
+                  <option value="3">3 · Activity</option>
+                  <option value="4">4 · Thinking</option>
+                </select>
+              </div>
+              <div class="transcript-field">
+                <label for="session-order">Order</label>
+                <select id="session-order" class="form-select form-select-sm">
+                  <option value="asc">Oldest first</option>
+                  <option value="desc">Newest first</option>
+                </select>
+              </div>
+              <div id="branch-control" class="transcript-field transcript-branch" hidden>
+                <label for="branch-tip">Branch</label>
+                <select id="branch-tip" class="form-select form-select-sm"></select>
+              </div>
+              <div class="transcript-overrides">
+                <label for="session-errors"><input id="session-errors" type="checkbox" checked> Always show errors</label>
+                <label for="session-usage"><input id="session-usage" type="checkbox"> Always show usage</label>
+              </div>
+            </div>
+            <p id="tier-guide">Each tier includes the ones above it. Goal &amp; reports are for managed sessions only.</p>
+          </div>
+          <!-- @relation(RF-SW-FLOOR-056, scope=range_end) -->
+        </div>
+      </div>
+    </div>
+    <!-- @relation(RF-SW-NOC-022, scope=range_end) -->
   </body>
 </html>
