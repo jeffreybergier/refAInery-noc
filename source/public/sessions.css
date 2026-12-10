@@ -25,14 +25,14 @@
 /* The page reserves the pinned toolbar's height so no list content hides behind
    it; sessions.js keeps --session-toolbar-height measured from the bar, and this
    static default keeps the page usable before or without that script. */
-:root { --session-toolbar-height: 8rem; }
+:root { --session-toolbar-height: 5.5rem; }
 /* The page's own block padding, not a Bootstrap utility: .py-4 would put an
    !important padding-bottom on <main> that outranks this reservation and lets the
    list scroll under the bar. The top keeps the 1.5rem .py-4 used to give. */
 #main { padding-top: 1.5rem; padding-bottom: calc(var(--session-toolbar-height) + 1.5rem); }
 .session-row { scroll-margin-bottom: calc(var(--session-toolbar-height) + .75rem); }
-/* Keep browse and intake on separate lanes. A compact panel floats above
-   both lanes; switching to inline layout changes no control's DOM position. */
+/* Search and sort flank the one composer. Popovers float above the bar and
+   switching intake layout changes no control's DOM position. */
 .page-toolbar {
   --toolbar-inset: clamp(.75rem, 2.5vw, 1.4rem);
   position: fixed; inset: auto 0 0 0; z-index: 1030;
@@ -42,9 +42,10 @@
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
 .page-toolbar-row, .page-toolbar-feedback { max-width: 80rem; margin-inline: auto; }
-.page-toolbar-row { display: flex; align-items: center; gap: .45rem; }
-.page-toolbar-browse { padding-bottom: .45rem; margin-bottom: .45rem; border-bottom: 1px solid #373432; }
-.page-toolbar-browse input[type="search"], .page-toolbar-input textarea.form-control { flex: 1; width: 0; min-width: 0; }
+.page-toolbar-row, .page-toolbar-browse, .page-toolbar-input { display: flex; align-items: center; gap: .4rem; }
+.page-toolbar-browse { flex: none; }
+.page-toolbar-input { flex: 1; min-width: 0; }
+.page-toolbar-input textarea.form-control { flex: 1; width: 0; min-width: 0; }
 /* Override the shared form's 180px minimum for the pinned goal composer. */
 .page-toolbar-input textarea.form-control { min-height: 2.3rem; resize: none; padding-block: .3rem; font-size: .87rem; }
 .page-toolbar-input > .btn-submit { flex: none; white-space: nowrap; font-size: .82rem; padding-inline: .65rem; }
@@ -55,7 +56,9 @@
   flex: none; padding: .38rem .58rem; border: 1px solid #565453; border-radius: .5rem;
   background: #202123; color: var(--bs-body-color); font-size: .8rem; font-weight: 600; cursor: pointer;
 }
-.page-toolbar-toggle:hover, .page-toolbar-toggle[aria-expanded="true"] { border-color: var(--furnace); color: var(--furnace); }
+.page-toolbar-toggle:hover, .page-toolbar-toggle[aria-expanded="true"], .page-toolbar-toggle[data-active="true"] { border-color: var(--furnace); color: var(--furnace); }
+.page-toolbar-icon { width: 2.1rem; height: 2.1rem; padding: 0; }
+.page-toolbar-icon svg { display: block; margin: auto; }
 .page-toolbar-toggle:focus-visible, .session-scopes button:focus-visible { outline: 2px solid var(--furnace); outline-offset: 2px; }
 .page-toolbar-panel {
   position: absolute; bottom: calc(100% + .35rem); inset-inline-end: var(--toolbar-inset); z-index: 1;
@@ -65,29 +68,32 @@
   overflow: auto; padding: .65rem .75rem;
   background: #1a1b1d; border: 1px solid #45413e; border-radius: .6rem; box-shadow: 0 .4rem 1.2rem #0009;
 }
-#filter-panel:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; font-size: .85rem; }
-#filter-panel > .session-scopes { flex-basis: 100%; }
-.session-sort { display: flex; align-items: center; gap: .35rem; min-width: 0; }
-.session-sort label, #filter-panel .form-check { white-space: nowrap; }
+#search-panel, #sort-panel { inset-inline-start: max(var(--toolbar-inset), calc((100% - 80rem) / 2)); inset-inline-end: auto; }
+#sort-panel:not([hidden]) { display: flex; align-items: center; gap: .35rem; font-size: .85rem; }
+.session-sort .form-select, .session-sort label { white-space: nowrap; }
 .page-toolbar-fields { display: flex; flex-wrap: wrap; gap: .45rem .65rem; align-items: end; min-width: 0; }
 .page-toolbar-field { display: grid; min-width: 0; flex: 1 1 6.25rem; gap: .15rem; }
 .page-toolbar-field label { font-size: .75rem; color: var(--bs-secondary-color); font-weight: 600; }
 .page-toolbar-field select { min-width: 0; background-color: #141517; font-size: .81rem; }
 .page-toolbar:not([data-layout="wide"]) #advanced-panel { position: static; width: auto; max-height: none; padding: .5rem 0 0; border: 0; box-shadow: none; }
-.page-toolbar[data-layout="wide"] :is(#filter-panel, #desk-panel) {
+.page-toolbar[data-layout="wide"] :is(#sort-panel, #desk-panel) {
   position: static; width: auto; max-height: none; padding: 0; overflow: visible; border: 0; background: none; box-shadow: none;
 }
-.page-toolbar[data-layout="wide"] #filter-panel { flex-wrap: nowrap; }
-.page-toolbar[data-layout="wide"] #filter-panel > .session-scopes { flex-basis: auto; flex-wrap: nowrap; }
 .page-toolbar[data-layout="wide"] #desk-panel { display: flex; align-items: end; gap: .45rem; flex: 0 1 28rem; min-width: 0; }
 .page-toolbar[data-layout="wide"] .page-toolbar-fields { flex: 1; flex-wrap: nowrap; }
 @media (max-width: 575.98px) {
   .desk-agents .desk-agent-row select { width: 7.5rem; }
+  .page-toolbar-row, .page-toolbar-browse, .page-toolbar-input { gap: .3rem; }
+  .page-toolbar-input > .btn-submit, #desk-toggle { padding-inline: .4rem; }
 }
 /* @relation(RF-SW-NOC-023, scope=range_end) */
 /* @relation(RF-SW-FLOOR-078, scope=range_start, role=Implementation) */
-.session-list-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .5rem; margin-bottom: .65rem; }
+.session-view-controls, .session-list-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .65rem; margin-bottom: .65rem; }
+.session-view-controls { padding-bottom: .55rem; border-bottom: 1px solid var(--bs-border-color); }
+.session-view-controls > .form-check { font-size: .875rem; }
 .session-list-summary > p { margin-inline-end: auto; }
+.session-search-chip:not([hidden]) { display: inline-flex; align-items: center; gap: .4rem; max-width: min(100%, 20rem); }
+.session-search-chip > #session-search-query { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-scopes { display: flex; flex-wrap: wrap; gap: .2rem; }
 .session-scopes button {
   background: transparent; color: var(--bs-secondary-color); border: 1px solid transparent;

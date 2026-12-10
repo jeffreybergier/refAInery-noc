@@ -1,5 +1,6 @@
 const list = byId('sessions'), listStatus = byId('list-status'), search = byId('session-search');
-const unreadOnly = byId('unread-only');
+const unreadOnly = byId('unread-only'), sort = byId('session-sort');
+const clearSearch = byId('clear-session-search'), searchQuery = byId('session-search-query');
 const refresh = byId('session-refresh'), markAll = byId('mark-all-read'), unavailable = byId('session-unavailable');
 let sessions = [], liveVersion = 0, connected = () => false;
 const items = new Map(), rows = new Map();
@@ -18,11 +19,13 @@ const scopeButtons = [...document.querySelectorAll('[data-scope]')];
 // One set of controls keeps its values and form ownership when its group
 // switches between inline and popover layout. Only one popover can be open.
 const toolbar = byId('desk-toolbar');
-const filterToggle = byId('filter-toggle'), filterPanel = byId('filter-panel');
+const searchToggle = byId('search-toggle'), searchPanel = byId('search-panel');
+const sortToggle = byId('sort-toggle'), sortPanel = byId('sort-panel');
 const deskToggle = byId('desk-toggle'), deskPanel = byId('desk-panel');
 const advancedToggle = byId('advanced-toggle'), advancedPanel = byId('advanced-panel');
 const popovers = {
-  filters: { toggle: filterToggle, panel: filterPanel },
+  search: { toggle: searchToggle, panel: searchPanel },
+  sort: { toggle: sortToggle, panel: sortPanel },
   intake: { toggle: deskToggle, panel: deskPanel },
   advanced: { toggle: advancedToggle, panel: advancedPanel },
 };
@@ -32,9 +35,10 @@ let toolbarPopup = null;
 function showToolbar() {
   const wide = wideToolbar.matches;
   toolbar.dataset.layout = wide ? 'wide' : 'compact';
-  filterToggle.hidden = deskToggle.hidden = wide;
+  sortToggle.hidden = deskToggle.hidden = wide;
   advancedToggle.hidden = !wide;
-  filterPanel.hidden = !wide && toolbarPopup !== 'filters';
+  searchPanel.hidden = toolbarPopup !== 'search';
+  sortPanel.hidden = !wide && toolbarPopup !== 'sort';
   deskPanel.hidden = !wide && toolbarPopup !== 'intake';
   advancedPanel.hidden = wide && toolbarPopup !== 'advanced';
   for (const [name, { toggle }] of Object.entries(popovers)) {
@@ -49,10 +53,17 @@ function setToolbarPopup(name, restoreFocus = false) {
   if (restoreFocus && previous) popovers[previous].toggle.focus();
 }
 for (const [name, { toggle }] of Object.entries(popovers)) {
-  toggle.addEventListener('click', () => setToolbarPopup(toolbarPopup === name ? null : name));
+  toggle.addEventListener('click', () => {
+    const opening = toolbarPopup !== name;
+    setToolbarPopup(opening ? name : null);
+    if (opening && name === 'search') search.focus();
+  });
 }
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && toolbarPopup) setToolbarPopup(null, true);
+  if (event.key === 'Escape' && toolbarPopup) {
+    event.preventDefault(); // A native search input would clear its value on Escape.
+    setToolbarPopup(null, true);
+  }
 });
 function closeToolbarPopupOutside({ target }) {
   if (!toolbarPopup) return;
@@ -62,19 +73,20 @@ function closeToolbarPopupOutside({ target }) {
 document.addEventListener('pointerdown', closeToolbarPopupOutside);
 document.addEventListener('focusin', closeToolbarPopupOutside);
 wideToolbar.addEventListener('change', () => {
+  if (toolbarPopup === 'search') return showToolbar();
   const focused = document.activeElement;
   if (wideToolbar.matches) {
     setToolbarPopup(advancedPanel.contains(focused) ? 'advanced' : null);
-    if (focused === filterToggle) search.focus();
+    if (focused === sortToggle) sort.focus();
     if (focused === deskToggle) byId('root').focus();
   } else {
-    setToolbarPopup(deskPanel.contains(focused) ? 'intake' : filterPanel.contains(focused) ? 'filters' : null);
+    setToolbarPopup(deskPanel.contains(focused) ? 'intake' : sortPanel.contains(focused) ? 'sort' : null);
     if (focused === advancedToggle) deskToggle.focus();
   }
 });
 
 // Reserve the measured height, including the safe-area inset, so the list can
-// scroll clear of both lanes. The popovers float above and do not add height.
+// scroll clear of the bar. The popovers float above and do not add height.
 const measureToolbar = () => {
   document.documentElement.style.setProperty('--session-toolbar-height', `${toolbar.getBoundingClientRect().height}px`);
 };
@@ -84,7 +96,7 @@ measureToolbar();
 // @relation(RF-SW-NOC-023, scope=range_end)
 
 let scope = 'managed';
-const sort = byId('session-sort'), submittedOption = byId('sort-submitted');
+const submittedOption = byId('sort-submitted');
 const sortsByScope = new Map();
 // `desk` remains a bookmark for the intake settings, not a separate view.
 const tabPattern = /^(desk|managed|pi|all)$/;
@@ -95,19 +107,21 @@ if (tabPattern.test(tabParam ?? '')) {
   const saved = localStorage.getItem('refainery-session-scope');
   if (scopeButtons.some(button => button.dataset.scope === saved)) scope = saved;
 } catch { /* A private browsing context can deny storage. */ }
-function updateFilterCount() {
-  // Search is always visible. Count the scope and unread filters hidden in compact mode.
-  const count = Number(scope !== 'managed') + Number(unreadOnly.checked);
-  filterToggle.textContent = count ? `Filter & sort · ${count}` : 'Filter & sort';
-  filterToggle.setAttribute('aria-label', count ? `Filter & sort, ${count} active ${count === 1 ? 'filter' : 'filters'}` : 'Filter & sort');
+function updateSearchChip() {
+  const query = search.value.trim();
+  clearSearch.hidden = !query;
+  searchQuery.textContent = query ? `Search: ${query}` : '';
+  clearSearch.setAttribute('aria-label', `Clear search: ${query}`);
+  clearSearch.title = searchQuery.textContent;
+  searchToggle.dataset.active = String(!!query);
 }
 function showScope() {
   for (const button of scopeButtons) button.setAttribute('aria-pressed', String(button.dataset.scope === scope));
   submittedOption.hidden = submittedOption.disabled = scope !== 'managed';
   sort.value = sortsByScope.get(scope) ?? (scope === 'managed' ? 'submitted' : 'updated');
-  updateFilterCount();
 }
 showScope();
+updateSearchChip();
 setToolbarPopup(tabParam === 'desk' ? (wideToolbar.matches ? 'advanced' : 'intake') : null);
 const rememberTab = tab => {
   const url = new URL(location.href);
@@ -178,7 +192,7 @@ function renderList() {
   if (focusKey && document.activeElement !== focused) {
     const row = list.querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
     const control = focused.dataset.action && row?.querySelector(`[data-action="${focused.dataset.action}"]:enabled`);
-    (control || row?.querySelector('a') || search).focus({ preventScroll: true });
+    (control || row?.querySelector('a') || (searchPanel.hidden ? searchToggle : search)).focus({ preventScroll: true });
   }
 }
 
@@ -238,11 +252,20 @@ async function markEverythingRead() {
 
 // @relation(RF-SW-FLOOR-063, scope=range_end)
 // @relation(RF-SW-FLOOR-061, scope=range_start, role=Implementation)
-search.addEventListener('input', renderList);
-unreadOnly.addEventListener('change', () => {
-  updateFilterCount();
+function applySearch() {
+  updateSearchChip();
   renderList();
+}
+search.addEventListener('input', applySearch);
+search.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.isComposing) setToolbarPopup(null, true);
 });
+clearSearch.addEventListener('click', () => {
+  search.value = '';
+  applySearch();
+  scopeButtons.find(button => button.dataset.scope === scope)?.focus({ preventScroll: true });
+});
+unreadOnly.addEventListener('change', renderList);
 sort.addEventListener('change', () => {
   sortsByScope.set(scope, sort.value);
   renderList();

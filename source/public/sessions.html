@@ -38,9 +38,20 @@
       <h1 class="display-6 fw-semibold">Sessions</h1>
       <p id="session-unavailable" class="alert alert-warning" role="status" hidden></p>
       <p class="text-body-secondary mb-3">Track goals and outcomes, or browse saved Pi conversations.</p>
+      <div class="session-view-controls">
+        <div class="session-scopes" role="group" aria-label="Session view">
+          <button type="button" data-scope="managed" aria-pressed="true">Managed runs</button>
+          <button type="button" data-scope="pi" aria-pressed="false">Pi sessions</button>
+          <button type="button" data-scope="all" aria-pressed="false">All</button>
+        </div>
+        <label class="form-check mb-0"><input id="unread-only" class="form-check-input" type="checkbox"> Unread only</label>
+      </div>
       <section id="session-panel" aria-label="Session list">
         <div class="session-list-summary">
           <p id="list-status" class="text-body-secondary small mb-0" role="status">Loading sessions…</p>
+          <button id="clear-session-search" class="btn btn-sm btn-outline-secondary session-search-chip" type="button" hidden>
+            <span id="session-search-query"></span><span aria-hidden="true">×</span>
+          </button>
           <button id="session-refresh" class="btn btn-sm btn-outline-secondary" type="button">Refresh</button>
           <button id="mark-all-read" class="btn btn-sm btn-outline-secondary" type="button" title="Applies to all views, including filtered sessions" hidden>Mark all views read</button>
         </div>
@@ -50,18 +61,19 @@
     <!-- @relation(RF-SW-FLOOR-061, scope=range_end) -->
     <!-- @relation(RF-SW-NOC-023, scope=range_start, role=Implementation) -->
     <div id="desk-toolbar" class="page-toolbar" role="region" aria-label="Sessions toolbar">
-      <div class="page-toolbar-row page-toolbar-browse" role="group" aria-label="Browse sessions">
-        <label class="visually-hidden" for="session-search">Search sessions</label>
-        <input id="session-search" class="form-control form-control-sm" type="search" placeholder="Search sessions…">
-        <button id="filter-toggle" class="page-toolbar-toggle" type="button" aria-expanded="false" aria-controls="filter-panel">Filter &amp; sort</button>
-        <div id="filter-panel" class="page-toolbar-panel" role="group" aria-label="Filter and sort sessions" hidden>
-          <div class="session-scopes" role="group" aria-label="Session view">
-            <button type="button" data-scope="managed" aria-pressed="true">Managed runs</button>
-            <button type="button" data-scope="pi" aria-pressed="false">Pi sessions</button>
-            <button type="button" data-scope="all" aria-pressed="false">All</button>
+      <div class="page-toolbar-row">
+        <div class="page-toolbar-browse" role="group" aria-label="Search and sort sessions">
+          <button id="search-toggle" class="page-toolbar-toggle page-toolbar-icon" type="button" aria-label="Search sessions" title="Search sessions" aria-expanded="false" aria-controls="search-panel">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="M10 10l3.5 3.5"/></svg>
+          </button>
+          <div id="search-panel" class="page-toolbar-panel" role="search" aria-label="Sessions" hidden>
+            <label class="visually-hidden" for="session-search">Search sessions</label>
+            <input id="session-search" class="form-control form-control-sm" type="search" placeholder="Search sessions…">
           </div>
-          <label class="form-check mb-0"><input id="unread-only" class="form-check-input" type="checkbox"> Unread only</label>
-          <div class="session-sort">
+          <button id="sort-toggle" class="page-toolbar-toggle page-toolbar-icon" type="button" aria-label="Sort sessions" title="Sort sessions" aria-expanded="false" aria-controls="sort-panel">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7M3 7h5M3 11h3m6-7v9m-2-2 2 2 2-2"/></svg>
+          </button>
+          <div id="sort-panel" class="page-toolbar-panel session-sort" role="group" aria-label="Sort sessions" hidden>
             <label for="session-sort">Sort</label>
             <select id="session-sort" class="form-select form-select-sm">
               <option id="sort-submitted" value="submitted">Submitted (newest)</option>
@@ -70,9 +82,7 @@
             </select>
           </div>
         </div>
-      </div>
-      <form id="intake" method="post" aria-label="Goal composer">
-        <div class="page-toolbar-row page-toolbar-input">
+        <form id="intake" method="post" class="page-toolbar-input" aria-label="Goal composer">
           <label for="goal" class="visually-hidden">Goal</label>
           <textarea id="goal" name="goal" class="form-control" rows="2" maxlength="65536" required
             placeholder="Describe a goal for FLOOR…"></textarea>
@@ -117,12 +127,12 @@
             </div>
           </div>
           <button class="btn btn-submit" type="submit" disabled>Submit goal</button>
-        </div>
-        <div class="page-toolbar-feedback">
-          <span id="desk-health" class="page-toolbar-note" role="status">Checking FLOOR…</span>
-          <p id="receipt" class="page-toolbar-note" role="status"></p>
-        </div>
-      </form>
+        </form>
+      </div>
+      <div class="page-toolbar-feedback">
+        <span id="desk-health" class="page-toolbar-note" role="status">Checking FLOOR…</span>
+        <p id="receipt" class="page-toolbar-note" role="status"></p>
+      </div>
     </div>
     <!-- @relation(RF-SW-NOC-023, scope=range_end) -->
     <dialog id="config-dialog" class="bg-body text-body border rounded p-4" aria-labelledby="config-title">

@@ -171,7 +171,7 @@ function sessionsHarness(options = {}) {
     // The toolbar measures itself into this custom property to reserve page space.
     documentElement: { style: { properties: new Map(),
       setProperty(name, value) { this.properties.set(name, String(value)); } } },
-    dispatch(name, event = {}) { for (const handler of documentListeners[name] ?? []) handler({ target: null, ...event }); },
+    dispatch(name, event = {}) { for (const handler of documentListeners[name] ?? []) handler({ target: null, preventDefault() {}, ...event }); },
   };
   const scopeButtons = ['managed', 'pi', 'all'].map(name => {
     const button = makeNode('button');
@@ -344,10 +344,13 @@ test('the toolbar switches between inline controls and independent compact panel
   const harness = sessionsHarness({ wide: true });
   await flush();
   const get = id => harness.nodesById.get(id);
-  const filters = get('filter-panel'), intakeOptions = get('desk-panel'), advanced = get('advanced-panel');
-  assert.equal(filters.hidden, false);
+  const searchPanel = get('search-panel'), sortPanel = get('sort-panel');
+  const intakeOptions = get('desk-panel'), advanced = get('advanced-panel');
+  assert.equal(searchPanel.hidden, true);
+  assert.equal(sortPanel.hidden, false);
+  assert.equal(get('sort-toggle').hidden, true);
   assert.equal(intakeOptions.hidden, false);
-  assert.equal(get('filter-toggle').hidden, true);
+  assert.equal(get('search-toggle').hidden, false);
   assert.equal(get('desk-toggle').hidden, true);
   assert.equal(advanced.hidden, true);
   get('advanced-toggle').dispatch('click');
@@ -356,7 +359,9 @@ test('the toolbar switches between inline controls and independent compact panel
   assert.equal(advanced.hidden, true);
   assert.equal(intakeOptions.hidden, false, 'Escape leaves desktop intake settings inline');
 
+  get('search-toggle').dispatch('click');
   get('session-search').value = 'draft filter';
+  get('session-search').dispatch('input');
   get('unread-only').checked = true;
   get('unread-only').dispatch('change');
   get('session-sort').value = 'updated';
@@ -364,15 +369,16 @@ test('the toolbar switches between inline controls and independent compact panel
   harness.intake.elements.goal.value = 'unsent goal';
   harness.intake.elements.priority.value = 'background';
   harness.wideToolbar.resize(false);
-  assert.equal(filters.hidden, true);
+  assert.equal(searchPanel.hidden, false, 'resizing preserves the open search');
   assert.equal(intakeOptions.hidden, true);
-  assert.match(get('filter-toggle').textContent, /· 1$/);
-  get('filter-toggle').dispatch('click');
-  assert.equal(filters.hidden, false);
-  assert.equal(get('filter-toggle').attributes['aria-expanded'], 'true');
+  assert.equal(sortPanel.hidden, true);
+  assert.equal(get('search-toggle').attributes['aria-expanded'], 'true');
+  get('sort-toggle').dispatch('click');
+  assert.equal(sortPanel.hidden, false);
+  assert.equal(searchPanel.hidden, true, 'only one toolbar panel can be open');
+  assert.equal(get('search-toggle').attributes['aria-expanded'], 'false');
   get('desk-toggle').dispatch('click');
-  assert.equal(filters.hidden, true, 'only one compact panel can be open');
-  assert.equal(get('filter-toggle').attributes['aria-expanded'], 'false');
+  assert.equal(sortPanel.hidden, true);
   assert.equal(intakeOptions.hidden, false);
   assert.equal(advanced.hidden, false, 'thinking levels live directly inside compact intake');
   let focused = false;
@@ -382,13 +388,42 @@ test('the toolbar switches between inline controls and independent compact panel
   assert.equal(focused, true);
 
   harness.wideToolbar.resize(true);
-  assert.equal(filters.hidden, false);
+  assert.equal(searchPanel.hidden, true);
   assert.equal(intakeOptions.hidden, false);
   assert.equal(get('session-search').value, 'draft filter');
   assert.equal(get('unread-only').checked, true);
   assert.equal(get('session-sort').value, 'updated');
   assert.equal(harness.intake.elements.goal.value, 'unsent goal');
   assert.equal(harness.intake.elements.priority.value, 'background');
+});
+
+test('search focuses its field, keeps a closed query active, and clears it from the list summary', async () => {
+  const harness = sessionsHarness({ sessions: [runItem()], requests: [] });
+  await flush();
+  const get = id => harness.nodesById.get(id);
+  const search = get('session-search'), toggle = get('search-toggle');
+  const panel = get('search-panel'), chip = get('clear-session-search');
+  assert.equal(panel.hidden, true);
+  assert.equal(chip.hidden, true);
+  let focused = false;
+  search.focus = () => { focused = true; };
+  toggle.dispatch('click');
+  assert.equal(focused, true);
+  assert.equal(panel.hidden, false);
+  search.value = 'non-matching phrase';
+  search.dispatch('input');
+  assert.equal(harness.rows().length, 0);
+  let prevented = false;
+  harness.document.dispatch('keydown', { key: 'Escape', preventDefault() { prevented = true; } });
+  assert.equal(prevented, true, 'Escape closes the panel rather than clearing a native search input');
+  assert.equal(panel.hidden, true);
+  assert.equal(search.value, 'non-matching phrase');
+  assert.equal(chip.hidden, false);
+  assert.match(get('session-search-query').textContent, /non-matching phrase/);
+  chip.dispatch('click');
+  assert.equal(search.value, '');
+  assert.equal(chip.hidden, true);
+  assert.equal(harness.rows().length, 1);
 });
 
 test('the toolbar measures itself into the reserved page height', async () => {
@@ -415,7 +450,8 @@ test('the toolbar markup is the single home of the relocated intake', () => {
   // Every relocated control appears exactly once in the page.
   for (const id of ['intake', 'goal', 'root', 'priority', 'time-bound', 'agent-levels', 'agent-level-rows',
     'receipt', 'request-state', 'steering-state', 'desk-toolbar', 'desk-toggle', 'desk-panel', 'advanced-toggle',
-    'advanced-panel', 'session-search', 'unread-only', 'session-sort', 'filter-toggle', 'filter-panel']) {
+    'advanced-panel', 'session-search', 'unread-only', 'session-sort', 'search-toggle', 'search-panel', 'sort-toggle',
+    'sort-panel', 'clear-session-search']) {
     assert.equal(occurrences(new RegExp(`id="${id}"`, 'g')), 1, `#${id} occurs exactly once`);
   }
   // The retired surfaces occur zero times.
@@ -427,13 +463,13 @@ test('the toolbar markup is the single home of the relocated intake', () => {
   assert.match(html, /id="goal"[^>]*maxlength="65536"/);
   assert.match(html, /id="desk-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="desk-panel"/);
   assert.match(html, /id="desk-panel"[^>]*aria-label="Goal intake"[^>]*hidden/);
-  assert.match(html, /id="filter-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="filter-panel"/);
+  assert.match(html, /id="search-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="search-panel"/);
+  assert.match(html, /id="sort-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="sort-panel"/);
   assert.match(html, /id="advanced-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="advanced-panel"/);
   assert.match(html, /id="desk-toolbar"[^>]*class="page-toolbar"[^>]*role="region"[^>]*aria-label="Sessions toolbar"/);
   // The bar is pinned outside the scrolling main.
   assert.ok(html.indexOf('<div id="desk-toolbar"') > html.indexOf('</main>'), 'the toolbar is outside main');
-  // Both lanes live in the toolbar, but search and the composer stay available
-  // outside the settings panels. The settings do not have duplicate controls.
+  // The toolbar has one composer and a separate search popover.
   const toolbarEnd = html.indexOf('<dialog id="config-dialog"');
   const toolbar = html.slice(html.indexOf('<div id="desk-toolbar"'), toolbarEnd);
   const panel = toolbar.slice(toolbar.indexOf('<div id="desk-panel"'), toolbar.indexOf('type="submit"'));
@@ -446,11 +482,10 @@ test('the toolbar markup is the single home of the relocated intake', () => {
     assert.ok(toolbar.includes(marker), `${marker} is inside the toolbar`);
     assert.ok(!panel.includes(marker), `${marker} is the composer, not an intake setting`);
   }
-  for (const id of ['session-search', 'unread-only', 'session-sort']) {
-    assert.ok(toolbar.includes(`id="${id}"`), `#${id} is inside the browse lane`);
-  }
-  // Bulk-read and refresh are list actions, not filtering options.
-  for (const id of ['session-panel', 'mark-all-read', 'session-refresh', 'list-status', 'sessions']) {
+  assert.match(toolbar, /id="search-panel"[^>]*>[\s\S]*id="session-search"[\s\S]*<\/div>/);
+  assert.ok(toolbar.includes('id="session-sort"'), 'sort stays in the toolbar');
+  assert.doesNotMatch(toolbar, /data-scope=/, 'the view selector sits above the list');
+  for (const id of ['session-panel', 'unread-only', 'mark-all-read', 'session-refresh', 'list-status', 'sessions']) {
     assert.ok(html.slice(0, html.indexOf('</main>')).includes(`id="${id}"`), `#${id} stays above the toolbar`);
   }
 });
