@@ -121,6 +121,10 @@ const agentLabel = item => item.managed.agentId === rootAgentId ? 'Orchestrator'
 // Managed sessions sharing a run form one unit: the orchestrator card owns the spawned
 // transcripts as visual children. Children whose orchestrator row is absent stay flat.
 const expandedRuns = new Set();
+// @relation(RF-SW-NOC-026, scope=line, role=Implementation)
+// Subagents start collapsed behind the run's count drawer; the drawer is per-run
+// page state, not server state, and requests nothing when toggled.
+const expandedSubagents = new Set();
 
 function runUnits(items) {
   const flat = item => ({ id: `session:${item.key}`, item, children: [], modified: item.modified });

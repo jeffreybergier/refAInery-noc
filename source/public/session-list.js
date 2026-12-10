@@ -211,9 +211,19 @@ function sessionRow(item, { headingLevel, id, open, hasDetail } = {}, markSessio
     if (item.digest) layout.append(digestNode(item));
     row.append(layout);
   } else if (child) {
-    if (item.managed.report) row.append(previewLine('Final report', item.managed.report));
-    else if (item.lastAnswer) row.append(previewLine('Latest update', item.lastAnswer));
-    if (item.digest) row.append(digestNode(item));
+    // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
+    // Subagent cards share the run card layout: heading as a card, the final
+    // report (or the agent's own latest update), and the same activity digest.
+    const layout = element('div', null, 'session-brief');
+    const story = element('div', null, 'session-story');
+    const goal = element('div', null, 'session-brief-card session-goal');
+    goal.append(element('p', item.managed.kind || agentLabel(item), 'session-kicker'), heading);
+    story.append(goal);
+    if (item.managed.report) story.append(briefCard('outcome', 'Final report', item.managed.report));
+    else if (item.lastAnswer) story.append(briefCard('update', 'Latest update', item.lastAnswer));
+    layout.append(story);
+    if (item.digest) layout.append(digestNode(item));
+    row.append(layout);
   } else {
     if (item.promptPreview && headingText !== item.promptPreview) row.append(previewLine('Prompt', item.promptPreview));
     if (item.answerPreview) row.append(previewLine('Latest answer', item.answerPreview));
@@ -307,13 +317,39 @@ function sessionRow(item, { headingLevel, id, open, hasDetail } = {}, markSessio
 function createSessionUnit() {
   const node = element('div', null, 'session-run');
   const main = element('div', null, 'session-run-main');
+  // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
+  // The subagent drawer: one pull tab under the run card naming the count, with
+  // an arrow that flips when the transcripts open. Collapsed by default.
+  const drawer = element('button', null, 'btn btn-sm btn-outline-secondary session-subagent-drawer');
+  drawer.type = 'button';
+  drawer.dataset.action = 'children';
+  const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  arrow.setAttribute('viewBox', '0 0 16 16');
+  arrow.setAttribute('width', '12');
+  arrow.setAttribute('height', '12');
+  arrow.setAttribute('aria-hidden', 'true');
+  arrow.setAttribute('class', 'session-drawer-arrow');
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  path.setAttribute('d', 'M1.6 5.2 8 11.6l6.4-6.4');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '2');
+  path.setAttribute('stroke-linecap', 'round');
+  arrow.append(path);
+  const label = element('span', '', 'session-drawer-label');
+  drawer.append(label, arrow);
   const team = element('div', null, 'session-children');
   team.setAttribute('role', 'group');
   team.setAttribute('aria-label', 'Spawned agent transcripts');
-  const label = element('div', null, 'session-team-label');
-  team.append(label);
-  node.append(main, team);
-  return { node, main, team, label, children: new Map() };
+  team.hidden = true;
+  drawer.addEventListener('click', () => {
+    expandedSubagents.has(drawer.dataset.run)
+      ? expandedSubagents.delete(drawer.dataset.run)
+      : expandedSubagents.add(drawer.dataset.run);
+    renderList();
+  });
+  node.append(main, drawer, team);
+  return { node, main, drawer, label, team, children: new Map() };
 }
 
 function updateSessionUnit(state, unit, signature, markSession) {
@@ -324,11 +360,19 @@ function updateSessionUnit(state, unit, signature, markSession) {
     const detail = unit.open && runDetailNode(unit.item, runRequestRow(unit.item));
     state.main.replaceChildren(...(detail ? [card, detail] : [card]));
   }
-  state.team.hidden = !unit.children.length;
-  if (state.team.hidden && !state.children.size) return;
+  // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
+  const open = expandedSubagents.has(unit.id);
+  state.drawer.hidden = !unit.children.length;
+  state.drawer.dataset.run = unit.id;
   const progress = runProgress(unit.item.managed?.run);
-  const label = progress ? `Subagents · ${progress}` : `Subagents · ${unit.children.length}`;
+  const label = progress
+    ? `${unit.children.length} ${unit.children.length === 1 ? 'subagent' : 'subagents'} · ${progress}`
+    : `${unit.children.length} ${unit.children.length === 1 ? 'subagent' : 'subagents'}`;
   if (state.label.textContent !== label) state.label.textContent = label;
+  state.drawer.setAttribute('aria-expanded', String(open));
+  state.drawer.setAttribute('aria-label', `${open ? 'Hide' : 'Show'} ${label}`);
+  state.team.hidden = !unit.children.length || !open;
+  if (state.team.hidden && !state.children.size) return;
   const present = new Set(unit.children.map(child => child.key));
   for (const [key, row] of state.children) if (!present.has(key)) {
     row.node.remove();
@@ -336,7 +380,7 @@ function updateSessionUnit(state, unit, signature, markSession) {
   }
   // applySessions preserves item identity on no-op stream updates. Reconcile
   // child cards separately so one agent's write doesn't rebuild its siblings.
-  let next = state.label.nextElementSibling;
+  let next = state.team.firstElementChild;
   for (const child of unit.children) {
     let row = state.children.get(child.key);
     if (row?.item !== child) {

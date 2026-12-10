@@ -881,11 +881,13 @@ test('spawned rows stay visible through a search, and an unchanged joined row ke
     job: { status: 'running', cancelRequested: false, rootAgent: 'agent-001' } };
   const harness = sessionsHarness({ sessions: [runItem(), childItem], requests: [requestRow()] });
   await flush();
-  // The spawned row is visible without any disclosure; a search that matches
-  // it leaves it visible and forces no ledger open, because there is no
-  // transcript left to reveal.
+  // The drawer opens its transcripts without forcing the ledger open, because
+  // there is no ledger content left to reveal beyond the toggle.
+  assert.equal(harness.rows().some(row => row.dataset.key === 'b'.repeat(64)), false);
+  harness.rowButtons('children')[0].dispatch('click');
+  await flush();
   const spawned = harness.rows().find(row => row.dataset.key === 'b'.repeat(64));
-  assert.ok(spawned, 'the spawned row renders under its parent without opening anything');
+  assert.ok(spawned, 'the drawer reveals the spawned row');
   harness.nodesById.get('session-search').value = 'transcripts';
   harness.page.renderList();
   assert.ok(harness.rows().some(row => row.dataset.key === 'b'.repeat(64)),
@@ -1013,11 +1015,14 @@ test('a managed row carries its latest update, digest chips and lifetime sparkli
   assert.ok(!walk(empty).some(node => node.tagName === 'svg'), 'no chart is drawn without plotted activity');
 });
 
-test('all spawned agents stay visible and refresh independently without Mark read buttons', async () => {
+test('subagents stay behind a count drawer and share the run card layout', async () => {
+  const digest = { responses: 4, toolCalls: 2, toolErrors: 0,
+    firstActivity: '2026-11-29T10:00:00.000Z', lastActivity: '2026-11-29T10:10:00.000Z',
+    spark: { widthMs: 150_000, responses: [2, 1, 1, 0], toolCalls: [1, 0, 1, 0] } };
   const parent = runItem({ unread: true });
-  const child = (seed, status, lastAnswer) => ({ key: String(seed).repeat(64), title: `Child ${seed}`,
-    modified: 1_700_000_000_000, unread: true, managed: { agentId: `agent-00${seed}`, sessionId: `session-${String(seed).repeat(64)}`,
-      runId: 'run-1', requestId: 'request-1', depth: 1, status, kind: 'coder' },
+  const child = (seed, status, lastAnswer, report = 'Reported green.') => ({ key: String(seed).repeat(64), title: `Child ${seed}`,
+    modified: 1_700_000_000_000, unread: true, digest, managed: { agentId: `agent-00${seed}`, sessionId: `session-${String(seed).repeat(64)}`,
+      runId: 'run-1', requestId: 'request-1', depth: 1, status, kind: 'coder', ...(report || '' ? { report } : {}) },
     job: { status, cancelRequested: false, rootAgent: 'agent-001' },
     ...(lastAnswer ? { lastAnswer } : {}) });
   const harness = sessionsHarness({ sessions: [parent,
@@ -1025,22 +1030,50 @@ test('all spawned agents stay visible and refresh independently without Mark rea
     child(5, 'failed'), child(6, 'complete') ], requests: [] });
   await flush();
   const spawned = () => harness.rows().filter(row => row.className?.includes('session-row--child'));
-  assert.equal(spawned().length, 5, 'all five subagents stay visible');
-  assert.equal(harness.rowButtons('children').length, 0);
+  // Collapsed by default behind the pull tab, which names the count and the arrow.
+  assert.equal(spawned().length, 0, 'subagents start collapsed');
+  const drawer = harness.rowButtons('children')[0];
+  assert.ok(drawer, 'the run carries a subagent drawer');
+  assert.match(text(drawer), /5 subagents/);
+  assert.equal(drawer.attributes['aria-expanded'], 'false');
+  assert.ok(walk(drawer).some(node => node.tagName === 'svg'), 'the drawer shows a down arrow');
+  assert.equal(harness.rowButtons('read').length, 1, 'while collapsed, only the unread root row carries a read control');
+  drawer.dispatch('click');
+  await flush();
+  const open = harness.rowButtons('children')[0];
+  assert.equal(open.attributes['aria-expanded'], 'true');
+  assert.equal(spawned().length, 5, 'the drawer opens every subagent at once');
+  assert.equal(harness.rowButtons('children').length, 1);
   assert.equal(harness.rowButtons('read').length, 1, 'only the root exposes Mark read');
   assert.equal(harness.nodesById.get('mark-all-read').hidden, false);
   assert.ok(spawned().every(row => walk(row).some(node => node.title === 'Unread')));
-  // A spawned row carries its own state on the rail and its latest statement.
+  // A subagent card shares the run card layout: its heading, a report card and
+  // the same activity digest as the parent.
+  const panel = (row, className) => walk(row).find(node => node.className?.split(' ').includes(className));
   const running = spawned().find(row => row.dataset.key === '3'.repeat(64));
   assert.match(running.className, /session-rail-running session-rail-live/, 'a running subagent pulses its rail');
+  assert.ok(panel(running, 'session-brief') && panel(running, 'session-story'), 'the subagent uses the run brief layout');
   const finished = spawned().find(row => row.dataset.key === '2'.repeat(64));
-  assert.match(text(finished), /Fixed the flaky test\./);
+  assert.match(text(panel(finished, 'session-outcome')), /Final report.*Reported green\./);
+  assert.ok(panel(finished, 'session-digest'), 'the subagent carries its own activity digest');
+  assert.equal(panel(finished, 'session-update'), undefined, 'a saved report wins over the latest update');
+  assert.match(text(running), /Child 3/);
   const parentNode = harness.rows()[0];
   const fetchesBefore = harness.state.fetches.length;
-  harness.streams[0].emit('sessions', { upserts: [child(3, 'complete', 'Verified the change.')], removals: [] });
+  // An empty report stands in for "no report": the upsert's own lastAnswer then leads.
+  harness.streams[0].emit('sessions', { upserts: [child(3, 'complete', 'Verified the change.', '')], removals: [] });
   assert.equal(harness.rows()[0], parentNode, 'a child-only patch preserves the parent card');
+  assert.equal(harness.rowButtons('children')[0], open, 'the drawer node survives a child update');
   assert.equal(spawned().find(row => row.dataset.key === finished.dataset.key), finished, 'an unchanged sibling keeps its node');
   assert.match(text(spawned().find(row => row.dataset.key === running.dataset.key)), /Verified the change\./);
   assert.equal(harness.state.fetches.length, fetchesBefore, 'no row-level fetch for the child update');
+  open.dispatch('click');
+  await flush();
+  const closed = harness.rowButtons('children')[0];
+  assert.equal(closed.attributes['aria-expanded'], 'false');
+  // The cached transcript rows stay in the collapsed drawer, hidden behind it.
+  assert.equal(spawned().length, 5);
+  assert.ok(spawned().every(row => row.parent?.className?.split(' ').includes('session-children') && row.parent.hidden),
+    'closing the drawer hides the transcript rows again');
 });
 // @relation(RF-SWT-NOC-032, scope=range_end)

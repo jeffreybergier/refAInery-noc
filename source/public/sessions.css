@@ -140,10 +140,16 @@
 .session-row--run .session-link:hover { text-decoration: underline; text-underline-offset: .15em; }
 .session-children { display: grid; gap: .4rem; margin-inline-start: .85rem; padding-inline-start: .65rem; border-inline-start: 2px solid #4b403a; }
 .session-children[hidden] { display: none; }
-.session-team-label { font-size: .78rem; font-weight: 600; color: var(--bs-secondary-color); padding: .2rem 0; }
+/* @relation(RF-SW-NOC-026, scope=line, role=Implementation) */
+/* The subagent drawer: one pull tab under the run card. The arrow points down
+   while the transcripts are collapsed and flips up when they are open. */
+.session-subagent-drawer { justify-self: start; display: inline-flex; align-items: center; gap: .4rem; font-weight: 600; }
+.session-drawer-arrow { flex: none; transition: transform .15s ease-in-out; }
+.session-subagent-drawer[aria-expanded="true"] .session-drawer-arrow { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .session-drawer-arrow { transition: none; } }
+/* @relation(RF-SW-NOC-026, scope=end) */
 .session-children .session-row--child { margin-inline-start: calc((var(--session-depth, 1) - 1) * clamp(.2rem, 1vw, .85rem)); }
 .session-row--child { padding: .55rem .8rem; background: #141516; }
-.session-row--child .session-card-heading { font-size: .9rem; }
 .session-status { background: var(--bs-tertiary-bg); color: var(--bs-secondary-color); border: 1px solid var(--bs-border-color); font-weight: 550; }
 .session-status-running, .session-status-starting, .session-status-waiting { background: #30221b; color: var(--bs-link-color); border-color: #594032; }
 .session-status-complete, .session-status-completed { background: #16281c; color: #8fd6a4; border-color: #2c4a36; }
@@ -173,7 +179,10 @@
 .session-date-label { margin-inline-start: .35rem; font-size: .8rem; color: var(--bs-secondary-color); }
 .session-brief { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 17rem); gap: .65rem; align-items: start; }
 .session-story { grid-column: 1; display: grid; gap: .45rem; min-width: 0; }
-.session-story:only-child { grid-column: 1 / -1; }
+/* @relation(RF-SW-NOC-026, scope=line, role=Implementation) */
+/* A subagent with no report or update yet: its kicker card spans the row
+   instead of leaving an empty column beside the digest. */
+.session-row--child .session-story:only-child { grid-column: 1 / -1; }
 .session-brief-card, .session-digest { padding: .65rem .8rem; border: 1px solid #48413d; border-radius: .5rem; min-width: 0; }
 .session-brief-card > .session-kicker, .session-digest > .session-kicker { margin-bottom: .3rem; }
 .session-goal { background: #2c2420; }
@@ -196,14 +205,16 @@
 .session-spark-key-responses::before { background: #5bc8dc; }
 .session-spark-key-tools::before { background: #d9a441; }
 .session-spark-window { margin-inline-start: auto; }
-.session-row--child .session-digest { margin-top: .45rem; padding: .4rem .55rem; }
-.session-row--child .session-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.session-row--child .session-spark { height: .9rem; }
+/* @relation(RF-SW-NOC-026, scope=line, role=Implementation) */
+/* Subagent cards share the run card layout: slightly tighter, same grid. */
+.session-row--child .session-brief { gap: .5rem; grid-template-columns: minmax(0, 1fr) minmax(0, 14rem); }
+.session-row--child .session-brief-card, .session-row--child .session-digest { padding: .45rem .6rem; }
+.session-row--child .session-brief-text { font-size: .85rem; }
 @media (max-width: 650px) {
   .session-brief { grid-template-columns: minmax(0, 1fr); }
   .session-row--run { padding: .7rem .75rem; }
   .session-children { margin-inline-start: .35rem; padding-inline-start: .45rem; }
-  .session-row--child .session-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .session-row--child .session-brief { grid-template-columns: minmax(0, 1fr); }
 }
 /* @relation(RF-SW-NOC-026, scope=range_end) */
 /* @relation(RF-SW-FLOOR-085, scope=range_end) */
