@@ -93,17 +93,13 @@ function previewLine(label, text) {
 // @relation(RF-SW-NOC-026, scope=range_start, role=Implementation)
 function briefCard(kind, label, content) {
   const card = element('div', null, `session-brief-card session-${kind}`);
-  card.append(element('p', label, 'session-kicker'), typeof content === 'string'
-    ? element('p', content, 'session-brief-text') : content);
+  card.append(element('p', label, 'session-kicker'), element('p', content, 'session-brief-text'));
   return card;
 }
 
 const metricNumber = new Intl.NumberFormat();
 function digestNode({ digest }) {
   const panel = element('div', null, 'session-digest');
-  panel.setAttribute('role', 'group');
-  panel.setAttribute('aria-label', 'Session activity');
-  panel.append(element('p', 'Session activity', 'session-kicker'));
   const stats = element('dl', null, 'session-stats');
   const span = Date.parse(digest.lastActivity ?? '') - Date.parse(digest.firstActivity ?? '');
   for (const [label, value, warning] of [
@@ -145,7 +141,7 @@ function digestNode({ digest }) {
 // @relation(RF-SW-NOC-026, scope=range_end)
 
 // @relation(RF-SW-FLOOR-061, RF-SW-FLOOR-064, scope=range_start, role=Implementation)
-function sessionRow(item, { headingLevel, id, open, hasDetail } = {}, markSession) {
+function sessionRow(item, { headingLevel, id, open, hasDetail, showKind, previousCard } = {}, markSession) {
   const run = isRootSession(item), child = isChildSession(item);
   const status = run ? runStatus(item) : item.managed?.status;
   const statusView = status || (run && item.job?.cancelRequested) ? runStatusView(status, run && item.job?.cancelRequested) : null;
@@ -171,18 +167,7 @@ function sessionRow(item, { headingLevel, id, open, hasDetail } = {}, markSessio
     link.href = sessionURL(item.key);
   } else link = element('strong', headingText);
   heading.append(link);
-  if (run) {
-    const submitted = Date.parse(item.job?.receivedAt ?? '');
-    const stamp = Number.isFinite(submitted) ? shortTime(submitted) : null;
-    const context = element('div', null, 'session-run-context');
-    context.append(element('span', 'Managed run', 'session-kicker'));
-    if (stamp) {
-      const date = element('span', 'Submitted ', 'session-date-label');
-      date.append(stamp);
-      context.append(date);
-    }
-    header.append(context);
-  } else header.append(heading);
+  header.append(heading);
   if (statusView) {
     // @relation(RF-SW-NOC-024, scope=line, role=Implementation)
     // One running indicator from the shared status vocabulary: the Cancelling
@@ -197,33 +182,38 @@ function sessionRow(item, { headingLevel, id, open, hasDetail } = {}, markSessio
     unread.append(element('span', 'Unread', 'visually-hidden'));
     header.append(unread);
   }
-  row.append(header);
   // @relation(RF-SW-NOC-026, scope=range_start, role=Implementation)
-  if (run) {
-    const layout = element('div', null, 'session-brief');
-    const story = element('div', null, 'session-story');
-    story.append(briefCard('goal', 'Original goal', heading));
-    if (item.managed.report || terminalStatus(status)) {
-      story.append(briefCard('outcome', 'Final report', item.managed.report || 'No final report was saved.'));
+  const updated = shortTime(item.modified, !!item.managed);
+  if (run || child) {
+    const context = element('div', null, 'session-metadata session-card-context');
+    if (run && showKind) context.append(element('span', 'Managed run'));
+    if (child) context.append(element('span', item.managed.kind || agentLabel(item)));
+    if (item.modified && updated.dateTime) {
+      const stamp = element('span', 'Updated ');
+      stamp.append(updated);
+      context.append(stamp);
     }
-    if (!item.managed.report && item.lastAnswer) story.append(briefCard('update', 'Latest update', item.lastAnswer));
-    layout.append(story);
-    if (item.digest) layout.append(digestNode(item));
-    row.append(layout);
-  } else if (child) {
-    // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
-    // Subagent cards share the run card layout: heading as a card, the final
-    // report (or the agent's own latest update), and the same activity digest.
-    const layout = element('div', null, 'session-brief');
-    const story = element('div', null, 'session-story');
-    const goal = element('div', null, 'session-brief-card session-goal');
-    goal.append(element('p', item.managed.kind || agentLabel(item), 'session-kicker'), heading);
-    story.append(goal);
-    if (item.managed.report) story.append(briefCard('outcome', 'Final report', item.managed.report));
-    else if (item.lastAnswer) story.append(briefCard('update', 'Latest update', item.lastAnswer));
-    layout.append(story);
-    if (item.digest) layout.append(digestNode(item));
-    row.append(layout);
+    const submitted = Date.parse(item.job?.receivedAt ?? '');
+    if (run && Number.isFinite(submitted)) {
+      const date = element('span', 'Submitted ');
+      date.append(shortTime(submitted));
+      context.append(date);
+    }
+    if (context.childElementCount) header.append(context);
+  }
+  row.append(header);
+  if (run || child) {
+    if (item.managed.report) row.append(briefCard('outcome', 'Final report', item.managed.report));
+    else if (item.lastAnswer) row.append(briefCard('update', 'Latest update', item.lastAnswer));
+    if (item.digest) {
+      const activity = element('details', null, 'session-activity');
+      const summary = element('summary', 'Activity');
+      summary.dataset.action = 'activity';
+      // Live transcript updates replace the card; keep an open disclosure open.
+      activity.open = previousCard?.querySelector('.session-activity')?.open ?? false;
+      activity.append(summary, digestNode(item));
+      row.append(activity);
+    }
   } else {
     if (item.promptPreview && headingText !== item.promptPreview) row.append(previewLine('Prompt', item.promptPreview));
     if (item.answerPreview) row.append(previewLine('Latest answer', item.answerPreview));
@@ -249,13 +239,7 @@ function sessionRow(item, { headingLevel, id, open, hasDetail } = {}, markSessio
   // The active run's priority, in the intake select's own words: the retired
   // strip carried it, and the row now owns it.
   if (run && item.job?.priority && !terminalStatus(status)) metadata.append(element('span', priorityLabels[item.job.priority] ?? item.job.priority));
-  if (child) metadata.append(element('span', item.managed.kind || agentLabel(item)));
-  const updated = shortTime(item.modified, !!item.managed);
-  if (item.managed && item.modified && updated.dateTime) {
-    const stamp = element('span', 'Updated ');
-    stamp.append(updated);
-    metadata.append(stamp);
-  } else if (!item.managed) metadata.append(updated);
+  if (!item.managed) metadata.append(updated);
   footer.append(metadata);
   const actions = element('div', null, 'session-actions');
   // @relation(RF-SW-NOC-023, RF-SW-NOC-024, scope=range_start, role=Implementation)
@@ -308,7 +292,7 @@ function sessionRow(item, { headingLevel, id, open, hasDetail } = {}, markSessio
   }
   // @relation(RF-SW-FLOOR-063, scope=range_end)
   if (actions.childElementCount) footer.append(actions);
-  row.append(footer);
+  if (metadata.childElementCount || actions.childElementCount) row.append(footer);
   return row;
 }
 // @relation(RF-SW-FLOOR-061, RF-SW-FLOOR-064, scope=range_end)
@@ -355,7 +339,7 @@ function createSessionUnit() {
 function updateSessionUnit(state, unit, signature, markSession) {
   if (state.signature !== signature) {
     state.signature = signature;
-    const card = sessionRow(unit.item, unit, markSession);
+    const card = sessionRow(unit.item, { ...unit, previousCard: state.main.firstElementChild }, markSession);
     // @relation(RF-SW-NOC-024, scope=line, role=Implementation)
     const detail = unit.open && runDetailNode(unit.item, runRequestRow(unit.item));
     state.main.replaceChildren(...(detail ? [card, detail] : [card]));
@@ -386,7 +370,7 @@ function updateSessionUnit(state, unit, signature, markSession) {
     if (row?.item !== child) {
       if (row && row.node === next) next = next.nextElementSibling;
       row?.node.remove();
-      row = { item: child, node: sessionRow(child, { headingLevel: unit.headingLevel + 1 }, markSession) };
+      row = { item: child, node: sessionRow(child, { headingLevel: unit.headingLevel + 1, previousCard: row?.node }, markSession) };
       state.children.set(child.key, row);
     }
     if (row.node !== next) state.team.insertBefore(row.node, next);

@@ -128,17 +128,18 @@ function renderList() {
     // a stale control on screen.
     const locked = !!item.managed?.requestId && !terminalStatus(runStatus(item))
       && (requestRowsBusy() || !requestRowsKnown() || cancelInFlight.has(item.managed.requestId));
-    const signature = JSON.stringify([item, open, runRequestRow(item), locked]);
+    const showKind = scope === 'all';
+    const signature = JSON.stringify([item, open, runRequestRow(item), locked, showKind]);
     let row = rows.get(id);
     if (!row) rows.set(id, row = createSessionUnit());
-    updateSessionUnit(row, { ...unit, headingLevel }, signature, markListSession);
+    updateSessionUnit(row, { ...unit, headingLevel, showKind }, signature, markListSession);
     if (row.node !== next) list.insertBefore(row.node, next);
     next = row.node.nextElementSibling;
   }
   // @relation(RF-SW-NOC-026, scope=range_end)
   if (focusKey && document.activeElement !== focused) {
     const row = list.querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
-    const control = focused.dataset.action && row?.querySelector(`[data-action="${focused.dataset.action}"]:enabled`);
+    const control = focused.dataset.action && row?.querySelector(`[data-action="${focused.dataset.action}"]:is(summary, :enabled)`);
     (control || row?.querySelector('a') || search).focus({ preventScroll: true });
   }
 }

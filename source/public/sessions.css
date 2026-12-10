@@ -136,8 +136,9 @@
 /* @relation(RF-SW-FLOOR-085, scope=range_start, role=Implementation) */
 .session-run, .session-run-main { display: grid; gap: .55rem; min-width: 0; }
 .session-row--run { padding: .9rem 1rem; background: #201d1c; border-color: #4b403a; }
-.session-row--run .session-card-heading { display: block; overflow: visible; font-size: 1.05rem; font-weight: 650; }
-.session-row--run .session-link:hover { text-decoration: underline; text-underline-offset: .15em; }
+:is(.session-row--run, .session-row--child) .session-card-heading { flex-basis: 0; }
+.session-row--run .session-card-heading { font-size: 1.05rem; font-weight: 650; }
+.session-rail .session-link:hover { text-decoration: underline; text-underline-offset: .15em; }
 .session-children { display: grid; gap: .4rem; margin-inline-start: .85rem; padding-inline-start: .65rem; border-inline-start: 2px solid #4b403a; }
 .session-children[hidden] { display: none; }
 /* @relation(RF-SW-NOC-026, scope=line, role=Implementation) */
@@ -173,25 +174,23 @@
 .session-rail-live::before { animation: session-rail-pulse 1.6s ease-in-out infinite; }
 @keyframes session-rail-pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .session-rail-live::before { animation: none; } }
-.session-row--run > .session-card-header { align-items: center; margin-bottom: .65rem; }
-.session-run-context { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .4rem; min-width: 0; }
+.session-card-context { flex-basis: 100%; min-width: 0; }
 .session-kicker { margin: 0; color: var(--bs-secondary-color); font-size: .72rem; font-weight: 700; letter-spacing: .075em; text-transform: uppercase; }
-.session-date-label { margin-inline-start: .35rem; font-size: .8rem; color: var(--bs-secondary-color); }
-.session-brief { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 17rem); gap: .65rem; align-items: start; }
-.session-story { grid-column: 1; display: grid; gap: .45rem; min-width: 0; }
-/* @relation(RF-SW-NOC-026, scope=line, role=Implementation) */
-/* A subagent with no report or update yet: its kicker card spans the row
-   instead of leaving an empty column beside the digest. */
-.session-row--child .session-story:only-child { grid-column: 1 / -1; }
-.session-brief-card, .session-digest { padding: .65rem .8rem; border: 1px solid #48413d; border-radius: .5rem; min-width: 0; }
-.session-brief-card > .session-kicker, .session-digest > .session-kicker { margin-bottom: .3rem; }
-.session-goal { background: #2c2420; }
-.session-goal > .session-kicker { color: var(--bs-link-color); }
+.session-brief-card, .session-digest { padding: .45rem .65rem; border: 1px solid #48413d; border-radius: .5rem; min-width: 0; }
+.session-brief-card { margin-top: .5rem; }
+.session-brief-card > .session-kicker { margin-bottom: .15rem; }
 .session-outcome { background: #1d2526; border-color: #3d5051; }
 .session-outcome > .session-kicker { color: #a8d3d5; }
 .session-update { background: #1b1b1d; }
-.session-brief-text { margin: 0; font-size: .9rem; line-height: 1.5; }
-.session-digest { background: #151719; }
+.session-brief-text {
+  margin: 0; font-size: .9rem; line-height: 1.5;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+/* Keep Activity operable above the subagent card's stretched transcript link. */
+.session-activity { position: relative; z-index: 1; width: fit-content; max-width: 100%; margin-top: .35rem; }
+.session-activity > summary { width: fit-content; padding: .15rem .25rem; color: var(--bs-secondary-color); font-size: .85rem; cursor: pointer; }
+.session-activity > summary:hover { color: var(--bs-body-color); }
+.session-digest { width: 20rem; max-width: 100%; margin-top: .25rem; background: #151719; }
 .session-stats { margin: 0; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem .65rem; }
 .session-stat { display: flex; flex-direction: column-reverse; border-top: 1px solid #393c40; padding-top: .3rem; }
 .session-stat dt { font-size: .75rem; font-weight: 500; color: var(--bs-secondary-color); }
@@ -205,16 +204,10 @@
 .session-spark-key-responses::before { background: #5bc8dc; }
 .session-spark-key-tools::before { background: #d9a441; }
 .session-spark-window { margin-inline-start: auto; }
-/* @relation(RF-SW-NOC-026, scope=line, role=Implementation) */
-/* Subagent cards share the run card layout: slightly tighter, same grid. */
-.session-row--child .session-brief { gap: .5rem; grid-template-columns: minmax(0, 1fr) minmax(0, 14rem); }
-.session-row--child .session-brief-card, .session-row--child .session-digest { padding: .45rem .6rem; }
 .session-row--child .session-brief-text { font-size: .85rem; }
 @media (max-width: 650px) {
-  .session-brief { grid-template-columns: minmax(0, 1fr); }
   .session-row--run { padding: .7rem .75rem; }
   .session-children { margin-inline-start: .35rem; padding-inline-start: .45rem; }
-  .session-row--child .session-brief { grid-template-columns: minmax(0, 1fr); }
 }
 /* @relation(RF-SW-NOC-026, scope=range_end) */
 /* @relation(RF-SW-FLOOR-085, scope=range_end) */
