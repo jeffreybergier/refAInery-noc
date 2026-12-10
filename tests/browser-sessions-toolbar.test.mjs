@@ -153,6 +153,7 @@ function sessionsHarness(options = {}) {
       return nodesById.get(id);
     },
     createElement: makeNode,
+    createElementNS: (_ns, tag) => makeNode(tag),
     createTextNode: textNode => ({ textContent: String(textNode), children: [], parent: null }),
     createDocumentFragment() {
       const fragment = makeNode('#fragment');
@@ -978,37 +979,44 @@ test('a managed row carries its latest update, digest chips and lifetime sparkli
   const harness = sessionsHarness({ sessions: [runItem({ digest, lastAnswer: 'Index rebuilt; tests are green.' })], requests: [] });
   await flush();
   const row = harness.rows()[0];
-  assert.match(text(row), /Latest: Index rebuilt; tests are green\./, 'the agent\u2019s own latest statement leads');
-  for (const chip of ['12 responses', '5 tool calls', '2 tool errors', '2h 30m']) {
-    assert.ok(text(row).includes(chip), `the digest carries the ${chip} chip`);
-  }
-  const spark = walk(row).find(node => node.className?.includes('session-spark'));
-  assert.ok(spark, 'the lifetime sparkline renders');
-  assert.equal(spark.children.length, 4, 'one column per bucket');
+  const panel = (row, className) => walk(row).find(node => node.className?.split(' ').includes(className));
+  assert.match(text(panel(row, 'session-goal')), /Original goal.*Redesign the sessions page/);
+  assert.match(text(panel(row, 'session-update')), /Latest update.*Index rebuilt; tests are green\./);
+  assert.equal(panel(row, 'session-outcome'), undefined, 'no final report is invented while running');
+  const activity = panel(row, 'session-digest');
+  assert.equal(activity.attributes['aria-label'], 'Session activity');
+  const metrics = walk(activity).filter(node => node.tagName === 'dt' || node.tagName === 'dd');
+  assert.deepEqual(metrics.map(node => node.textContent),
+    ['Responses', '12', 'Tool calls', '5', 'Tool errors', '2', 'Activity span', '2h 30m']);
+  const spark = walk(activity).find(node => node.tagName === 'svg');
   assert.equal(spark.attributes['aria-label'],
     'Activity over the session lifetime: 12 responses and 5 tool calls in 4 buckets');
-  const bars = walk(spark).filter(node => node.className === 'session-spark-responses' || node.className === 'session-spark-tools');
-  assert.equal(bars.length, 8, 'each bucket draws its responses and tool-call bars');
-  assert.equal(bars.find(bar => bar.className === 'session-spark-responses').style.height, '100%',
-    'the tallest response bucket fills the sparkline');
-  // A finished run keeps its outcome report as the one update statement.
+  assert.equal(spark.children.filter(node => node.tagName === 'path').length, 2, 'only one SVG path per series');
   const finished = sessionsHarness({ sessions: [runItem({ digest, lastAnswer: 'Mid-run note',
     managed: { isRoot: true, agentId: 'agent-001', sessionId: `session-${key}`, runId: 'run-1', requestId: 'request-1',
       run: { objective: 'Redesign the sessions page', agent: 'agent-001' }, report: 'The **saved report**.' },
     job: { status: 'complete', cancelRequested: false, rootAgent: 'agent-001', priority: 'background' } })], requests: [] });
   await flush();
-  assert.ok(text(finished.rows()[0]).includes('Outcome: The **saved report**.'));
-  assert.doesNotMatch(text(finished.rows()[0]), /Latest:/, 'the outcome replaces the latest line');
+  const closed = finished.rows()[0];
+  assert.match(text(panel(closed, 'session-goal')), /Original goal.*Redesign the sessions page/);
+  assert.match(text(panel(closed, 'session-outcome')), /Final report.*The \*\*saved report\*\*\./);
+  assert.equal(panel(closed, 'session-update'), undefined, 'a saved outcome takes priority over older commentary');
+  finished.page.applySessions([runItem({ job: { status: 'cancelled' } })]);
+  assert.match(text(panel(finished.rows()[0], 'session-outcome')), /No final report was saved/);
   // A row without a digest renders no digest zone at all.
   const plain = sessionsHarness({ sessions: [runItem()], requests: [] });
   await flush();
   assert.ok(!walk(plain.list).some(node => node.className?.includes('session-digest')));
+  plain.page.applySessions([runItem({ digest: { responses: 0, toolCalls: 0, toolErrors: 0 } })]);
+  const empty = panel(plain.rows()[0], 'session-digest');
+  assert.deepEqual(walk(empty).filter(node => node.tagName === 'dd').map(node => node.textContent), ['0', '0', '0', '—']);
+  assert.ok(!walk(empty).some(node => node.tagName === 'svg'), 'no chart is drawn without plotted activity');
 });
 
-test('spawned agents render as compact rows with an expander past three', async () => {
-  const parent = runItem();
+test('all spawned agents stay visible and refresh independently without Mark read buttons', async () => {
+  const parent = runItem({ unread: true });
   const child = (seed, status, lastAnswer) => ({ key: String(seed).repeat(64), title: `Child ${seed}`,
-    modified: 1_700_000_000_000, managed: { agentId: `agent-00${seed}`, sessionId: `session-${String(seed).repeat(64)}`,
+    modified: 1_700_000_000_000, unread: true, managed: { agentId: `agent-00${seed}`, sessionId: `session-${String(seed).repeat(64)}`,
       runId: 'run-1', requestId: 'request-1', depth: 1, status, kind: 'coder' },
     job: { status, cancelRequested: false, rootAgent: 'agent-001' },
     ...(lastAnswer ? { lastAnswer } : {}) });
@@ -1017,18 +1025,22 @@ test('spawned agents render as compact rows with an expander past three', async 
     child(5, 'failed'), child(6, 'complete') ], requests: [] });
   await flush();
   const spawned = () => harness.rows().filter(row => row.className?.includes('session-row--child'));
-  assert.equal(spawned().length, 3, 'the first three subagents stay visible');
-  const more = harness.rowButtons('children')[0];
-  assert.equal(more.textContent, 'Show all 5 subagents');
+  assert.equal(spawned().length, 5, 'all five subagents stay visible');
+  assert.equal(harness.rowButtons('children').length, 0);
+  assert.equal(harness.rowButtons('read').length, 1, 'only the root exposes Mark read');
+  assert.equal(harness.nodesById.get('mark-all-read').hidden, false);
+  assert.ok(spawned().every(row => walk(row).some(node => node.title === 'Unread')));
   // A spawned row carries its own state on the rail and its latest statement.
   const running = spawned().find(row => row.dataset.key === '3'.repeat(64));
   assert.match(running.className, /session-rail-running session-rail-live/, 'a running subagent pulses its rail');
   const finished = spawned().find(row => row.dataset.key === '2'.repeat(64));
-  assert.match(text(finished), /Fixed the flaky test\./, 'the subagent\u2019s latest statement shows unlabeled');
   assert.match(text(finished), /Fixed the flaky test\./);
-  more.dispatch('click');
-  await flush();
-  assert.equal(spawned().length, 5, 'the expander reveals the rest');
-  assert.equal(harness.rowButtons('children').length, 0, 'and collapses itself away');
+  const parentNode = harness.rows()[0];
+  const fetchesBefore = harness.state.fetches.length;
+  harness.streams[0].emit('sessions', { upserts: [child(3, 'complete', 'Verified the change.')], removals: [] });
+  assert.equal(harness.rows()[0], parentNode, 'a child-only patch preserves the parent card');
+  assert.equal(spawned().find(row => row.dataset.key === finished.dataset.key), finished, 'an unchanged sibling keeps its node');
+  assert.match(text(spawned().find(row => row.dataset.key === running.dataset.key)), /Verified the change\./);
+  assert.equal(harness.state.fetches.length, fetchesBefore, 'no row-level fetch for the child update');
 });
 // @relation(RF-SWT-NOC-032, scope=range_end)

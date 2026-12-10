@@ -94,10 +94,8 @@ function renderList() {
   const units = filterSessionUnits([...sessions, ...phantomRunItems()], scope, query, unreadOnly.checked);
   const matching = units.flatMap(unit => [unit.item, ...unit.children]);
   // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
-  // Spawned rows are visible by default, so the count reflects the collapsed
-  // expander like the DOM does.
-  const shown = units.reduce((count, unit) => count + 1
-    + (unit.children.length > visibleChildren && !expandedChildren.has(unit.id) ? visibleChildren : unit.children.length), 0);
+  // Every matching subagent row stays visible under its run.
+  const shown = matching.length;
   const unread = matching.filter(item => item.unread).length;
   listStatus.textContent = !units.length
     ? query || unreadOnly.checked ? 'No matching sessions.' : scope === 'managed' ? 'No managed runs yet.' : 'No saved Pi sessions.'
@@ -130,16 +128,10 @@ function renderList() {
     // a stale control on screen.
     const locked = !!item.managed?.requestId && !terminalStatus(runStatus(item))
       && (requestRowsBusy() || !requestRowsKnown() || cancelInFlight.has(item.managed.requestId));
-    const signature = JSON.stringify([item, open, unit.children.length, expandedChildren.has(id), headingLevel,
-      runRequestRow(item), locked]);
+    const signature = JSON.stringify([item, open, runRequestRow(item), locked]);
     let row = rows.get(id);
-    if (!row || row.signature !== signature) {
-      const node = sessionUnitNode({ ...unit, headingLevel }, markListSession);
-      if (row?.node === next) next = next.nextElementSibling;
-      row?.node.remove();
-      row = { signature, node };
-      rows.set(id, row);
-    }
+    if (!row) rows.set(id, row = createSessionUnit());
+    updateSessionUnit(row, { ...unit, headingLevel }, signature, markListSession);
     if (row.node !== next) list.insertBefore(row.node, next);
     next = row.node.nextElementSibling;
   }

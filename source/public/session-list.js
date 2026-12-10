@@ -16,18 +16,9 @@ function filterSessionUnits(sessions, scope, query, unreadOnly) {
     const children = unit.children.filter(matches);
     if (!matches(unit.item) && !children.length) return [];
     // @relation(RF-SW-NOC-024, scope=range_start, role=Implementation)
-    // A run opens for its transcripts or for its joined request detail, so the
-    // two checks stay separate: a run with no child transcripts can still open
-    // its detail, and only a transcript match can force a unit open (the search
-    // index never covers budget or steering text, by design — widening it would
-    // silently break the "matching transcripts shown" contract).
+    // The disclosure controls only the ledger, independently of transcript filters.
     const hasDetail = hasRunDetail(unit.item);
-    // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
-    // Spawned transcripts are always visible under their parent, so the one
-    // disclosure only ever reveals the run's ledger detail. A transcript match
-    // has nothing left to force open.
-    return [{ ...unit, hasDetail, open: hasDetail && expandedRuns.has(unit.id) }];
-    // @relation(RF-SW-NOC-026, scope=end)
+    return [{ ...unit, children, hasDetail, open: hasDetail && expandedRuns.has(unit.id) }];
   });
   // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
   return scope === 'managed'
@@ -39,10 +30,7 @@ function filterSessionUnits(sessions, scope, query, unreadOnly) {
 
 // @relation(RF-SW-NOC-024, scope=range_start, role=Implementation)
 // A run's joined /api/requests row when it carries expandable detail — a budget
-// line, a recovery note or a steering delivery. An unbound run with no ledger
-// has nothing to expand, and the search index never covers this text, so only a
-// transcript match can force a unit open: widening sessionSearchable would
-// silently break the "matching transcripts shown" contract.
+// line, a recovery note or a steering delivery. Search does not index the ledger.
 const hasRunDetail = item => {
   const row = runRequestRow(item);
   return !!row && !!(boundText(row) || recoveryText(row) || row.steering?.length);
@@ -67,13 +55,15 @@ function runDetailNode(item, row) {
 }
 // @relation(RF-SW-NOC-024, scope=range_end)
 
-function shortTime(value) {
+const day = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+const datedDay = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+const updatedAt = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+function shortTime(value, showClock = false) {
   const time = modifiedTime(value);
   if (time.dateTime) {
     const date = new Date(value);
     time.title = time.textContent;
-    time.textContent = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric',
-      ...(date.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) }).format(date);
+    time.textContent = (showClock ? updatedAt : date.getFullYear() === new Date().getFullYear() ? day : datedDay).format(date);
   }
   return time;
 }
@@ -83,7 +73,7 @@ const priorityLabels = { 'user-initiated': 'Normal', 'user-interactive': 'Intera
 
 function runProgress(run) {
   if (!run?.spawned) return '';
-  return [`${run.done}/${run.spawned} subagents completed`,
+  return [`${run.done}/${run.spawned} completed`,
     ...['active', 'failed', 'blocked', 'interrupted', 'skipped'].filter(state => run[state]).map(state => `${run[state]} ${state}`)].join(' · ');
 }
 
@@ -101,47 +91,56 @@ function previewLine(label, text) {
 }
 
 // @relation(RF-SW-NOC-026, scope=range_start, role=Implementation)
-// The digest chips and the simplified lifetime sparkline. Both come from the
-// row's own digest projection — no request, no SQL, nothing computed here that
-// the snapshot did not already carry. The sparkline keeps the detail chart's
-// bucket semantics (responses and tool calls per bucket across the session's
-// lifetime) at one twelfth of the size.
-function digestNode(item) {
-  const digest = item.digest;
-  if (!digest) return null;
-  const wrap = element('div', null, 'session-digest');
-  const chips = element('div', null, 'session-stats');
-  const chip = (text, title) => {
-    const node = element('span', text, 'session-stat');
-    node.title = title;
-    return node;
-  };
-  if (digest.responses) chips.append(chip(`${digest.responses} responses`, 'Assistant responses in this transcript'));
-  if (digest.toolCalls) chips.append(chip(`${digest.toolCalls} tool calls`, 'Tool requests issued'));
-  if (digest.toolErrors) chips.append(chip(`${digest.toolErrors} tool errors`, 'Failed tool results'));
+function briefCard(kind, label, content) {
+  const card = element('div', null, `session-brief-card session-${kind}`);
+  card.append(element('p', label, 'session-kicker'), typeof content === 'string'
+    ? element('p', content, 'session-brief-text') : content);
+  return card;
+}
+
+const metricNumber = new Intl.NumberFormat();
+function digestNode({ digest }) {
+  const panel = element('div', null, 'session-digest');
+  panel.setAttribute('role', 'group');
+  panel.setAttribute('aria-label', 'Session activity');
+  panel.append(element('p', 'Session activity', 'session-kicker'));
+  const stats = element('dl', null, 'session-stats');
   const span = Date.parse(digest.lastActivity ?? '') - Date.parse(digest.firstActivity ?? '');
-  const elapsed = formatDuration(span);
-  if (elapsed) chips.append(chip(elapsed, 'From the first to the last saved record'));
-  const { widthMs, responses, toolCalls } = digest.spark ?? {};
-  if (widthMs && responses?.length) {
-    const spark = element('div', null, 'session-spark');
-    const peak = Math.max(1, ...responses, ...toolCalls);
-    spark.setAttribute('role', 'img');
-    spark.setAttribute('aria-label', `Activity over the session lifetime: ${digest.responses} responses and ${digest.toolCalls} tool calls in ${responses.length} buckets`);
-    spark.title = `${responses.length} buckets across the session lifetime; the tallest holds ${peak}`;
-    responses.forEach((count, index) => {
-      const bucket = element('div', null, 'session-spark-bucket');
-      for (const [value, name] of [[count, 'session-spark-responses'], [toolCalls[index] ?? 0, 'session-spark-tools']]) {
-        const bar = element('span', null, name);
-        bar.style.height = `${Math.round(value / peak * 100)}%`;
-        bucket.append(bar);
-      }
-      spark.append(bucket);
-    });
-    wrap.append(spark);
+  for (const [label, value, warning] of [
+    ['Responses', metricNumber.format(digest.responses)], ['Tool calls', metricNumber.format(digest.toolCalls)],
+    ['Tool errors', metricNumber.format(digest.toolErrors), digest.toolErrors > 0],
+    ['Activity span', Number.isFinite(span) ? formatDuration(span) || (span === 0 ? '0s' : '<1s') : '—'],
+  ]) {
+    const stat = element('div', null, `session-stat${warning ? ' session-stat--warning' : ''}`);
+    stat.append(element('dt', label), element('dd', value));
+    stats.append(stat);
   }
-  if (chips.childElementCount) wrap.append(chips);
-  return wrap;
+  panel.append(stats);
+  const { responses = [], toolCalls = [] } = digest.spark ?? {};
+  if (responses.some(Boolean) || toolCalls.some(Boolean)) {
+    const svgNode = (tag, attributes) => {
+      const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+      return node;
+    };
+    const peak = Math.max(1, ...responses, ...toolCalls);
+    const chart = svgNode('svg', { class: 'session-spark', viewBox: `0 0 ${responses.length * 8} 24`,
+      preserveAspectRatio: 'none', role: 'img',
+      'aria-label': `Activity over the session lifetime: ${digest.responses} responses and ${digest.toolCalls} tool calls in ${responses.length} buckets` });
+    // One path per series, not two DOM nodes per bucket. Leave empty buckets blank.
+    for (const [values, offset, name] of [[responses, 0, 'responses'], [toolCalls, 3, 'tools']]) {
+      const d = values.map((value, index) => {
+        const height = Math.max(1, Math.round(value / peak * 24));
+        return value ? `M${index * 8 + offset} 24v-${height}h2v${height}z` : '';
+      }).join('');
+      chart.append(svgNode('path', { d, class: `session-spark-${name}` }));
+    }
+    const legend = element('div', null, 'session-spark-legend');
+    legend.append(element('span', 'Responses', 'session-spark-key-responses'), element('span', 'Tool calls', 'session-spark-key-tools'),
+      element('span', 'Session lifetime', 'session-spark-window'));
+    panel.append(chart, legend);
+  }
+  return panel;
 }
 // @relation(RF-SW-NOC-026, scope=range_end)
 
@@ -168,11 +167,22 @@ function sessionRow(item, { headingLevel, id, open, hasDetail } = {}, markSessio
   // appears with the session itself.
   let link;
   if (sessionKeyPattern.test(item.key)) {
-    link = element('a', headingText, 'session-link stretched-link');
+    link = element('a', headingText, `session-link${run ? '' : ' stretched-link'}`);
     link.href = sessionURL(item.key);
   } else link = element('strong', headingText);
   heading.append(link);
-  header.append(heading);
+  if (run) {
+    const submitted = Date.parse(item.job?.receivedAt ?? '');
+    const stamp = Number.isFinite(submitted) ? shortTime(submitted) : null;
+    const context = element('div', null, 'session-run-context');
+    context.append(element('span', 'Managed run', 'session-kicker'));
+    if (stamp) {
+      const date = element('span', 'Submitted ', 'session-date-label');
+      date.append(stamp);
+      context.append(date);
+    }
+    header.append(context);
+  } else header.append(heading);
   if (statusView) {
     // @relation(RF-SW-NOC-024, scope=line, role=Implementation)
     // One running indicator from the shared status vocabulary: the Cancelling
@@ -189,20 +199,26 @@ function sessionRow(item, { headingLevel, id, open, hasDetail } = {}, markSessio
   }
   row.append(header);
   // @relation(RF-SW-NOC-026, scope=range_start, role=Implementation)
-  // One update statement per row: a finished run keeps its outcome report,
-  // and a run still working shows the latest answer the agent itself saved —
-  // never a subagent's. Spawned rows carry the same line, unlabeled and
-  // clamped to one.
-  if (run && item.managed.report) row.append(previewLine('Outcome', item.managed.report));
-  else if (run && item.lastAnswer) row.append(previewLine('Latest', item.lastAnswer));
-  else if (child && item.lastAnswer) row.append(element('p', item.lastAnswer, 'session-preview session-preview--latest'));
+  if (run) {
+    const layout = element('div', null, 'session-brief');
+    const story = element('div', null, 'session-story');
+    story.append(briefCard('goal', 'Original goal', heading));
+    if (item.managed.report || terminalStatus(status)) {
+      story.append(briefCard('outcome', 'Final report', item.managed.report || 'No final report was saved.'));
+    }
+    if (!item.managed.report && item.lastAnswer) story.append(briefCard('update', 'Latest update', item.lastAnswer));
+    layout.append(story);
+    if (item.digest) layout.append(digestNode(item));
+    row.append(layout);
+  } else if (child) {
+    if (item.managed.report) row.append(previewLine('Final report', item.managed.report));
+    else if (item.lastAnswer) row.append(previewLine('Latest update', item.lastAnswer));
+    if (item.digest) row.append(digestNode(item));
+  } else {
+    if (item.promptPreview && headingText !== item.promptPreview) row.append(previewLine('Prompt', item.promptPreview));
+    if (item.answerPreview) row.append(previewLine('Latest answer', item.answerPreview));
+  }
   // @relation(RF-SW-NOC-026, scope=range_end)
-  if (!item.managed && item.promptPreview && headingText !== item.promptPreview) row.append(previewLine('Prompt', item.promptPreview));
-  if (!item.managed && item.answerPreview) row.append(previewLine('Latest answer', item.answerPreview));
-  // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
-  const digest = run && digestNode(item);
-  if (digest) row.append(digest);
-  // @relation(RF-SW-NOC-026, scope=end)
 
   const footer = element('div', null, 'session-card-footer');
   const metadata = element('div', null, 'session-metadata');
@@ -217,18 +233,19 @@ function sessionRow(item, { headingLevel, id, open, hasDetail } = {}, markSessio
     metadata.append(budgetNode);
   }
   // @relation(RF-SW-NOC-024, scope=range_end)
-  const progress = run && runProgress(item.managed.run);
-  const duration = run && jobDuration(item.job);
-  if (progress) metadata.append(element('span', progress));
-  if (duration) metadata.append(element('span', `${duration} from submission`));
+
   if (run && (item.managed.run?.agent || item.job?.rootAgent)) metadata.append(element('span', item.managed.run?.agent || item.job.rootAgent));
   // @relation(RF-SW-FLOOR-064, scope=line, role=Implementation)
   // The active run's priority, in the intake select's own words: the retired
   // strip carried it, and the row now owns it.
   if (run && item.job?.priority && !terminalStatus(status)) metadata.append(element('span', priorityLabels[item.job.priority] ?? item.job.priority));
   if (child) metadata.append(element('span', item.managed.kind || agentLabel(item)));
-  if (child && item.managed.report) row.title = item.managed.report;
-  metadata.append(shortTime(item.modified));
+  const updated = shortTime(item.modified, !!item.managed);
+  if (item.managed && item.modified && updated.dateTime) {
+    const stamp = element('span', 'Updated ');
+    stamp.append(updated);
+    metadata.append(stamp);
+  } else if (!item.managed) metadata.append(updated);
   footer.append(metadata);
   const actions = element('div', null, 'session-actions');
   // @relation(RF-SW-NOC-023, RF-SW-NOC-024, scope=range_start, role=Implementation)
@@ -273,7 +290,7 @@ function sessionRow(item, { headingLevel, id, open, hasDetail } = {}, markSessio
   }
   // @relation(RF-SW-NOC-024, scope=range_end)
   // @relation(RF-SW-FLOOR-063, scope=range_start, role=Implementation)
-  if (item.unread) {
+  if (item.unread && !child) {
     const mark = listControl('Mark read', 'btn-outline-secondary', 'read');
     mark.setAttribute('aria-label', `Mark ${item.title} as read`);
     mark.addEventListener('click', () => markSession(item, mark));
@@ -287,38 +304,50 @@ function sessionRow(item, { headingLevel, id, open, hasDetail } = {}, markSessio
 // @relation(RF-SW-FLOOR-061, RF-SW-FLOOR-064, scope=range_end)
 
 // @relation(RF-SW-NOC-026, scope=range_start, role=Implementation)
-// Spawned agents stay visible under their parent by default; a long spawn list
-// collapses past this many rows behind one client-side expander. The data
-// already rides the snapshot, so the expander costs no request.
-const visibleChildren = 3;
-const expandedChildren = new Set();
+function createSessionUnit() {
+  const node = element('div', null, 'session-run');
+  const main = element('div', null, 'session-run-main');
+  const team = element('div', null, 'session-children');
+  team.setAttribute('role', 'group');
+  team.setAttribute('aria-label', 'Spawned agent transcripts');
+  const label = element('div', null, 'session-team-label');
+  team.append(label);
+  node.append(main, team);
+  return { node, main, team, label, children: new Map() };
+}
 
-function sessionUnitNode(unit, markSession) {
-  const card = sessionRow(unit.item, unit, markSession);
-  const wrap = element('div', null, 'session-run');
-  wrap.append(card);
-  // @relation(RF-SW-NOC-024, scope=range_start, role=Implementation)
-  // The ledger detail reads before the transcripts: it explains the run, the
-  // transcripts are its evidence.
-  const detail = unit.open && runDetailNode(unit.item, runRequestRow(unit.item));
-  if (detail) wrap.append(detail);
-  // @relation(RF-SW-NOC-024, scope=range_end)
-  if (unit.children.length) {
-    const hidden = unit.children.length > visibleChildren && !expandedChildren.has(unit.id);
-    const shown = hidden ? unit.children.slice(0, visibleChildren) : unit.children;
-    const box = element('div', null, 'session-children');
-    box.setAttribute('role', 'group');
-    box.setAttribute('aria-label', 'Spawned agent transcripts');
-    box.append(...shown.map(child => sessionRow(child, { headingLevel: unit.headingLevel + 1 }, markSession)));
-    if (hidden) {
-      const more = listControl(`Show all ${unit.children.length} subagents`, 'btn-outline-secondary', 'children');
-      more.setAttribute('aria-expanded', 'false');
-      more.addEventListener('click', () => { expandedChildren.add(unit.id); renderList(); });
-      box.append(more);
-    }
-    wrap.append(box);
+function updateSessionUnit(state, unit, signature, markSession) {
+  if (state.signature !== signature) {
+    state.signature = signature;
+    const card = sessionRow(unit.item, unit, markSession);
+    // @relation(RF-SW-NOC-024, scope=line, role=Implementation)
+    const detail = unit.open && runDetailNode(unit.item, runRequestRow(unit.item));
+    state.main.replaceChildren(...(detail ? [card, detail] : [card]));
   }
-  return wrap;
+  state.team.hidden = !unit.children.length;
+  if (state.team.hidden && !state.children.size) return;
+  const progress = runProgress(unit.item.managed?.run);
+  const label = progress ? `Subagents · ${progress}` : `Subagents · ${unit.children.length}`;
+  if (state.label.textContent !== label) state.label.textContent = label;
+  const present = new Set(unit.children.map(child => child.key));
+  for (const [key, row] of state.children) if (!present.has(key)) {
+    row.node.remove();
+    state.children.delete(key);
+  }
+  // applySessions preserves item identity on no-op stream updates. Reconcile
+  // child cards separately so one agent's write doesn't rebuild its siblings.
+  let next = state.label.nextElementSibling;
+  for (const child of unit.children) {
+    let row = state.children.get(child.key);
+    if (row?.item !== child) {
+      if (row && row.node === next) next = next.nextElementSibling;
+      row?.node.remove();
+      row = { item: child, node: sessionRow(child, { headingLevel: unit.headingLevel + 1 }, markSession) };
+      state.children.set(child.key, row);
+    }
+    if (row.node !== next) state.team.insertBefore(row.node, next);
+    next = row.node.nextElementSibling;
+  }
 }
 // @relation(RF-SW-NOC-026, scope=range_end)
 // @relation(RF-SW-FLOOR-085, scope=range_end)

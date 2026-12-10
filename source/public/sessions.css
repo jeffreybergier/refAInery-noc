@@ -134,11 +134,14 @@
 .session-unread { background: var(--furnace); color: #17110d; font-weight: 650; }
 /* @relation(RF-SW-FLOOR-078, scope=range_end) */
 /* @relation(RF-SW-FLOOR-085, scope=range_start, role=Implementation) */
-.session-run { display: grid; gap: .45rem; min-width: 0; }
-.session-row--run { padding: 1rem 1.2rem; background: #201d1c; border-color: #4b403a; }
-.session-row--run .session-card-heading { font-size: 1.15rem; font-weight: 650; }
-.session-children { display: grid; gap: .4rem; margin-left: .7rem; padding-left: .65rem; border-left: 2px solid #4b403a; }
-.session-children .session-row--child { margin-inline-start: calc((var(--session-depth, 1) - 1) * clamp(.3rem, 1vw, 1rem)); }
+.session-run, .session-run-main { display: grid; gap: .55rem; min-width: 0; }
+.session-row--run { padding: .9rem 1rem; background: #201d1c; border-color: #4b403a; }
+.session-row--run .session-card-heading { display: block; overflow: visible; font-size: 1.05rem; font-weight: 650; }
+.session-row--run .session-link:hover { text-decoration: underline; text-underline-offset: .15em; }
+.session-children { display: grid; gap: .4rem; margin-inline-start: .85rem; padding-inline-start: .65rem; border-inline-start: 2px solid #4b403a; }
+.session-children[hidden] { display: none; }
+.session-team-label { font-size: .78rem; font-weight: 600; color: var(--bs-secondary-color); padding: .2rem 0; }
+.session-children .session-row--child { margin-inline-start: calc((var(--session-depth, 1) - 1) * clamp(.2rem, 1vw, .85rem)); }
 .session-row--child { padding: .55rem .8rem; background: #141516; }
 .session-row--child .session-card-heading { font-size: .9rem; }
 .session-status { background: var(--bs-tertiary-bg); color: var(--bs-secondary-color); border: 1px solid var(--bs-border-color); font-weight: 550; }
@@ -164,30 +167,43 @@
 .session-rail-live::before { animation: session-rail-pulse 1.6s ease-in-out infinite; }
 @keyframes session-rail-pulse { 50% { opacity: .45; } }
 @media (prefers-reduced-motion: reduce) { .session-rail-live::before { animation: none; } }
-/* The digest: stat chips on the left, the simplified lifetime sparkline on the
-   right. Everything comes from the row's own snapshot digest; nothing here is
-   computed from the transcript. */
-.session-digest { display: flex; align-items: flex-end; justify-content: space-between; gap: .35rem .9rem; margin-top: .5rem; }
-.session-stats { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .45rem; min-width: 0; }
-.session-stat {
-  background: var(--bs-tertiary-bg); border: 1px solid var(--bs-border-color); border-radius: .8rem;
-  padding: .1rem .55rem; font-size: .74rem; color: var(--bs-secondary-color); white-space: nowrap;
-}
-.session-spark { display: flex; align-items: flex-end; gap: 1px; height: 1.1rem; flex: none; }
-.session-spark-bucket { display: flex; align-items: flex-end; gap: 1px; width: 5px; height: 100%; }
-.session-spark-bucket > span { display: block; width: 2px; min-height: 1px; border-radius: 1px 1px 0 0; }
-.session-spark-responses { background: #5bc8dc; }
-.session-spark-tools { background: #d9a441; }
-/* A spawned row's own latest statement, clamped to one line to keep the rail
-   scannable. */
-.session-preview--latest { -webkit-line-clamp: 1; font-size: .84rem; margin-top: .25rem; }
-@media (max-width: 575.98px) {
-  /* Narrow screens stack the sparkline under the chips and let both wrap;
-     the rail is 3px and stays. */
-  .session-digest { flex-wrap: wrap; }
-  .session-spark { margin-left: 0; }
-  .session-stat { font-size: .7rem; padding: .08rem .45rem; }
-  .session-row--run { padding: .8rem .9rem; }
+.session-row--run > .session-card-header { align-items: center; margin-bottom: .65rem; }
+.session-run-context { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: .4rem; min-width: 0; }
+.session-kicker { margin: 0; color: var(--bs-secondary-color); font-size: .72rem; font-weight: 700; letter-spacing: .075em; text-transform: uppercase; }
+.session-date-label { margin-inline-start: .35rem; font-size: .8rem; color: var(--bs-secondary-color); }
+.session-brief { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 17rem); gap: .65rem; align-items: start; }
+.session-story { grid-column: 1; display: grid; gap: .45rem; min-width: 0; }
+.session-story:only-child { grid-column: 1 / -1; }
+.session-brief-card, .session-digest { padding: .65rem .8rem; border: 1px solid #48413d; border-radius: .5rem; min-width: 0; }
+.session-brief-card > .session-kicker, .session-digest > .session-kicker { margin-bottom: .3rem; }
+.session-goal { background: #2c2420; }
+.session-goal > .session-kicker { color: var(--bs-link-color); }
+.session-outcome { background: #1d2526; border-color: #3d5051; }
+.session-outcome > .session-kicker { color: #a8d3d5; }
+.session-update { background: #1b1b1d; }
+.session-brief-text { margin: 0; font-size: .9rem; line-height: 1.5; }
+.session-digest { background: #151719; }
+.session-stats { margin: 0; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem .65rem; }
+.session-stat { display: flex; flex-direction: column-reverse; border-top: 1px solid #393c40; padding-top: .3rem; }
+.session-stat dt { font-size: .75rem; font-weight: 500; color: var(--bs-secondary-color); }
+.session-stat dd { margin: 0; font-size: 1.02rem; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.25; }
+.session-stat--warning dd { color: #f2ab9f; }
+.session-spark { display: block; width: 100%; height: 1.55rem; margin-top: .55rem; border-bottom: 1px solid #494c50; }
+.session-spark-responses { fill: #5bc8dc; }
+.session-spark-tools { fill: #d9a441; }
+.session-spark-legend { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .55rem; margin-top: .2rem; font-size: .7rem; color: var(--bs-secondary-color); }
+.session-spark-key-responses::before, .session-spark-key-tools::before { content: ''; display: inline-block; width: .42rem; height: .42rem; border-radius: 1px; margin-inline-end: .23rem; }
+.session-spark-key-responses::before { background: #5bc8dc; }
+.session-spark-key-tools::before { background: #d9a441; }
+.session-spark-window { margin-inline-start: auto; }
+.session-row--child .session-digest { margin-top: .45rem; padding: .4rem .55rem; }
+.session-row--child .session-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.session-row--child .session-spark { height: .9rem; }
+@media (max-width: 650px) {
+  .session-brief { grid-template-columns: minmax(0, 1fr); }
+  .session-row--run { padding: .7rem .75rem; }
+  .session-children { margin-inline-start: .35rem; padding-inline-start: .45rem; }
+  .session-row--child .session-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 /* @relation(RF-SW-NOC-026, scope=range_end) */
 /* @relation(RF-SW-FLOOR-085, scope=range_end) */
