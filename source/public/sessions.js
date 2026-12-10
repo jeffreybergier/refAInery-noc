@@ -82,7 +82,6 @@ for (const button of scopeButtons) button.addEventListener('click', () => {
   renderList();
 });
 
-const sections = new Map();
 function renderList() {
   if (!unavailable.hidden) return;
   const focused = document.activeElement;
@@ -94,71 +93,57 @@ function renderList() {
   // this gap, and the run row now owns it.
   const units = filterSessionUnits([...sessions, ...phantomRunItems()], scope, query, unreadOnly.checked);
   const matching = units.flatMap(unit => [unit.item, ...unit.children]);
-  const shown = units.reduce((count, unit) => count + 1 + (unit.open ? unit.children.length : 0), 0);
+  // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
+  // Spawned rows are visible by default, so the count reflects the collapsed
+  // expander like the DOM does.
+  const shown = units.reduce((count, unit) => count + 1
+    + (unit.children.length > visibleChildren && !expandedChildren.has(unit.id) ? visibleChildren : unit.children.length), 0);
   const unread = matching.filter(item => item.unread).length;
   listStatus.textContent = !units.length
     ? query || unreadOnly.checked ? 'No matching sessions.' : scope === 'managed' ? 'No managed runs yet.' : 'No saved Pi sessions.'
     : `${shown} shown${unread ? ` · ${unread} unread` : ''}`;
   // @relation(RF-SW-FLOOR-063, scope=line, role=Implementation)
   markAll.hidden = !sessions.some(item => item.unread);
-  const groups = new Map((scope === 'managed' ? runSections : ['']).map(label => [label, []]));
-  for (const unit of units) groups.get(scope === 'managed' ? runSection(unit.item) : '').push(unit);
+  // @relation(RF-SW-NOC-026, scope=range_start, role=Implementation)
+  // The managed timeline is one list ordered by submission: the status
+  // sections are retired, because status now lives on the row — the rail and
+  // the badge — instead of in position, and a submission order keeps a
+  // long-running job from bouncing on every transcript write.
   const ids = new Set(units.map(unit => unit.id));
   for (const [id, row] of rows) if (!ids.has(id)) {
     row.node.remove();
     rows.delete(id);
   }
-  for (const [label, group] of groups) {
-    if (!group.length) continue;
-    let section = sections.get(label);
-    if (!section) {
-      const body = element('div', null, 'session-list');
-      const node = label ? element('section', null, 'session-section') : body;
-      if (label) node.append(element('h2', label, 'session-section-title'), body);
-      section = { node, body };
-      sections.set(label, section);
-    }
-    let next = section.body.firstElementChild;
-    for (const unit of group) {
-      const { id, item, open, children, forcedOpen } = unit;
-      const headingLevel = label ? 3 : 2;
-      // The joined request row joins the signature: a changed budget, stage,
-      // recovery note or steering delivery rebuilds the row — including an open
-      // detail — while an unchanged row stays byte-identical. The countdown
-      // granularity is the 5 s /api/requests refresh; remaining() rounds to whole
-      // minutes, so a faster ticker would be a second polling loop for nothing.
-      // @relation(RF-SW-NOC-024, scope=line, role=Implementation)
-      // The action lock rides the signature too: the Wrap up and Cancel disabled
-      // state is a function of the join — the desk busy, rows not yet known, a
-      // cancel in flight — so a change there rebuilds the row instead of leaving
-      // a stale control on screen.
-      const locked = !!item.managed?.requestId && !terminalStatus(runStatus(item))
-        && (requestRowsBusy() || !requestRowsKnown() || cancelInFlight.has(item.managed.requestId));
-      const signature = JSON.stringify([item, open, open ? children : children.length, forcedOpen, headingLevel,
-        runRequestRow(item), locked]);
-      let row = rows.get(id);
-      if (!row || row.signature !== signature) {
-        const node = sessionUnitNode({ ...unit, headingLevel }, markListSession);
-        if (row?.node === next) next = next.nextElementSibling;
-        row?.node.remove();
-        row = { signature, node };
-        rows.set(id, row);
-      }
-      if (row.node !== next) section.body.insertBefore(row.node, next);
-      next = row.node.nextElementSibling;
-    }
-  }
-  for (const [label, section] of sections) if (!groups.get(label)?.length) {
-    section.node.remove();
-    sections.delete(label);
-  }
   let next = list.firstElementChild;
-  for (const label of groups.keys()) {
-    const node = sections.get(label)?.node;
-    if (!node) continue;
-    if (node !== next) list.insertBefore(node, next);
-    next = node.nextElementSibling;
+  for (const unit of units) {
+    const { id, item, open } = unit;
+    const headingLevel = 2;
+    // The joined request row joins the signature: a changed budget, stage,
+    // recovery note or steering delivery rebuilds the row — including an open
+    // detail — while an unchanged row stays byte-identical. The countdown
+    // granularity is the 5 s /api/requests refresh; remaining() rounds to whole
+    // minutes, so a faster ticker would be a second polling loop for nothing.
+    // @relation(RF-SW-NOC-024, scope=line, role=Implementation)
+    // The action lock rides the signature too: the Wrap up and Cancel disabled
+    // state is a function of the join — the desk busy, rows not yet known, a
+    // cancel in flight — so a change there rebuilds the row instead of leaving
+    // a stale control on screen.
+    const locked = !!item.managed?.requestId && !terminalStatus(runStatus(item))
+      && (requestRowsBusy() || !requestRowsKnown() || cancelInFlight.has(item.managed.requestId));
+    const signature = JSON.stringify([item, open, unit.children.length, expandedChildren.has(id), headingLevel,
+      runRequestRow(item), locked]);
+    let row = rows.get(id);
+    if (!row || row.signature !== signature) {
+      const node = sessionUnitNode({ ...unit, headingLevel }, markListSession);
+      if (row?.node === next) next = next.nextElementSibling;
+      row?.node.remove();
+      row = { signature, node };
+      rows.set(id, row);
+    }
+    if (row.node !== next) list.insertBefore(row.node, next);
+    next = row.node.nextElementSibling;
   }
+  // @relation(RF-SW-NOC-026, scope=range_end)
   if (focusKey && document.activeElement !== focused) {
     const row = list.querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
     const control = focused.dataset.action && row?.querySelector(`[data-action="${focused.dataset.action}"]:enabled`);

@@ -693,11 +693,18 @@ test('the row indicator reads Cancelling and pulses only for a run running right
   await flush();
   assert.equal(queued.badge().textContent, 'Queued');
   assert.doesNotMatch(queued.badge().className, /session-status-live/, 'queued waits quietly');
-  assert.match(text(queued.harness.list), /In progress/, 'queued still lands in In progress');
+  // @relation(RF-SWT-NOC-032, scope=line, role=Test)
+  // The sections are gone: the rail carries the state on the row itself, and
+  // a queued run waits without a live rail.
+  const queuedRail = walk(queued.harness.list).find(node => node.className?.includes('session-rail'));
+  assert.match(queuedRail.className, /session-rail-queued/);
+  assert.doesNotMatch(queuedRail.className, /session-rail-live/, 'queued does not pulse its rail');
   const done = indicator('complete');
   await flush();
   assert.doesNotMatch(done.badge().className, /session-status-live/, 'a finished run does not pulse');
-  assert.match(text(done.harness.list), /Recent runs/);
+  const doneRail = walk(done.harness.list).find(node => node.className?.includes('session-rail'));
+  assert.match(doneRail.className, /session-rail-complete/);
+  assert.doesNotMatch(doneRail.className, /session-rail-live/, 'a finished run has no live rail');
 });
 
 test("Wrap up rides canWrapUp and Cancel rides the request's own status", async () => {
@@ -867,19 +874,24 @@ test('the row detail opens for a run with no transcripts and carries budget, sta
     /Recovering/);
 });
 
-test('a forced-open unit says what is shown, and an unchanged joined row keeps its node', async () => {
+test('spawned rows stay visible through a search, and an unchanged joined row keeps its node', async () => {
   const childItem = { key: 'b'.repeat(64), title: 'Redesign the transcripts', modified: 1_700_000_000_002,
     managed: { agentId: 'agent-002', sessionId: `session-${'b'.repeat(64)}`, runId: 'run-1', requestId: 'request-1', depth: 1 },
     job: { status: 'running', cancelRequested: false, rootAgent: 'agent-001' } };
   const harness = sessionsHarness({ sessions: [runItem(), childItem], requests: [requestRow()] });
   await flush();
-  // A search that matches transcripts forces the unit open and labels it.
+  // The spawned row is visible without any disclosure; a search that matches
+  // it leaves it visible and forces no ledger open, because there is no
+  // transcript left to reveal.
+  const spawned = harness.rows().find(row => row.dataset.key === 'b'.repeat(64));
+  assert.ok(spawned, 'the spawned row renders under its parent without opening anything');
   harness.nodesById.get('session-search').value = 'transcripts';
   harness.page.renderList();
-  const forced = harness.rowButtons('detail')[0];
-  assert.equal(forced.textContent, 'Matching transcripts shown');
-  assert.equal(forced.disabled, true, 'a forced-open unit offers no toggle');
-  // Clearing the search closes the unit again: it was only forced open.
+  assert.ok(harness.rows().some(row => row.dataset.key === 'b'.repeat(64)),
+    'a transcript match keeps the spawned row visible');
+  assert.equal(harness.rowButtons('detail')[0].textContent, 'Show run detail',
+    'the ledger stays behind its own toggle');
+  // Clearing the search restores the full list.
   harness.nodesById.get('session-search').value = '';
   harness.page.renderList();
   assert.equal(harness.rowButtons('detail')[0].textContent, 'Show run detail');
@@ -899,6 +911,7 @@ test('a forced-open unit says what is shown, and an unchanged joined row keeps i
     'the open detail survives a budget change');
 });
 
+
 test('the join adds no polling of its own', async () => {
   const harness = sessionsHarness({ sessions: [runItem()], requests: [requestRow()] });
   await flush();
@@ -914,3 +927,108 @@ test('the join adds no polling of its own', async () => {
   assert.equal(reads(), before, 'the row renderer performs zero fetches of its own');
 });
 // @relation(RF-SWT-NOC-027, scope=range_end, role=Test)
+
+// @relation(RF-SWT-NOC-032, scope=range_start, role=Test)
+/** A finished run item shaped like FLOOR's projection, orderable by submission. */
+const runAt = (seed, receivedAt, modified, extra = {}) => ({
+  key: seed.repeat(64), title: `Run ${seed}`, modified,
+  managed: { isRoot: true, agentId: 'agent-001', sessionId: `session-${seed.repeat(64)}`,
+    runId: `run-${seed}`, requestId: `request-${seed}`, run: { objective: `Run ${seed}`, agent: 'agent-001' } },
+  job: { status: 'complete', cancelRequested: false, rootAgent: 'agent-001', priority: 'background', receivedAt },
+  ...extra,
+});
+const orderedRuns = harness => harness.rows().map(row => row.dataset.key);
+
+test('the managed timeline orders by submission and never bounces on activity', async () => {
+  const older = runAt('1', '2026-11-29T10:00:00Z', 1_700_000_100_000);
+  const newer = runAt('2', '2026-11-29T12:00:00Z', 1_700_000_050_000);
+  const harness = sessionsHarness({ sessions: [older, newer], requests: [] });
+  await flush();
+  // The newer submission leads even though its file changed earlier.
+  assert.deepEqual(orderedRuns(harness), ['2'.repeat(64), '1'.repeat(64)]);
+  // A later write to the older run updates its row without moving it: the
+  // position encodes submission, recency lives on the row.
+  harness.page.applySessions([{ ...older, modified: 1_700_000_900_000 }]);
+  await flush();
+  assert.deepEqual(orderedRuns(harness), ['2'.repeat(64), '1'.repeat(64)],
+    'a transcript write never reorders the timeline');
+  // A run whose request record is gone sorts on its transcript's first
+  // activity; a phantom active run leads as the newest submission.
+  const noRecord = runAt('3', undefined, 1_700_000_000_000, {
+    job: { status: 'complete', cancelRequested: false, rootAgent: 'agent-001', priority: 'background' },
+    digest: { firstActivity: '2026-11-29T11:00:00.000Z' },
+  });
+  const harness2 = sessionsHarness({ sessions: [noRecord, older], requests: [] });
+  await flush();
+  assert.deepEqual(orderedRuns(harness2), ['3'.repeat(64), '1'.repeat(64)],
+    'the first-activity fallback orders a run with no request record');
+  // Pi sessions keep the modified ordering they were always browsed by.
+  const pi = sessionsHarness({ search: '?tab=pi', sessions: [
+    { key: 'c'.repeat(64), title: 'Pi one', modified: 1_700_000_000_000, managed: null },
+    { key: 'd'.repeat(64), title: 'Pi two', modified: 1_700_000_200_000, managed: null },
+  ] });
+  await flush();
+  assert.deepEqual(orderedRuns(pi), ['d'.repeat(64), 'c'.repeat(64)]);
+});
+
+test('a managed row carries its latest update, digest chips and lifetime sparkline', async () => {
+  const digest = { responses: 12, toolCalls: 5, toolErrors: 2,
+    firstActivity: '2026-11-29T10:00:00.000Z', lastActivity: '2026-11-29T12:30:00.000Z',
+    spark: { widthMs: 45_000, responses: [3, 1, 0, 2], toolCalls: [0, 1, 1, 0] } };
+  const harness = sessionsHarness({ sessions: [runItem({ digest, lastAnswer: 'Index rebuilt; tests are green.' })], requests: [] });
+  await flush();
+  const row = harness.rows()[0];
+  assert.match(text(row), /Latest: Index rebuilt; tests are green\./, 'the agent\u2019s own latest statement leads');
+  for (const chip of ['12 responses', '5 tool calls', '2 tool errors', '2h 30m']) {
+    assert.ok(text(row).includes(chip), `the digest carries the ${chip} chip`);
+  }
+  const spark = walk(row).find(node => node.className?.includes('session-spark'));
+  assert.ok(spark, 'the lifetime sparkline renders');
+  assert.equal(spark.children.length, 4, 'one column per bucket');
+  assert.equal(spark.attributes['aria-label'],
+    'Activity over the session lifetime: 12 responses and 5 tool calls in 4 buckets');
+  const bars = walk(spark).filter(node => node.className === 'session-spark-responses' || node.className === 'session-spark-tools');
+  assert.equal(bars.length, 8, 'each bucket draws its responses and tool-call bars');
+  assert.equal(bars.find(bar => bar.className === 'session-spark-responses').style.height, '100%',
+    'the tallest response bucket fills the sparkline');
+  // A finished run keeps its outcome report as the one update statement.
+  const finished = sessionsHarness({ sessions: [runItem({ digest, lastAnswer: 'Mid-run note',
+    managed: { isRoot: true, agentId: 'agent-001', sessionId: `session-${key}`, runId: 'run-1', requestId: 'request-1',
+      run: { objective: 'Redesign the sessions page', agent: 'agent-001' }, report: 'The **saved report**.' },
+    job: { status: 'complete', cancelRequested: false, rootAgent: 'agent-001', priority: 'background' } })], requests: [] });
+  await flush();
+  assert.ok(text(finished.rows()[0]).includes('Outcome: The **saved report**.'));
+  assert.doesNotMatch(text(finished.rows()[0]), /Latest:/, 'the outcome replaces the latest line');
+  // A row without a digest renders no digest zone at all.
+  const plain = sessionsHarness({ sessions: [runItem()], requests: [] });
+  await flush();
+  assert.ok(!walk(plain.list).some(node => node.className?.includes('session-digest')));
+});
+
+test('spawned agents render as compact rows with an expander past three', async () => {
+  const parent = runItem();
+  const child = (seed, status, lastAnswer) => ({ key: String(seed).repeat(64), title: `Child ${seed}`,
+    modified: 1_700_000_000_000, managed: { agentId: `agent-00${seed}`, sessionId: `session-${String(seed).repeat(64)}`,
+      runId: 'run-1', requestId: 'request-1', depth: 1, status, kind: 'coder' },
+    job: { status, cancelRequested: false, rootAgent: 'agent-001' },
+    ...(lastAnswer ? { lastAnswer } : {}) });
+  const harness = sessionsHarness({ sessions: [parent,
+    child(2, 'complete', 'Fixed the flaky test.'), child(3, 'running'), child(4, 'complete'),
+    child(5, 'failed'), child(6, 'complete') ], requests: [] });
+  await flush();
+  const spawned = () => harness.rows().filter(row => row.className?.includes('session-row--child'));
+  assert.equal(spawned().length, 3, 'the first three subagents stay visible');
+  const more = harness.rowButtons('children')[0];
+  assert.equal(more.textContent, 'Show all 5 subagents');
+  // A spawned row carries its own state on the rail and its latest statement.
+  const running = spawned().find(row => row.dataset.key === '3'.repeat(64));
+  assert.match(running.className, /session-rail-running session-rail-live/, 'a running subagent pulses its rail');
+  const finished = spawned().find(row => row.dataset.key === '2'.repeat(64));
+  assert.match(text(finished), /Fixed the flaky test\./, 'the subagent\u2019s latest statement shows unlabeled');
+  assert.match(text(finished), /Fixed the flaky test\./);
+  more.dispatch('click');
+  await flush();
+  assert.equal(spawned().length, 5, 'the expander reveals the rest');
+  assert.equal(harness.rowButtons('children').length, 0, 'and collapses itself away');
+});
+// @relation(RF-SWT-NOC-032, scope=range_end)

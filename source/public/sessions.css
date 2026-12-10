@@ -110,8 +110,6 @@
   .session-toolbar .btn { font-size: .8rem; padding: .3rem .45rem; }
   .session-toolbar .form-check { font-size: .875rem; }
 }
-.session-section + .session-section { margin-top: .75rem; }
-.session-section-title { font-size: .87rem; color: var(--bs-secondary-color); margin: 0 0 .65rem; font-weight: 650; }
 .session-row {
   position: relative; min-width: 0; padding: .8rem 1rem; border: 1px solid var(--bs-border-color);
   border-radius: .65rem; background: #18191b; overflow-wrap: anywhere;
@@ -151,6 +149,47 @@
 .session-status-live::before { content: ""; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; animation: session-pulse 1.6s ease-in-out infinite; }
 @keyframes session-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .session-status-live::before { animation: none; } }
+/* @relation(RF-SW-NOC-026, scope=range_start, role=Implementation) */
+/* The left status rail: one colored edge per managed row so the timeline reads
+   at a glance. The live rail breathes with the badge pulse and goes still under
+   prefers-reduced-motion. Tones mirror the status badge vocabulary. */
+.session-rail::before {
+  content: ""; position: absolute; inset: 0 auto 0 0; width: 3px;
+  border-radius: .65rem 0 0 .65rem; background: var(--bs-border-color);
+}
+.session-rail-running::before, .session-rail-starting::before, .session-rail-waiting::before { background: #b07a45; }
+.session-rail-complete::before, .session-rail-completed::before { background: #3f7a52; }
+.session-rail-failed::before, .session-rail-blocked::before,
+.session-rail-cancelled::before, .session-rail-interrupted::before { background: #8a4444; }
+.session-rail-live::before { animation: session-rail-pulse 1.6s ease-in-out infinite; }
+@keyframes session-rail-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .session-rail-live::before { animation: none; } }
+/* The digest: stat chips on the left, the simplified lifetime sparkline on the
+   right. Everything comes from the row's own snapshot digest; nothing here is
+   computed from the transcript. */
+.session-digest { display: flex; align-items: flex-end; justify-content: space-between; gap: .35rem .9rem; margin-top: .5rem; }
+.session-stats { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .45rem; min-width: 0; }
+.session-stat {
+  background: var(--bs-tertiary-bg); border: 1px solid var(--bs-border-color); border-radius: .8rem;
+  padding: .1rem .55rem; font-size: .74rem; color: var(--bs-secondary-color); white-space: nowrap;
+}
+.session-spark { display: flex; align-items: flex-end; gap: 1px; height: 1.1rem; flex: none; }
+.session-spark-bucket { display: flex; align-items: flex-end; gap: 1px; width: 5px; height: 100%; }
+.session-spark-bucket > span { display: block; width: 2px; min-height: 1px; border-radius: 1px 1px 0 0; }
+.session-spark-responses { background: #5bc8dc; }
+.session-spark-tools { background: #d9a441; }
+/* A spawned row's own latest statement, clamped to one line to keep the rail
+   scannable. */
+.session-preview--latest { -webkit-line-clamp: 1; font-size: .84rem; margin-top: .25rem; }
+@media (max-width: 575.98px) {
+  /* Narrow screens stack the sparkline under the chips and let both wrap;
+     the rail is 3px and stays. */
+  .session-digest { flex-wrap: wrap; }
+  .session-spark { margin-left: 0; }
+  .session-stat { font-size: .7rem; padding: .08rem .45rem; }
+  .session-row--run { padding: .8rem .9rem; }
+}
+/* @relation(RF-SW-NOC-026, scope=range_end) */
 /* @relation(RF-SW-FLOOR-085, scope=range_end) */
 /* @relation(RF-SW-NOC-024, scope=range_start, role=Implementation) */
 /* The active run row's one bounded extra: the time-bound budget line, using the

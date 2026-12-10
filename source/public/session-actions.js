@@ -120,7 +120,11 @@ function phantomRunItems() {
   const covered = new Set(sessions.map(item => item.managed?.requestId));
   return [...requestRows.values()]
     .filter(row => !covered.has(row.id) && !terminalStatus(row.status))
-    .map(row => ({ key: `request:${row.id}`, title: row.title, modified: 0,
+    // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
+    // A phantom is by definition the newest submission — its session has not
+    // even appeared yet — so it carries now as its ordering stamp until the
+    // real row's receivedAt takes over.
+    .map(row => ({ key: `request:${row.id}`, title: row.title, modified: Date.now(),
       managed: { requestId: row.id, runId: row.runId, agentId: rootAgentId, isRoot: true },
       job: { status: row.status, cancelRequested: row.cancelRequested, rootAgent: row.root, priority: row.priority } }));
 }
