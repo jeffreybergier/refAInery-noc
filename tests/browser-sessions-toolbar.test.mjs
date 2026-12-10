@@ -55,6 +55,8 @@ function makeNode(tag) {
     appendChild(child) { this.append(child); return child; },
     prepend(...nodes) { this.children.unshift(...nodes.filter(Boolean)); for (const child of nodes) child.parent = this; },
     insertBefore(child, before) {
+      if (child === before) return;
+      child.remove();
       const index = before ? this.children.indexOf(before) : -1;
       this.children.splice(index < 0 ? this.children.length : index, 0, child);
       child.parent = this;
@@ -130,7 +132,7 @@ function sessionsHarness(options = {}) {
   // demand, exactly like the detail harness.
   const intake = makeNode('form');
   const submit = makeNode('button');
-  intake.querySelector = selector => selector === 'button' ? submit : null;
+  intake.querySelector = selector => selector === 'button[type="submit"]' ? submit : null;
   intake.elements = { goal: makeNode('textarea'), root: makeNode('select'),
     priority: makeNode('select'), timeBound: makeNode('select') };
   // The stub mirrors the markup's defaults: the first option of each select.
@@ -208,6 +210,9 @@ function sessionsHarness(options = {}) {
       return answer === undefined ? true : answer;
     },
   };
+  const wideToolbar = { matches: options.wide ?? false, addEventListener(name, listener) { this[name] = listener; },
+    resize(wide) { this.matches = wide; this.change?.(); } };
+  windowStub.matchMedia = () => wideToolbar;
   const fetchImpl = async (url, init) => {
     const parsed = new URL(url, 'http://noc.test');
     state.fetches.push(parsed.pathname);
@@ -263,14 +268,14 @@ function sessionsHarness(options = {}) {
   const page = source('session-ui.js') + '\n' + source('session-list.js') + '\n' + source('sessions.js')
     + '\n' + source('session-actions.js') + '\n' + source('desk.js') + `
 ;globalThis.__page = {
-  setDeskPanel, renderList, measureToolbar, applySessions, applySnapshot,
-  getScope: () => scope, isPanelOpen: () => panelOpen,
+  renderList, measureToolbar, applySessions, applySnapshot,
+  getScope: () => scope, isPanelOpen: () => toolbarPopup === 'intake',
   sessionRow, runDetailNode, filterSessionUnits, expandedRuns,
 };`;
   vm.runInContext(page, context, { filename: 'sessions-page.js' });
   const list = nodesById.get('sessions');
   return { context, page: context.__page, nodesById, document, location, window: windowStub,
-    streams, resizeObservers, state, scopeButtons, intake, submit, list,
+    streams, resizeObservers, wideToolbar, state, scopeButtons, intake, submit, list,
     sessionStorage: sessionStorageMap, localStorage: localStorageMap, windowEvents,
     rowButtons(action) {
       return walk(list).filter(node => node.dataset?.action === action && node.tagName === 'button');
@@ -291,7 +296,7 @@ test('the ?tab=desk query opens the intake popover instead of a retired view', a
   assert.equal(panel.hidden, false);
   assert.equal(toggle.attributes['aria-expanded'], 'true');
   assert.equal(harness.page.getScope(), 'managed', 'the popover is not a scope of its own');
-  // The FLOOR availability chip is the toolbar's left-hand status.
+  // The FLOOR availability status stays visible outside either popover.
   assert.equal(harness.nodesById.get('desk-health').textContent, 'FLOOR is ready.');
   // The retired view leaves no trace in the script's storage either.
   assert.equal(harness.localStorage.has('refainery-session-view'), false, 'the old desk view key is never written');
@@ -335,6 +340,57 @@ test('the intake popover opens, closes on Escape and on an outside press, and re
   assert.equal(panel.hidden, false, 'interacting with the controls keeps the popover open');
 });
 
+test('the toolbar switches between inline controls and independent compact panels without losing state', async () => {
+  const harness = sessionsHarness({ wide: true });
+  await flush();
+  const get = id => harness.nodesById.get(id);
+  const filters = get('filter-panel'), intakeOptions = get('desk-panel'), advanced = get('advanced-panel');
+  assert.equal(filters.hidden, false);
+  assert.equal(intakeOptions.hidden, false);
+  assert.equal(get('filter-toggle').hidden, true);
+  assert.equal(get('desk-toggle').hidden, true);
+  assert.equal(advanced.hidden, true);
+  get('advanced-toggle').dispatch('click');
+  assert.equal(advanced.hidden, false);
+  harness.document.dispatch('keydown', { key: 'Escape' });
+  assert.equal(advanced.hidden, true);
+  assert.equal(intakeOptions.hidden, false, 'Escape leaves desktop intake settings inline');
+
+  get('session-search').value = 'draft filter';
+  get('unread-only').checked = true;
+  get('unread-only').dispatch('change');
+  get('session-sort').value = 'updated';
+  get('session-sort').dispatch('change');
+  harness.intake.elements.goal.value = 'unsent goal';
+  harness.intake.elements.priority.value = 'background';
+  harness.wideToolbar.resize(false);
+  assert.equal(filters.hidden, true);
+  assert.equal(intakeOptions.hidden, true);
+  assert.match(get('filter-toggle').textContent, /· 1$/);
+  get('filter-toggle').dispatch('click');
+  assert.equal(filters.hidden, false);
+  assert.equal(get('filter-toggle').attributes['aria-expanded'], 'true');
+  get('desk-toggle').dispatch('click');
+  assert.equal(filters.hidden, true, 'only one compact panel can be open');
+  assert.equal(get('filter-toggle').attributes['aria-expanded'], 'false');
+  assert.equal(intakeOptions.hidden, false);
+  assert.equal(advanced.hidden, false, 'thinking levels live directly inside compact intake');
+  let focused = false;
+  get('desk-toggle').focus = () => { focused = true; };
+  harness.document.dispatch('keydown', { key: 'Escape' });
+  assert.equal(intakeOptions.hidden, true);
+  assert.equal(focused, true);
+
+  harness.wideToolbar.resize(true);
+  assert.equal(filters.hidden, false);
+  assert.equal(intakeOptions.hidden, false);
+  assert.equal(get('session-search').value, 'draft filter');
+  assert.equal(get('unread-only').checked, true);
+  assert.equal(get('session-sort').value, 'updated');
+  assert.equal(harness.intake.elements.goal.value, 'unsent goal');
+  assert.equal(harness.intake.elements.priority.value, 'background');
+});
+
 test('the toolbar measures itself into the reserved page height', async () => {
   const harness = sessionsHarness();
   await flush();
@@ -358,7 +414,8 @@ test('the toolbar markup is the single home of the relocated intake', () => {
   const occurrences = pattern => (html.match(pattern) ?? []).length;
   // Every relocated control appears exactly once in the page.
   for (const id of ['intake', 'goal', 'root', 'priority', 'time-bound', 'agent-levels', 'agent-level-rows',
-    'receipt', 'request-state', 'steering-state', 'desk-toolbar', 'desk-toggle', 'desk-panel']) {
+    'receipt', 'request-state', 'steering-state', 'desk-toolbar', 'desk-toggle', 'desk-panel', 'advanced-toggle',
+    'advanced-panel', 'session-search', 'unread-only', 'session-sort', 'filter-toggle', 'filter-panel']) {
     assert.equal(occurrences(new RegExp(`id="${id}"`, 'g')), 1, `#${id} occurs exactly once`);
   }
   // The retired surfaces occur zero times.
@@ -370,16 +427,16 @@ test('the toolbar markup is the single home of the relocated intake', () => {
   assert.match(html, /id="goal"[^>]*maxlength="65536"/);
   assert.match(html, /id="desk-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="desk-panel"/);
   assert.match(html, /id="desk-panel"[^>]*aria-label="Goal intake"[^>]*hidden/);
-  assert.match(html, /id="desk-toolbar"[^>]*class="page-toolbar"[^>]*role="region"[^>]*aria-label="Goal desk"/);
+  assert.match(html, /id="filter-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="filter-panel"/);
+  assert.match(html, /id="advanced-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="advanced-panel"/);
+  assert.match(html, /id="desk-toolbar"[^>]*class="page-toolbar"[^>]*role="region"[^>]*aria-label="Sessions toolbar"/);
   // The bar is pinned outside the scrolling main.
   assert.ok(html.indexOf('<div id="desk-toolbar"') > html.indexOf('</main>'), 'the toolbar is outside main');
-  // The intake controls live inside the popover; the composer sits in the toolbar
-  // but outside the popover. The toolbar is the last block before the config
-  // dialog, so the panel runs to the toolbar's own closing tag.
+  // Both lanes live in the toolbar, but search and the composer stay available
+  // outside the settings panels. The settings do not have duplicate controls.
   const toolbarEnd = html.indexOf('<dialog id="config-dialog"');
   const toolbar = html.slice(html.indexOf('<div id="desk-toolbar"'), toolbarEnd);
-  const panelStart = html.indexOf('<div id="desk-panel"');
-  const panel = html.slice(panelStart, toolbarEnd);
+  const panel = toolbar.slice(toolbar.indexOf('<div id="desk-panel"'), toolbar.indexOf('type="submit"'));
   for (const marker of ['id="root"', 'id="priority"', 'id="time-bound"', 'id="agent-levels"', 'id="request-state"',
     'id="steering-state"']) {
     assert.ok(toolbar.includes(marker), `${marker} is inside the toolbar`);
@@ -389,10 +446,12 @@ test('the toolbar markup is the single home of the relocated intake', () => {
     assert.ok(toolbar.includes(marker), `${marker} is inside the toolbar`);
     assert.ok(!panel.includes(marker), `${marker} is the composer, not an intake setting`);
   }
-  // The page keeps the controls the toolbar does not own.
-  for (const id of ['session-panel', 'session-search', 'unread-only', 'mark-all-read', 'session-refresh',
-    'list-status', 'sessions', 'config-dialog']) {
-    assert.ok(html.includes(`id="${id}"`), `#${id} stays on the page`);
+  for (const id of ['session-search', 'unread-only', 'session-sort']) {
+    assert.ok(toolbar.includes(`id="${id}"`), `#${id} is inside the browse lane`);
+  }
+  // Bulk-read and refresh are list actions, not filtering options.
+  for (const id of ['session-panel', 'mark-all-read', 'session-refresh', 'list-status', 'sessions']) {
+    assert.ok(html.slice(0, html.indexOf('</main>')).includes(`id="${id}"`), `#${id} stays above the toolbar`);
   }
 });
 
@@ -499,13 +558,12 @@ test('the intake controls desk.js resolves through the form are form-associated 
     assert.ok(owned.length, `desk.js reads form.elements.${name}: a control named ${name} must belong to #intake`);
     assert.equal(owned.length, 1, `exactly one control named ${name} belongs to #intake`);
   }
-  // The relocated popover is outside the form element, so ownership is stated by
-  // the control's own form attribute — the only way form.elements can see it.
+  // Moving between a popover and inline controls must not change the form owner.
   for (const id of ['root', 'priority', 'time-bound']) {
     const node = markup.elements.find(candidate => candidate.attributes.id === id);
     assert.ok(node, `#${id} is on the page`);
     assert.equal(formOwnerOf(node), 'intake', `#${id} belongs to the intake form`);
-    assert.ok(intake.ancestors.includes(node) || node.attributes.form === 'intake',
+    assert.ok(node.ancestors.includes(intake) || node.attributes.form === 'intake',
       `#${id} is either nested in #intake or names it as its form owner`);
   }
   // And the composer keeps the semantics the form is for.
@@ -972,6 +1030,26 @@ test('the managed timeline orders by submission and never bounces on activity', 
   ] });
   await flush();
   assert.deepEqual(orderedRuns(pi), ['d'.repeat(64), 'c'.repeat(64)]);
+});
+
+test('choosing a sort updates the list without changing the defaults in other views', async () => {
+  const older = runAt('1', '2026-11-29T10:00:00Z', 1_700_000_100_000);
+  const newer = runAt('2', '2026-11-29T12:00:00Z', 1_700_000_050_000);
+  const harness = sessionsHarness({ sessions: [older, newer], requests: [] });
+  await flush();
+  const sort = harness.nodesById.get('session-sort');
+  assert.equal(sort.value, 'submitted');
+  sort.value = 'updated';
+  sort.dispatch('change');
+  assert.deepEqual(orderedRuns(harness), ['1'.repeat(64), '2'.repeat(64)]);
+  sort.value = 'updated-asc';
+  sort.dispatch('change');
+  assert.deepEqual(orderedRuns(harness), ['2'.repeat(64), '1'.repeat(64)]);
+  harness.scopeButtons.find(button => button.dataset.scope === 'all').dispatch('click');
+  assert.equal(sort.value, 'updated');
+  assert.deepEqual(orderedRuns(harness), ['1'.repeat(64), '2'.repeat(64)]);
+  harness.scopeButtons.find(button => button.dataset.scope === 'managed').dispatch('click');
+  assert.equal(sort.value, 'updated-asc');
 });
 
 test('managed cards lead with linked goals and show an inline runtime and activity chart', async () => {

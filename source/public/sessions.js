@@ -15,36 +15,66 @@ async function markListSession(item, button) {
 
 const scopeButtons = [...document.querySelectorAll('[data-scope]')];
 // @relation(RF-SW-NOC-023, scope=range_start, role=Implementation)
-// The Goal Desk is no longer a view: the toolbar is always pinned, and the whole
-// intake lives behind one settings popover. The popover reuses the session view
-// toggle's contract — aria-expanded tracks hidden, Escape closes and returns
-// focus to the toggle, a press outside closes and a press inside does not. There
-// is deliberately no focus trap, matching the session view's panel.
+// One set of controls keeps its values and form ownership when its group
+// switches between inline and popover layout. Only one popover can be open.
+const toolbar = byId('desk-toolbar');
+const filterToggle = byId('filter-toggle'), filterPanel = byId('filter-panel');
 const deskToggle = byId('desk-toggle'), deskPanel = byId('desk-panel');
-let panelOpen = false;
-function setDeskPanel(open, restoreFocus) {
-  if (panelOpen === open) return;
-  panelOpen = open;
-  deskPanel.hidden = !open;
-  deskToggle.setAttribute('aria-expanded', String(open));
-  if (!open && restoreFocus) deskToggle.focus();
+const advancedToggle = byId('advanced-toggle'), advancedPanel = byId('advanced-panel');
+const popovers = {
+  filters: { toggle: filterToggle, panel: filterPanel },
+  intake: { toggle: deskToggle, panel: deskPanel },
+  advanced: { toggle: advancedToggle, panel: advancedPanel },
+};
+const wideToolbar = window.matchMedia('(min-width: 66rem)');
+let toolbarPopup = null;
+
+function showToolbar() {
+  const wide = wideToolbar.matches;
+  toolbar.dataset.layout = wide ? 'wide' : 'compact';
+  filterToggle.hidden = deskToggle.hidden = wide;
+  advancedToggle.hidden = !wide;
+  filterPanel.hidden = !wide && toolbarPopup !== 'filters';
+  deskPanel.hidden = !wide && toolbarPopup !== 'intake';
+  advancedPanel.hidden = wide && toolbarPopup !== 'advanced';
+  for (const [name, { toggle }] of Object.entries(popovers)) {
+    toggle.setAttribute('aria-expanded', String(toolbarPopup === name));
+  }
 }
-deskToggle.addEventListener('click', () => {
-  setDeskPanel(!panelOpen, false);
-  rememberTab(panelOpen ? 'desk' : scope);
-});
+
+function setToolbarPopup(name, restoreFocus = false) {
+  const previous = toolbarPopup;
+  toolbarPopup = name;
+  showToolbar();
+  if (restoreFocus && previous) popovers[previous].toggle.focus();
+}
+for (const [name, { toggle }] of Object.entries(popovers)) {
+  toggle.addEventListener('click', () => setToolbarPopup(toolbarPopup === name ? null : name));
+}
 document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && panelOpen) setDeskPanel(false, true);
+  if (event.key === 'Escape' && toolbarPopup) setToolbarPopup(null, true);
 });
-document.addEventListener('pointerdown', event => {
-  if (panelOpen && !deskPanel.contains(event.target) && !deskToggle.contains(event.target)) setDeskPanel(false, false);
+function closeToolbarPopupOutside({ target }) {
+  if (!toolbarPopup) return;
+  const { panel, toggle } = popovers[toolbarPopup];
+  if (!panel.contains(target) && !toggle.contains(target)) setToolbarPopup(null);
+}
+document.addEventListener('pointerdown', closeToolbarPopupOutside);
+document.addEventListener('focusin', closeToolbarPopupOutside);
+wideToolbar.addEventListener('change', () => {
+  const focused = document.activeElement;
+  if (wideToolbar.matches) {
+    setToolbarPopup(advancedPanel.contains(focused) ? 'advanced' : null);
+    if (focused === filterToggle) search.focus();
+    if (focused === deskToggle) byId('root').focus();
+  } else {
+    setToolbarPopup(deskPanel.contains(focused) ? 'intake' : filterPanel.contains(focused) ? 'filters' : null);
+    if (focused === advancedToggle) deskToggle.focus();
+  }
 });
 
-// The page reserves the toolbar's measured height so no list content hides
-// behind it; a CSS default keeps the page usable before or without this script.
-// The safe-area inset is inside the bar's own padding, so the measured height
-// already accounts for it.
-const toolbar = byId('desk-toolbar');
+// Reserve the measured height, including the safe-area inset, so the list can
+// scroll clear of both lanes. The popovers float above and do not add height.
 const measureToolbar = () => {
   document.documentElement.style.setProperty('--session-toolbar-height', `${toolbar.getBoundingClientRect().height}px`);
 };
@@ -53,22 +83,32 @@ window.addEventListener('resize', measureToolbar);
 measureToolbar();
 // @relation(RF-SW-NOC-023, scope=range_end)
 
-let scope = 'managed', deskOpen = false;
-// `desk` stays a recognized value — it opens the settings popover — while the
-// Goal Desk stops being a view of its own.
+let scope = 'managed';
+const sort = byId('session-sort'), submittedOption = byId('sort-submitted');
+const sortsByScope = new Map();
+// `desk` remains a bookmark for the intake settings, not a separate view.
 const tabPattern = /^(desk|managed|pi|all)$/;
 const tabParam = new URLSearchParams(location.search).get('tab');
 if (tabPattern.test(tabParam ?? '')) {
-  deskOpen = tabParam === 'desk';
-  if (!deskOpen) scope = tabParam;
+  if (tabParam !== 'desk') scope = tabParam;
 } else try {
   const saved = localStorage.getItem('refainery-session-scope');
   if (scopeButtons.some(button => button.dataset.scope === saved)) scope = saved;
 } catch { /* A private browsing context can deny storage. */ }
-const showScope = () => scopeButtons.forEach(button =>
-  button.setAttribute('aria-pressed', String(button.dataset.scope === scope)));
+function updateFilterCount() {
+  // Search is always visible. Count the scope and unread filters hidden in compact mode.
+  const count = Number(scope !== 'managed') + Number(unreadOnly.checked);
+  filterToggle.textContent = count ? `Filter & sort · ${count}` : 'Filter & sort';
+  filterToggle.setAttribute('aria-label', count ? `Filter & sort, ${count} active ${count === 1 ? 'filter' : 'filters'}` : 'Filter & sort');
+}
+function showScope() {
+  for (const button of scopeButtons) button.setAttribute('aria-pressed', String(button.dataset.scope === scope));
+  submittedOption.hidden = submittedOption.disabled = scope !== 'managed';
+  sort.value = sortsByScope.get(scope) ?? (scope === 'managed' ? 'submitted' : 'updated');
+  updateFilterCount();
+}
 showScope();
-if (deskOpen) setDeskPanel(true, false);
+setToolbarPopup(tabParam === 'desk' ? (wideToolbar.matches ? 'advanced' : 'intake') : null);
 const rememberTab = tab => {
   const url = new URL(location.href);
   url.searchParams.set('tab', tab);
@@ -91,7 +131,7 @@ function renderList() {
   // Active requests whose root session is absent from the session list still
   // render, as managed run rows: the retired active-goals strip covered exactly
   // this gap, and the run row now owns it.
-  const units = filterSessionUnits([...sessions, ...phantomRunItems()], scope, query, unreadOnly.checked);
+  const units = filterSessionUnits([...sessions, ...phantomRunItems()], scope, query, unreadOnly.checked, sort.value);
   const matching = units.flatMap(unit => [unit.item, ...unit.children]);
   // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
   // Every matching subagent row stays visible under its run.
@@ -103,10 +143,8 @@ function renderList() {
   // @relation(RF-SW-FLOOR-063, scope=line, role=Implementation)
   markAll.hidden = !sessions.some(item => item.unread);
   // @relation(RF-SW-NOC-026, scope=range_start, role=Implementation)
-  // The managed timeline is one list ordered by submission: the status
-  // sections are retired, because status now lives on the row — the rail and
-  // the badge — instead of in position, and a submission order keeps a
-  // long-running job from bouncing on every transcript write.
+  // One list without status sections. The managed default sorts by submission
+  // so a long-running job doesn't bounce on each transcript write.
   const ids = new Set(units.map(unit => unit.id));
   for (const [id, row] of rows) if (!ids.has(id)) {
     row.node.remove();
@@ -201,7 +239,14 @@ async function markEverythingRead() {
 // @relation(RF-SW-FLOOR-063, scope=range_end)
 // @relation(RF-SW-FLOOR-061, scope=range_start, role=Implementation)
 search.addEventListener('input', renderList);
-unreadOnly.addEventListener('change', renderList);
+unreadOnly.addEventListener('change', () => {
+  updateFilterCount();
+  renderList();
+});
+sort.addEventListener('change', () => {
+  sortsByScope.set(scope, sort.value);
+  renderList();
+});
 // @relation(RF-SW-FLOOR-061, scope=range_end)
 refresh.addEventListener('click', reload);
 // @relation(RF-SW-FLOOR-063, scope=line, role=Implementation)

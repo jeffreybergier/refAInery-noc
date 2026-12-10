@@ -169,11 +169,11 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
   assert.equal(home.status, 200);
   assert.equal(home.headers.get('referrer-policy'), 'same-origin');
   const homePage = await home.text();
-  assert.match(homePage, /<h1[^>]*>Pi sessions<\/h1>/);
+  assert.match(homePage, /<h1[^>]*>Sessions<\/h1>/);
   // @relation(RF-SW-NOC-023, scope=range_start, role=Test)
   assert.doesNotMatch(homePage, /data-view="desk"/, 'the desk tab is retired');
   assert.doesNotMatch(homePage, /id="goal-desk"/, 'the Goal Desk full-page view is gone');
-  assert.match(homePage, /id="desk-toolbar"[^>]*class="page-toolbar"[^>]*role="region"[^>]*aria-label="Goal desk"/);
+  assert.match(homePage, /id="desk-toolbar"[^>]*class="page-toolbar"[^>]*role="region"[^>]*aria-label="Sessions toolbar"/);
   assert.match(homePage, /id="desk-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="desk-panel"/);
   assert.match(homePage, /id="desk-panel"[^>]*aria-label="Goal intake"[^>]*hidden/);
   assert.equal((homePage.match(/id="active-goals/g) ?? []).length, 0, 'the active-goals strip is gone');
@@ -188,7 +188,7 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
   assert.doesNotMatch(homePage, /href="\/goals">Goal Desk/);
   const desk = await fetch(base + '/goals', { headers, redirect: 'manual' });
   assert.equal(desk.status, 303);
-  assert.equal(desk.headers.get('location'), '/?tab=desk', 'a bookmarked /goals opens the toolbar popover');
+  assert.equal(desk.headers.get('location'), '/?tab=desk', 'a bookmarked /goals exposes toolbar intake settings');
   assert.equal((await fetch(base + '/goals', { headers })).url, `${base}/?tab=desk`);
   assert.equal((await fetch(`${base}/?tab=desk`, { headers })).status, 200, 'the tab parameter is allowed on pages');
   assert.equal((await fetch(`${base}/sessions?tab=desk`, { headers })).status, 200);

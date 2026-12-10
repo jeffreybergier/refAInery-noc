@@ -10,8 +10,7 @@
 .config-schema-table { --bs-table-bg: transparent; }
 .config-schema-table th, .config-schema-table td { vertical-align: top; }
 /* @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_start, role=Implementation) */
-/* The thinking-level rows survive the Goal Desk's move into the toolbar popover:
-   the tree, the preselection and the override map are unchanged, only their home. */
+/* Thinking levels keep the same tree and override map in both toolbar layouts. */
 .desk-agents { border: 1px solid var(--bs-border-color); border-radius: .5rem; padding: .5rem .65rem; margin-bottom: .6rem; background: #141516; }
 .desk-agents-heading { font-size: .78rem; font-weight: 650; margin-bottom: .4rem; }
 .desk-agents-heading span { font-weight: 400; color: var(--bs-secondary-color); }
@@ -19,97 +18,86 @@
 .desk-agents .desk-agent-row + .desk-agent-row { border-top: 1px solid #232527; }
 .desk-agent-name { font-size: .85rem; font-weight: 550; min-width: 0; overflow-wrap: anywhere; }
 .desk-agent-model { display: block; font-size: .72rem; color: var(--bs-secondary-color); font-weight: 400; }
+.desk-agents:not([hidden]) + .desk-no-agent-options { display: none; }
 .desk-agents .desk-agent-row select { width: 9.5rem; font-size: .8rem; padding: .25rem 1.9rem .25rem .5rem; }
 /* @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_end) */
 /* @relation(RF-SW-NOC-023, scope=range_start, role=Implementation) */
 /* The page reserves the pinned toolbar's height so no list content hides behind
    it; sessions.js keeps --session-toolbar-height measured from the bar, and this
    static default keeps the page usable before or without that script. */
-:root { --session-toolbar-height: 6.5rem; }
+:root { --session-toolbar-height: 8rem; }
 /* The page's own block padding, not a Bootstrap utility: .py-4 would put an
    !important padding-bottom on <main> that outranks this reservation and lets the
    list scroll under the bar. The top keeps the 1.5rem .py-4 used to give. */
 #main { padding-top: 1.5rem; padding-bottom: calc(var(--session-toolbar-height) + 1.5rem); }
 .session-row { scroll-margin-bottom: calc(var(--session-toolbar-height) + .75rem); }
-/* The pinned bottom toolbar: FLOOR availability left, the one goal composer
-   centre, the whole intake behind one settings popover right. It floats above
-   the list (z-index 1030, below any Bootstrap modal) and reserves its measured
-   height through --session-toolbar-height. Modelled on the session view's
-   .detail-toolbar; the declarations are transcribed rather than shared because
-   session-detail.css is not loaded by this page. */
+/* Keep browse and intake on separate lanes. A compact panel floats above
+   both lanes; switching to inline layout changes no control's DOM position. */
 .page-toolbar {
+  --toolbar-inset: clamp(.75rem, 2.5vw, 1.4rem);
   position: fixed; inset: auto 0 0 0; z-index: 1030;
-  display: flex; align-items: center; gap: .5rem .9rem;
-  padding: .55rem clamp(.75rem, 2.5vw, 1.4rem);
-  padding-bottom: calc(.55rem + env(safe-area-inset-bottom));
+  padding: .5rem var(--toolbar-inset) calc(.5rem + env(safe-area-inset-bottom));
   background: #17181af0; border-top: 1px solid #45413e;
   box-shadow: 0 -.35rem 1.1rem #00000059;
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
 }
-.page-toolbar-run { display: flex; align-items: center; min-width: 0; }
-.page-toolbar-health { font-size: .78rem; color: var(--bs-secondary-color); overflow-wrap: anywhere; }
-.page-toolbar-composer { flex: 1 1 20rem; min-width: 0; max-width: 44rem; margin-inline: auto; }
-.page-toolbar-form { margin: 0; }
-.page-toolbar-input { display: flex; align-items: flex-end; gap: .5rem; }
-/* refainery.css gives every textarea.form-control a 180px min-height; the bar
-   would be that tall without this override. */
-.page-toolbar-input textarea.form-control {
-  flex: 1; min-width: 0; min-height: 2.3rem; resize: none;
-  padding-block: .38rem; font-size: .87rem;
-}
-.page-toolbar-input button { flex: none; white-space: nowrap; font-size: .87rem; }
-.page-toolbar-note { margin: .1rem 0 0; font-size: .74rem; color: var(--bs-secondary-color); overflow-wrap: anywhere; }
+.page-toolbar-row, .page-toolbar-feedback { max-width: 80rem; margin-inline: auto; }
+.page-toolbar-row { display: flex; align-items: center; gap: .45rem; }
+.page-toolbar-browse { padding-bottom: .45rem; margin-bottom: .45rem; border-bottom: 1px solid #373432; }
+.page-toolbar-browse input[type="search"], .page-toolbar-input textarea.form-control { flex: 1; width: 0; min-width: 0; }
+/* Override the shared form's 180px minimum for the pinned goal composer. */
+.page-toolbar-input textarea.form-control { min-height: 2.3rem; resize: none; padding-block: .3rem; font-size: .87rem; }
+.page-toolbar-input > .btn-submit { flex: none; white-space: nowrap; font-size: .82rem; padding-inline: .65rem; }
+.page-toolbar-feedback { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 .65rem; }
+.page-toolbar-note { margin: .2rem 0 0; font-size: .74rem; color: var(--bs-secondary-color); overflow-wrap: anywhere; }
 .page-toolbar-note:empty { display: none; }
-/* The settings cluster stretches to the bar's full height so the popover's
-   anchor is the bar's top edge even when a tall composer pushes the button. */
-.page-toolbar-view { position: relative; flex: none; align-self: stretch; display: flex; align-items: center; }
 .page-toolbar-toggle {
-  padding: .34rem .8rem; border: 1px solid #565453; border-radius: .5rem;
-  background: #202123; color: var(--bs-body-color);
-  font-size: .72rem; font-weight: 650; letter-spacing: .085em; text-transform: uppercase;
-  cursor: pointer;
+  flex: none; padding: .38rem .58rem; border: 1px solid #565453; border-radius: .5rem;
+  background: #202123; color: var(--bs-body-color); font-size: .8rem; font-weight: 600; cursor: pointer;
 }
-.page-toolbar-toggle:hover { border-color: var(--furnace); color: var(--furnace); }
-.page-toolbar-toggle[aria-expanded="true"] { border-color: var(--furnace); color: var(--furnace); background: #241d17; }
+.page-toolbar-toggle:hover, .page-toolbar-toggle[aria-expanded="true"] { border-color: var(--furnace); color: var(--furnace); }
+.page-toolbar-toggle:focus-visible, .session-scopes button:focus-visible { outline: 2px solid var(--furnace); outline-offset: 2px; }
 .page-toolbar-panel {
-  position: absolute; bottom: calc(100% + .55rem); right: 0; z-index: 1;
-  width: min(26rem, calc(100vw - 1.5rem)); max-height: min(70vh, 30rem); overflow-y: auto;
-  padding: .7rem .8rem .55rem;
+  position: absolute; bottom: calc(100% + .35rem); inset-inline-end: var(--toolbar-inset); z-index: 1;
+  width: min(29rem, calc(100% - 2 * var(--toolbar-inset)));
+  max-height: min(28rem, calc(100vh - var(--session-toolbar-height) - .75rem));
+  max-height: min(28rem, calc(100dvh - var(--session-toolbar-height) - .75rem));
+  overflow: auto; padding: .65rem .75rem;
   background: #1a1b1d; border: 1px solid #45413e; border-radius: .6rem; box-shadow: 0 .4rem 1.2rem #0009;
 }
-.page-toolbar-fields { display: flex; flex-wrap: wrap; gap: .35rem .75rem; align-items: end; margin-bottom: .6rem; }
-.page-toolbar-field { display: grid; min-width: 0; flex: 1 1 7rem; gap: .17rem; }
-.page-toolbar-field label { font-size: .78rem; margin-bottom: .2rem; color: var(--bs-secondary-color); font-weight: 600; }
+#filter-panel:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; font-size: .85rem; }
+#filter-panel > .session-scopes { flex-basis: 100%; }
+.session-sort { display: flex; align-items: center; gap: .35rem; min-width: 0; }
+.session-sort label, #filter-panel .form-check { white-space: nowrap; }
+.page-toolbar-fields { display: flex; flex-wrap: wrap; gap: .45rem .65rem; align-items: end; min-width: 0; }
+.page-toolbar-field { display: grid; min-width: 0; flex: 1 1 6.25rem; gap: .15rem; }
+.page-toolbar-field label { font-size: .75rem; color: var(--bs-secondary-color); font-weight: 600; }
 .page-toolbar-field select { min-width: 0; background-color: #141517; font-size: .81rem; }
-/* @relation(RF-SW-NOC-023, scope=range_end) */
-@media (max-width: 575.98px) {
-  /* @relation(RF-SW-NOC-023, scope=range_start, role=Implementation) */
-  .page-toolbar { flex-wrap: wrap; gap: .45rem .6rem; }
-  .page-toolbar-run { flex: 1 1 auto; }
-  .page-toolbar-composer { order: 3; flex: 1 1 100%; max-width: none; margin-inline: 0; }
-  .page-toolbar-panel { width: calc(100vw - 1.5rem); }
-  .desk-agents .desk-agent-row select { width: 7.5rem; }
-  /* @relation(RF-SW-NOC-023, scope=range_end) */
+.page-toolbar:not([data-layout="wide"]) #advanced-panel { position: static; width: auto; max-height: none; padding: .5rem 0 0; border: 0; box-shadow: none; }
+.page-toolbar[data-layout="wide"] :is(#filter-panel, #desk-panel) {
+  position: static; width: auto; max-height: none; padding: 0; overflow: visible; border: 0; background: none; box-shadow: none;
 }
+.page-toolbar[data-layout="wide"] #filter-panel { flex-wrap: nowrap; }
+.page-toolbar[data-layout="wide"] #filter-panel > .session-scopes { flex-basis: auto; flex-wrap: nowrap; }
+.page-toolbar[data-layout="wide"] #desk-panel { display: flex; align-items: end; gap: .45rem; flex: 0 1 28rem; min-width: 0; }
+.page-toolbar[data-layout="wide"] .page-toolbar-fields { flex: 1; flex-wrap: nowrap; }
+@media (max-width: 575.98px) {
+  .desk-agents .desk-agent-row select { width: 7.5rem; }
+}
+/* @relation(RF-SW-NOC-023, scope=range_end) */
 /* @relation(RF-SW-FLOOR-078, scope=range_start, role=Implementation) */
-.session-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.25rem; background: #171819; }
-.session-toolbar input[type="search"] { flex: 1 1 18rem; width: auto; min-width: 0; }
-.session-scopes { display: flex; flex-wrap: wrap; gap: .35rem; margin-bottom: .85rem; }
+.session-list-summary { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .5rem; margin-bottom: .65rem; }
+.session-list-summary > p { margin-inline-end: auto; }
+.session-scopes { display: flex; flex-wrap: wrap; gap: .2rem; }
 .session-scopes button {
   background: transparent; color: var(--bs-secondary-color); border: 1px solid transparent;
-  border-radius: .45rem; padding: .5rem .9rem; font-weight: 600;
+  border-radius: .45rem; padding: .32rem .46rem; font-weight: 600; white-space: nowrap;
 }
 .session-scopes button:hover { color: var(--bs-body-color); }
 .session-scopes button[aria-pressed="true"] {
   background: #30221b; color: var(--bs-link-color); border-color: #594032;
 }
 .session-list { display: grid; gap: .65rem; min-width: 0; }
-@media (max-width: 575.98px) {
-  .session-toolbar { gap: .5rem; }
-  .session-toolbar input[type="search"] { flex-basis: 100%; }
-  .session-toolbar .btn { font-size: .8rem; padding: .3rem .45rem; }
-  .session-toolbar .form-check { font-size: .875rem; }
-}
 .session-row {
   position: relative; min-width: 0; padding: .8rem 1rem; border: 1px solid var(--bs-border-color);
   border-radius: .65rem; background: #18191b; overflow-wrap: anywhere;

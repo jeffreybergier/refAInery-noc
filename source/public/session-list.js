@@ -1,15 +1,13 @@
 // @relation(RF-SW-FLOOR-085, scope=range_start, role=Implementation)
 // @relation(RF-SW-NOC-026, scope=range_start, role=Implementation)
-// The managed list is one timeline ordered by submission — the request's own
-// receivedAt, the transcript's first activity once the request record is gone,
-// the file mtime as a last resort — so a long-running job never bounces around
-// the page on every tool call. Recency lives on the row (the updated time and
-// the live pulse), not in position. Pi sessions keep the modified ordering.
+// The default managed timeline uses the request's receivedAt, the transcript's
+// first activity once the request record is gone, then the file mtime. Runs
+// don't move on each tool call unless the operator chooses a recency sort.
 const submittedAt = item => Date.parse(item.job?.receivedAt ?? '') ||
   (item.digest?.firstActivity ? Date.parse(item.digest.firstActivity) : 0) || item.modified || 0;
 // @relation(RF-SW-NOC-026, scope=range_end)
 
-function filterSessionUnits(sessions, scope, query, unreadOnly) {
+function filterSessionUnits(sessions, scope, query, unreadOnly, sort = scope === 'managed' ? 'submitted' : 'updated') {
   const matches = item => (!unreadOnly || item.unread) && sessionSearchable(item, query);
   const units = runUnits(sessions).flatMap(unit => {
     if ((scope === 'managed' && !unit.item.managed) || (scope === 'pi' && unit.item.managed)) return [];
@@ -21,9 +19,9 @@ function filterSessionUnits(sessions, scope, query, unreadOnly) {
     return [{ ...unit, children, hasDetail, open: hasDetail && expandedRuns.has(unit.id) }];
   });
   // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
-  return scope === 'managed'
-    ? units.sort((a, b) => submittedAt(b.item) - submittedAt(a.item) || a.id.localeCompare(b.id))
-    : units;
+  if (sort === 'submitted') return units.sort((a, b) => submittedAt(b.item) - submittedAt(a.item) || a.id.localeCompare(b.id));
+  if (sort === 'updated-asc') return units.sort((a, b) => a.modified - b.modified || a.id.localeCompare(b.id));
+  return units; // runUnits already orders by most recently updated.
   // @relation(RF-SW-NOC-026, scope=end)
 }
 // @relation(RF-SW-NOC-024, scope=range_end)

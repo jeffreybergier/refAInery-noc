@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
-    <title>Pi sessions · refAInery</title>
+    <title>Sessions · refAInery</title>
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="/assets/bootstrap.min.css">
     <link rel="stylesheet" href="/assets/refainery.css">
@@ -35,88 +35,94 @@
          for .session-detail. -->
     <!-- @relation(RF-SW-NOC-023, scope=line, role=Implementation) -->
     <main id="main" class="container-xl">
-      <h1 class="display-6 fw-semibold">Pi sessions</h1>
+      <h1 class="display-6 fw-semibold">Sessions</h1>
       <p id="session-unavailable" class="alert alert-warning" role="status" hidden></p>
-      <p class="text-body-secondary mb-4">Track goals and outcomes, or browse saved Pi conversations.</p>
-      <div class="session-scopes" role="group" aria-label="Session view">
-        <button type="button" data-scope="managed" aria-pressed="true">Managed runs</button>
-        <button type="button" data-scope="pi" aria-pressed="false">Pi sessions</button>
-        <button type="button" data-scope="all" aria-pressed="false">All</button>
-      </div>
+      <p class="text-body-secondary mb-3">Track goals and outcomes, or browse saved Pi conversations.</p>
       <section id="session-panel" aria-label="Session list">
-        <div class="session-toolbar border rounded-3 p-3 mb-3">
-          <label class="visually-hidden" for="session-search">Search sessions</label>
-          <input id="session-search" class="form-control" type="search" placeholder="Search sessions…">
-          <label class="form-check mb-0"><input id="unread-only" class="form-check-input" type="checkbox"> Unread only</label>
-          <button id="mark-all-read" class="btn btn-outline-secondary" type="button" title="Applies to all views, including filtered sessions" hidden>Mark all read</button>
-          <button id="session-refresh" class="btn btn-outline-secondary" type="button">Refresh</button>
+        <div class="session-list-summary">
+          <p id="list-status" class="text-body-secondary small mb-0" role="status">Loading sessions…</p>
+          <button id="session-refresh" class="btn btn-sm btn-outline-secondary" type="button">Refresh</button>
+          <button id="mark-all-read" class="btn btn-sm btn-outline-secondary" type="button" title="Applies to all views, including filtered sessions" hidden>Mark all views read</button>
         </div>
-        <p id="list-status" class="text-body-secondary small mb-2" role="status">Loading sessions…</p>
         <div id="sessions" class="session-list"></div>
       </section>
     </main>
     <!-- @relation(RF-SW-FLOOR-061, scope=range_end) -->
     <!-- @relation(RF-SW-NOC-023, scope=range_start, role=Implementation) -->
-    <div id="desk-toolbar" class="page-toolbar" role="region" aria-label="Goal desk">
-      <div class="page-toolbar-run">
-        <span id="desk-health" class="page-toolbar-health" role="status">Checking FLOOR…</span>
-      </div>
-      <div class="page-toolbar-composer">
-        <form id="intake" method="post" class="page-toolbar-form">
-          <label for="goal" class="visually-hidden">Goal</label>
-          <div class="page-toolbar-input">
-            <textarea id="goal" name="goal" class="form-control" rows="2" maxlength="65536" required
-              placeholder="Describe a goal for FLOOR…"></textarea>
-            <button class="btn btn-submit" type="submit" disabled>Submit goal</button>
+    <div id="desk-toolbar" class="page-toolbar" role="region" aria-label="Sessions toolbar">
+      <div class="page-toolbar-row page-toolbar-browse" role="group" aria-label="Browse sessions">
+        <label class="visually-hidden" for="session-search">Search sessions</label>
+        <input id="session-search" class="form-control form-control-sm" type="search" placeholder="Search sessions…">
+        <button id="filter-toggle" class="page-toolbar-toggle" type="button" aria-expanded="false" aria-controls="filter-panel">Filter &amp; sort</button>
+        <div id="filter-panel" class="page-toolbar-panel" role="group" aria-label="Filter and sort sessions" hidden>
+          <div class="session-scopes" role="group" aria-label="Session view">
+            <button type="button" data-scope="managed" aria-pressed="true">Managed runs</button>
+            <button type="button" data-scope="pi" aria-pressed="false">Pi sessions</button>
+            <button type="button" data-scope="all" aria-pressed="false">All</button>
           </div>
-          <p id="receipt" class="page-toolbar-note" role="status"></p>
-        </form>
-      </div>
-      <div class="page-toolbar-view">
-        <button id="desk-toggle" class="page-toolbar-toggle" type="button" aria-expanded="false" aria-controls="desk-panel">Intake</button>
-        <div id="desk-panel" class="page-toolbar-panel" role="group" aria-label="Goal intake" hidden>
-          <div class="page-toolbar-fields">
-            <!-- The popover sits outside the intake form element, so each control
-                 names its form owner explicitly: without form="intake" these selects
-                 belong to no form, desk.js's form.elements lookups come back
-                 undefined and the whole intake is dead. The attribute is the
-                 markup's own statement of ownership, and
-                 tests/browser-sessions-toolbar.test.mjs reconciles it against
-                 desk.js on every run. -->
-            <div class="page-toolbar-field">
-              <label for="root">Root</label>
-              <select id="root" name="root" form="intake" class="form-select form-select-sm" required><option value="">Waiting for FLOOR…</option></select>
-            </div>
-            <div class="page-toolbar-field">
-              <label for="priority">Priority</label>
-              <select id="priority" name="priority" form="intake" class="form-select form-select-sm">
-                <option value="user-initiated">Normal</option>
-                <option value="user-interactive">Interactive</option>
-                <option value="background">Background</option>
-              </select>
-            </div>
-            <!-- @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation) -->
-            <div class="page-toolbar-field">
-              <label for="time-bound">Time bound</label>
-              <select id="time-bound" name="timeBound" form="intake" class="form-select form-select-sm" title="Wall-clock budget of prompted work. Queue and seat waits never count. FLOOR warns at 30 minutes remaining, starts Wrap up at expiry, and cancels unfinished jobs after 15 more wall-clock minutes.">
-                <option value="2h">2 hours</option>
-                <option value="4h">4 hours</option>
-                <option value="8h" selected>8 hours</option>
-                <option value="unbound">Unbound</option>
-              </select>
-            </div>
-            <!-- @relation(RF-SW-FLOOR-177, scope=range_end) -->
+          <label class="form-check mb-0"><input id="unread-only" class="form-check-input" type="checkbox"> Unread only</label>
+          <div class="session-sort">
+            <label for="session-sort">Sort</label>
+            <select id="session-sort" class="form-select form-select-sm">
+              <option id="sort-submitted" value="submitted">Submitted (newest)</option>
+              <option value="updated">Last updated (newest)</option>
+              <option value="updated-asc">Last updated (oldest)</option>
+            </select>
           </div>
-          <!-- @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_start, role=Implementation) -->
-          <div id="agent-levels" class="desk-agents" hidden>
-            <div class="desk-agents-heading">Thinking levels <span>per agent kind, from the root’s spawn tree</span></div>
-            <div id="agent-level-rows"></div>
-          </div>
-          <!-- @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_end) -->
-          <p id="request-state" class="page-toolbar-note" role="status"></p>
-          <div id="steering-state" class="page-toolbar-note"></div>
         </div>
       </div>
+      <form id="intake" method="post" aria-label="Goal composer">
+        <div class="page-toolbar-row page-toolbar-input">
+          <label for="goal" class="visually-hidden">Goal</label>
+          <textarea id="goal" name="goal" class="form-control" rows="2" maxlength="65536" required
+            placeholder="Describe a goal for FLOOR…"></textarea>
+          <button id="desk-toggle" class="page-toolbar-toggle" type="button" aria-expanded="false" aria-controls="desk-panel">Intake</button>
+          <div id="desk-panel" class="page-toolbar-panel" role="group" aria-label="Goal intake" hidden>
+            <div class="page-toolbar-fields">
+              <div class="page-toolbar-field">
+                <label for="root">Root</label>
+                <select id="root" name="root" class="form-select form-select-sm" required><option value="">Waiting for FLOOR…</option></select>
+              </div>
+              <div class="page-toolbar-field">
+                <label for="priority">Priority</label>
+                <select id="priority" name="priority" class="form-select form-select-sm">
+                  <option value="user-initiated">Normal</option>
+                  <option value="user-interactive">Interactive</option>
+                  <option value="background">Background</option>
+                </select>
+              </div>
+              <!-- @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation) -->
+              <div class="page-toolbar-field">
+                <label for="time-bound">Time bound</label>
+                <select id="time-bound" name="timeBound" class="form-select form-select-sm" title="Wall-clock budget of prompted work. Queue and seat waits never count. FLOOR warns at 30 minutes remaining, starts Wrap up at expiry, and cancels unfinished jobs after 15 more wall-clock minutes.">
+                  <option value="2h">2 hours</option>
+                  <option value="4h">4 hours</option>
+                  <option value="8h" selected>8 hours</option>
+                  <option value="unbound">Unbound</option>
+                </select>
+              </div>
+              <!-- @relation(RF-SW-FLOOR-177, scope=range_end) -->
+            </div>
+            <button id="advanced-toggle" class="page-toolbar-toggle" type="button" aria-expanded="false" aria-controls="advanced-panel" hidden>Advanced</button>
+            <div id="advanced-panel" class="page-toolbar-panel" role="group" aria-label="Advanced intake" hidden>
+              <!-- @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_start, role=Implementation) -->
+              <div id="agent-levels" class="desk-agents" hidden>
+                <div class="desk-agents-heading">Thinking levels <span>per agent kind, from the root’s spawn tree</span></div>
+                <div id="agent-level-rows"></div>
+              </div>
+              <p class="page-toolbar-note desk-no-agent-options">No thinking levels available for this root.</p>
+              <!-- @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_end) -->
+              <p id="request-state" class="page-toolbar-note" role="status"></p>
+              <div id="steering-state" class="page-toolbar-note"></div>
+            </div>
+          </div>
+          <button class="btn btn-submit" type="submit" disabled>Submit goal</button>
+        </div>
+        <div class="page-toolbar-feedback">
+          <span id="desk-health" class="page-toolbar-note" role="status">Checking FLOOR…</span>
+          <p id="receipt" class="page-toolbar-note" role="status"></p>
+        </div>
+      </form>
     </div>
     <!-- @relation(RF-SW-NOC-023, scope=range_end) -->
     <dialog id="config-dialog" class="bg-body text-body border rounded p-4" aria-labelledby="config-title">

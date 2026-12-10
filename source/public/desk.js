@@ -5,7 +5,7 @@
 // run rows join against, and the run rows now depend on it.
 {
 const form = document.querySelector('#intake');
-const button = form.querySelector('button');
+const button = form.querySelector('button[type="submit"]');
 const root = form.elements.root;
 // @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_start, role=Implementation)
 const agentLevels = document.querySelector('#agent-levels');
