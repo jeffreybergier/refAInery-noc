@@ -98,50 +98,47 @@ function briefCard(kind, label, content) {
 }
 
 const metricNumber = new Intl.NumberFormat();
-function digestNode({ digest }) {
-  const panel = element('div', null, 'session-digest');
-  const stats = element('dl', null, 'session-stats');
+function activityStrip(digest) {
+  const strip = element('div', null, 'session-activity');
   const span = Date.parse(digest.lastActivity ?? '') - Date.parse(digest.firstActivity ?? '');
-  for (const [label, value, warning] of [
-    ['Responses', metricNumber.format(digest.responses)], ['Tool calls', metricNumber.format(digest.toolCalls)],
-    ['Tool errors', metricNumber.format(digest.toolErrors), digest.toolErrors > 0],
-    ['Activity span', Number.isFinite(span) ? formatDuration(span) || (span === 0 ? '0s' : '<1s') : '—'],
-  ]) {
-    const stat = element('div', null, `session-stat${warning ? ' session-stat--warning' : ''}`);
-    stat.append(element('dt', label), element('dd', value));
-    stats.append(stat);
-  }
-  panel.append(stats);
+  const duration = Number.isFinite(span) ? formatDuration(span) || (span === 0 ? '0s' : '<1s') : '—';
+  const runtime = element('span', 'Runtime ', 'session-runtime');
+  runtime.append(element('strong', duration));
+  runtime.title = 'Time from first to last recorded activity';
+  const track = element('div', null, 'session-activity-track');
+  strip.append(runtime, track);
   const { responses = [], toolCalls = [] } = digest.spark ?? {};
-  if (responses.some(Boolean) || toolCalls.some(Boolean)) {
-    const svgNode = (tag, attributes) => {
-      const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-      for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
-      return node;
-    };
-    const peak = Math.max(1, ...responses, ...toolCalls);
-    const chart = svgNode('svg', { class: 'session-spark', viewBox: `0 0 ${responses.length * 8} 24`,
-      preserveAspectRatio: 'none', role: 'img',
-      'aria-label': `Activity over the session lifetime: ${digest.responses} responses and ${digest.toolCalls} tool calls in ${responses.length} buckets` });
-    // One path per series, not two DOM nodes per bucket. Leave empty buckets blank.
-    for (const [values, offset, name] of [[responses, 0, 'responses'], [toolCalls, 3, 'tools']]) {
-      const d = values.map((value, index) => {
-        const height = Math.max(1, Math.round(value / peak * 24));
-        return value ? `M${index * 8 + offset} 24v-${height}h2v${height}z` : '';
-      }).join('');
-      chart.append(svgNode('path', { d, class: `session-spark-${name}` }));
-    }
-    const legend = element('div', null, 'session-spark-legend');
-    legend.append(element('span', 'Responses', 'session-spark-key-responses'), element('span', 'Tool calls', 'session-spark-key-tools'),
-      element('span', 'Session lifetime', 'session-spark-window'));
-    panel.append(chart, legend);
+  if (!responses.some(Boolean) && !toolCalls.some(Boolean)) {
+    track.append(element('span', 'No plotted activity', 'session-activity-empty'));
+    return strip;
   }
-  return panel;
+
+  const svgNode = (tag, attributes) => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    return node;
+  };
+  const peak = Math.max(1, ...responses, ...toolCalls);
+  const label = `Activity over the session lifetime: ${metricNumber.format(digest.responses)} responses (cyan), ` +
+    `${metricNumber.format(digest.toolCalls)} tool calls (gold), ${metricNumber.format(digest.toolErrors)} tool errors`;
+  track.title = label;
+  const chart = svgNode('svg', { class: 'session-spark', viewBox: `0 0 ${responses.length * 8} 24`,
+    preserveAspectRatio: 'none', role: 'img', 'aria-label': label });
+  // One path per series, not two DOM nodes per bucket. Leave empty buckets blank.
+  for (const [values, offset, name] of [[responses, 1, 'responses'], [toolCalls, 4, 'tools']]) {
+    const d = values.map((value, index) => {
+      const height = Math.max(1, Math.round(value / peak * 24));
+      return value ? `M${index * 8 + offset} 24v-${height}h3v${height}z` : '';
+    }).join('');
+    chart.append(svgNode('path', { d, class: `session-spark-${name}` }));
+  }
+  track.append(chart);
+  return strip;
 }
 // @relation(RF-SW-NOC-026, scope=range_end)
 
 // @relation(RF-SW-FLOOR-061, RF-SW-FLOOR-064, scope=range_start, role=Implementation)
-function sessionRow(item, { headingLevel, id, open, hasDetail, showKind, previousCard } = {}, markSession) {
+function sessionRow(item, { headingLevel, id, open, hasDetail, showKind } = {}, markSession) {
   const run = isRootSession(item), child = isChildSession(item);
   const status = run ? runStatus(item) : item.managed?.status;
   const statusView = status || (run && item.job?.cancelRequested) ? runStatusView(status, run && item.job?.cancelRequested) : null;
@@ -205,15 +202,7 @@ function sessionRow(item, { headingLevel, id, open, hasDetail, showKind, previou
   if (run || child) {
     if (item.managed.report) row.append(briefCard('outcome', 'Final report', item.managed.report));
     else if (item.lastAnswer) row.append(briefCard('update', 'Latest update', item.lastAnswer));
-    if (item.digest) {
-      const activity = element('details', null, 'session-activity');
-      const summary = element('summary', 'Activity');
-      summary.dataset.action = 'activity';
-      // Live transcript updates replace the card; keep an open disclosure open.
-      activity.open = previousCard?.querySelector('.session-activity')?.open ?? false;
-      activity.append(summary, digestNode(item));
-      row.append(activity);
-    }
+    if (item.digest) row.append(activityStrip(item.digest));
   } else {
     if (item.promptPreview && headingText !== item.promptPreview) row.append(previewLine('Prompt', item.promptPreview));
     if (item.answerPreview) row.append(previewLine('Latest answer', item.answerPreview));
@@ -339,7 +328,7 @@ function createSessionUnit() {
 function updateSessionUnit(state, unit, signature, markSession) {
   if (state.signature !== signature) {
     state.signature = signature;
-    const card = sessionRow(unit.item, { ...unit, previousCard: state.main.firstElementChild }, markSession);
+    const card = sessionRow(unit.item, unit, markSession);
     // @relation(RF-SW-NOC-024, scope=line, role=Implementation)
     const detail = unit.open && runDetailNode(unit.item, runRequestRow(unit.item));
     state.main.replaceChildren(...(detail ? [card, detail] : [card]));
@@ -370,7 +359,7 @@ function updateSessionUnit(state, unit, signature, markSession) {
     if (row?.item !== child) {
       if (row && row.node === next) next = next.nextElementSibling;
       row?.node.remove();
-      row = { item: child, node: sessionRow(child, { headingLevel: unit.headingLevel + 1, previousCard: row?.node }, markSession) };
+      row = { item: child, node: sessionRow(child, { headingLevel: unit.headingLevel + 1 }, markSession) };
       state.children.set(child.key, row);
     }
     if (row.node !== next) state.team.insertBefore(row.node, next);

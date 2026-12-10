@@ -139,7 +139,7 @@ function renderList() {
   // @relation(RF-SW-NOC-026, scope=range_end)
   if (focusKey && document.activeElement !== focused) {
     const row = list.querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
-    const control = focused.dataset.action && row?.querySelector(`[data-action="${focused.dataset.action}"]:is(summary, :enabled)`);
+    const control = focused.dataset.action && row?.querySelector(`[data-action="${focused.dataset.action}"]:enabled`);
     (control || row?.querySelector('a') || search).focus({ preventScroll: true });
   }
 }

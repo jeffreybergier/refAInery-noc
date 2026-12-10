@@ -77,7 +77,7 @@ function makeNode(tag) {
     addEventListener(name, handler) { (this.listeners[name] ??= []).push(handler); },
     dispatch(name, event = {}) { for (const handler of this.listeners[name] ?? []) handler({ target: this, ...event }); },
     hasChildNodes() { return this.children.length > 0; },
-    querySelector(selector) { return selector.startsWith('.') ? this.querySelectorAll(selector)[0] ?? null : null; },
+    querySelector() { return null; },
     querySelectorAll(selector) {
       const matches = node => (node.className ?? '').split(/\s+/).includes(selector.replace('.', ''))
         || Object.keys(node.dataset ?? {}).some(name => `-${name}` === selector.replace('.', ''));
@@ -974,7 +974,7 @@ test('the managed timeline orders by submission and never bounces on activity', 
   assert.deepEqual(orderedRuns(pi), ['d'.repeat(64), 'c'.repeat(64)]);
 });
 
-test('managed cards lead with linked goals and disclose activity on demand', async () => {
+test('managed cards lead with linked goals and show an inline runtime and activity chart', async () => {
   const digest = { responses: 12, toolCalls: 5, toolErrors: 2,
     firstActivity: '2026-11-29T10:00:00.000Z', lastActivity: '2026-11-29T12:30:00.000Z',
     spark: { widthMs: 45_000, responses: [3, 1, 0, 2], toolCalls: [0, 1, 1, 0] } };
@@ -991,22 +991,17 @@ test('managed cards lead with linked goals and disclose activity on demand', asy
   assert.doesNotMatch(text(header), /Managed run|Original goal/);
   assert.match(text(panel(row, 'session-update')), /Latest update.*Index rebuilt; tests are green\./);
   assert.equal(panel(row, 'session-outcome'), undefined, 'no final report is invented while running');
-  const disclosure = panel(row, 'session-activity');
-  assert.equal(disclosure.tagName, 'details');
-  assert.equal(disclosure.open, false);
-  assert.equal(disclosure.children[0].tagName, 'summary');
-  assert.equal(text(disclosure.children[0]), 'Activity');
-  const activity = panel(disclosure, 'session-digest');
-  const metrics = walk(activity).filter(node => node.tagName === 'dt' || node.tagName === 'dd');
-  assert.deepEqual(metrics.map(node => node.textContent),
-    ['Responses', '12', 'Tool calls', '5', 'Tool errors', '2', 'Activity span', '2h 30m']);
-  const spark = walk(activity).find(node => node.tagName === 'svg');
-  assert.equal(spark.attributes['aria-label'],
-    'Activity over the session lifetime: 12 responses and 5 tool calls in 4 buckets');
+  const activity = panel(row, 'session-activity');
+  assert.equal(activity.tagName, 'div');
+  assert.equal(text(activity.children[0]), 'Runtime 2h 30m');
+  assert.ok(!walk(activity).some(node => ['details', 'summary', 'button'].includes(node.tagName)));
+  const spark = activity.children[1].children[0];
+  assert.equal(spark.tagName, 'svg');
+  assert.equal(spark.attributes.role, 'img');
+  assert.match(spark.attributes['aria-label'], /12 responses.*5 tool calls.*2 tool errors/);
   assert.equal(spark.children.filter(node => node.tagName === 'path').length, 2, 'only one SVG path per series');
-  disclosure.open = true;
   harness.page.applySessions([runItem({ digest: { ...digest, responses: 13 } })]);
-  assert.equal(panel(harness.rows()[0], 'session-activity').open, true, 'an open disclosure survives a live row update');
+  assert.match(walk(harness.rows()[0]).find(node => node.tagName === 'svg').attributes['aria-label'], /13 responses/);
   harness.scopeButtons.find(button => button.dataset.scope === 'all').dispatch('click');
   assert.match(text(harness.rows()[0].children[0]), /Managed run/);
   harness.scopeButtons.find(button => button.dataset.scope === 'managed').dispatch('click');
@@ -1027,9 +1022,12 @@ test('managed cards lead with linked goals and disclose activity on demand', asy
   await flush();
   assert.equal(panel(plain.rows()[0], 'session-activity'), undefined);
   plain.page.applySessions([runItem({ digest: { responses: 0, toolCalls: 0, toolErrors: 0 } })]);
-  const empty = panel(plain.rows()[0], 'session-digest');
-  assert.deepEqual(walk(empty).filter(node => node.tagName === 'dd').map(node => node.textContent), ['0', '0', '0', '—']);
+  const empty = panel(plain.rows()[0], 'session-activity');
+  assert.equal(text(empty.children[0]), 'Runtime —');
+  assert.match(text(empty.children[1]), /No plotted activity/);
   assert.ok(!walk(empty).some(node => node.tagName === 'svg'), 'no chart is drawn without plotted activity');
+  plain.page.applySessions([runItem({ digest: { ...digest, lastActivity: digest.firstActivity } })]);
+  assert.equal(text(panel(plain.rows()[0], 'session-runtime')), 'Runtime 0s');
 });
 
 test('subagents stay behind a count drawer and share the run card layout', async () => {
@@ -1065,17 +1063,15 @@ test('subagents stay behind a count drawer and share the run card layout', async
   assert.equal(harness.nodesById.get('mark-all-read').hidden, false);
   assert.ok(spawned().every(row => walk(row).some(node => node.title === 'Unread')));
   // A subagent card shares the run card layout: a title-first header, an
-  // outcome preview when available, and a collapsed activity disclosure.
+  // outcome preview when available, and a visible activity strip.
   const panel = (row, className) => walk(row).find(node => node.className?.split(' ').includes(className));
   const running = spawned().find(row => row.dataset.key === '3'.repeat(64));
   assert.match(running.className, /session-rail-running session-rail-live/, 'a running subagent pulses its rail');
   assert.equal(text(running.children[0].children[0]), 'Child 3');
-  const runningActivity = panel(running, 'session-activity');
-  assert.equal(runningActivity.open, false);
-  runningActivity.open = true;
+  assert.equal(text(panel(running, 'session-runtime')), 'Runtime 10m');
   const finished = spawned().find(row => row.dataset.key === '2'.repeat(64));
   assert.match(text(panel(finished, 'session-outcome')), /Final report.*Reported green\./);
-  assert.ok(panel(finished, 'session-digest'), 'the subagent carries its own activity digest');
+  assert.ok(walk(finished).some(node => node.tagName === 'svg'), 'the subagent carries its own activity chart');
   assert.equal(panel(finished, 'session-update'), undefined, 'a saved report wins over the latest update');
   assert.match(text(running), /Child 3/);
   const parentNode = harness.rows()[0];
@@ -1087,7 +1083,7 @@ test('subagents stay behind a count drawer and share the run card layout', async
   assert.equal(spawned().find(row => row.dataset.key === finished.dataset.key), finished, 'an unchanged sibling keeps its node');
   const updated = spawned().find(row => row.dataset.key === running.dataset.key);
   assert.match(text(updated), /Verified the change\./);
-  assert.equal(panel(updated, 'session-activity').open, true);
+  assert.ok(walk(updated).some(node => node.tagName === 'svg'), 'a live update keeps the chart visible');
   assert.equal(harness.state.fetches.length, fetchesBefore, 'no row-level fetch for the child update');
   open.dispatch('click');
   await flush();

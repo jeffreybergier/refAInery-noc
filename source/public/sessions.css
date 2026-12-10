@@ -176,8 +176,7 @@
 @media (prefers-reduced-motion: reduce) { .session-rail-live::before { animation: none; } }
 .session-card-context { flex-basis: 100%; min-width: 0; }
 .session-kicker { margin: 0; color: var(--bs-secondary-color); font-size: .72rem; font-weight: 700; letter-spacing: .075em; text-transform: uppercase; }
-.session-brief-card, .session-digest { padding: .45rem .65rem; border: 1px solid #48413d; border-radius: .5rem; min-width: 0; }
-.session-brief-card { margin-top: .5rem; }
+.session-brief-card { margin-top: .5rem; padding: .45rem .65rem; border: 1px solid #48413d; border-radius: .5rem; min-width: 0; }
 .session-brief-card > .session-kicker { margin-bottom: .15rem; }
 .session-outcome { background: #1d2526; border-color: #3d5051; }
 .session-outcome > .session-kicker { color: #a8d3d5; }
@@ -186,24 +185,23 @@
   margin: 0; font-size: .9rem; line-height: 1.5;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
-/* Keep Activity operable above the subagent card's stretched transcript link. */
-.session-activity { position: relative; z-index: 1; width: fit-content; max-width: 100%; margin-top: .35rem; }
-.session-activity > summary { width: fit-content; padding: .15rem .25rem; color: var(--bs-secondary-color); font-size: .85rem; cursor: pointer; }
-.session-activity > summary:hover { color: var(--bs-body-color); }
-.session-digest { width: 20rem; max-width: 100%; margin-top: .25rem; background: #151719; }
-.session-stats { margin: 0; min-width: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem .65rem; }
-.session-stat { display: flex; flex-direction: column-reverse; border-top: 1px solid #393c40; padding-top: .3rem; }
-.session-stat dt { font-size: .75rem; font-weight: 500; color: var(--bs-secondary-color); }
-.session-stat dd { margin: 0; font-size: 1.02rem; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.25; }
-.session-stat--warning dd { color: #f2ab9f; }
-.session-spark { display: block; width: 100%; height: 1.55rem; margin-top: .55rem; border-bottom: 1px solid #494c50; }
+.session-activity {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center;
+  gap: .65rem; margin-top: .5rem; color: var(--bs-secondary-color); font-size: .8rem;
+}
+/* Preserve the runtime and chart tooltips over the subagent's stretched link. */
+.session-runtime, .session-activity-track { position: relative; z-index: 1; }
+.session-runtime { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.session-runtime strong { color: var(--bs-body-color); font-weight: 600; }
+.session-activity-track {
+  min-width: 0; min-height: 1.25rem; padding: .15rem .25rem; overflow: hidden;
+  display: grid; grid-template-columns: minmax(0, 1fr); align-items: center;
+  border: 1px solid #393c40; border-radius: .25rem; background: #151719;
+}
+.session-spark { display: block; width: 100%; height: .85rem; }
 .session-spark-responses { fill: #5bc8dc; }
 .session-spark-tools { fill: #d9a441; }
-.session-spark-legend { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .55rem; margin-top: .2rem; font-size: .7rem; color: var(--bs-secondary-color); }
-.session-spark-key-responses::before, .session-spark-key-tools::before { content: ''; display: inline-block; width: .42rem; height: .42rem; border-radius: 1px; margin-inline-end: .23rem; }
-.session-spark-key-responses::before { background: #5bc8dc; }
-.session-spark-key-tools::before { background: #d9a441; }
-.session-spark-window { margin-inline-start: auto; }
+.session-activity-empty { font-size: .72rem; line-height: 1; }
 .session-row--child .session-brief-text { font-size: .85rem; }
 @media (max-width: 650px) {
   .session-row--run { padding: .7rem .75rem; }
