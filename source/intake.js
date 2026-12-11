@@ -40,12 +40,6 @@ export async function intake(hub, type, params, source) {
     method = 'floor.cancel';
     payload = { requestId: params.id, operationId: params.operationId };
   // @relation(RF-SW-NOC-005, RF-SW-NOC-006, scope=range_end)
-  // @relation(RF-SW-NOC-025, scope=range_start, role=Implementation)
-  } else if (type === 'resume') {
-    if (!requestId(params?.id) || !operationKey(params?.operationId)) return failure(400);
-    method = 'floor.resume';
-    payload = { requestId: params.id, operationId: params.operationId, source };
-  // @relation(RF-SW-NOC-025, scope=range_end)
   // @relation(RF-SW-NOC-005, RF-SW-NOC-006, scope=range_start, role=Implementation)
   } else if (type === 'steer' || type === 'wrap-up') {
     // @relation(RF-SW-FLOOR-179, scope=range_start, role=Implementation)
@@ -80,7 +74,7 @@ export async function intake(hub, type, params, source) {
   // @relation(RF-SW-NOC-005, scope=line, role=Implementation)
   } else return failure(400);
   // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
-  const durable = ['submit', 'cancel', 'resume', 'steer', 'wrap-up'].includes(type);
+  const durable = ['submit', 'cancel', 'steer', 'wrap-up'].includes(type);
   try {
     // @relation(RF-SW-NOC-005, RF-SW-NOC-007, scope=line, role=Implementation)
     const { status, result } = await hub.call(method, payload);

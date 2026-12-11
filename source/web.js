@@ -18,7 +18,7 @@ const files = [
   ...styles.map(name => [`/assets/${name}.css`, `./public/${name}.css`, css]),
 ];
 const sessionPageRoute = /^\/sessions\/[a-f0-9]{64}$/;
-const sessionRoute = /^\/api\/pi-sessions\/([a-f0-9]{64})(?:\/(statistics(?:\/responses)?|read|prompt))?$/;
+const sessionRoute = /^\/api\/pi-sessions\/([a-f0-9]{64})(?:\/(statistics(?:\/responses)?|read|prompt|reply))?$/;
 const sessionPageQueryKeys = ['tier', 'order', 'errors', 'usage', 'tip'];
 const queryKeys = new Map([
   ['/', ['tab']], ['/sessions', ['tab']],
@@ -211,26 +211,35 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         }
       }
       const readReceipt = path === '/api/pi-sessions/read' || session?.[2] === 'read';
-      const followup = session?.[2] === 'prompt';
+      // @relation(RF-SW-NOC-025, scope=line, role=Implementation)
+      const reply = session?.[2] === 'reply';
+      const followup = session?.[2] === 'prompt' || reply;
       // @relation(RF-SW-NOC-008, RF-SW-NOC-009, scope=range_start, role=Implementation)
       if ((readMethod && (path === '/api/config' || (session && !readReceipt && !followup))) ||
           // @relation(RF-SW-NOC-008, RF-SW-NOC-009, scope=range_end)
           (req.method === 'POST' && (readReceipt || followup))) {
         // @relation(RF-SW-NOC-008, scope=range_start, role=Implementation)
-        let op = path === '/api/config' ? 'config' : session?.[2] ?? 'detail', prompt;
+        let op = path === '/api/config' ? 'config' : session?.[2] ?? 'detail', prompt, replyBody;
         if (session?.[2] === 'statistics/responses') op = 'responses';
         // @relation(RF-SW-NOC-008, scope=range_end)
         // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
         if (req.method === 'POST') {
-          op = followup ? 'prompt' : 'read';
-          if (!sameOrigin || req.headers['x-refainery-request'] !== (followup ? 'submit' : 'read')) return reject(403);
+          op = reply ? 'reply' : followup ? 'prompt' : 'read';
+          if (!sameOrigin || req.headers['x-refainery-request'] !== (reply ? 'reply' : followup ? 'submit' : 'read')) return reject(403);
           // @relation(RF-SW-NOC-003, RF-SW-NOC-012, scope=range_start, role=Implementation)
           if (followup) {
             if (req.headers['content-type'] !== 'application/json') return reject(415);
             let data;
             try { data = JSON.parse(await body(bodyLimit)); } catch (e) { return reject(e.status ?? 400); }
-            if (!data || Object.keys(data).length !== 1 || typeof data.prompt !== 'string') return reject(400);
-            prompt = data.prompt;
+            if (reply) {
+              if (!data || Object.keys(data).length !== 2 || typeof data.operationId !== 'string' ||
+                  !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(data.operationId) || typeof data.message !== 'string' ||
+                  !data.message.trim() || data.message.length > 65536 || query) return reject(400);
+              replyBody = { operationId: data.operationId, message: data.message };
+            } else {
+              if (!data || Object.keys(data).length !== 1 || typeof data.prompt !== 'string') return reject(400);
+              prompt = data.prompt;
+            }
           // @relation(RF-SW-NOC-003, RF-SW-NOC-012, scope=range_end)
           } else req.resume();
         // @relation(RF-SW-NOC-003, scope=range_end)
@@ -244,12 +253,13 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         // @relation(RF-SW-NOC-008, scope=range_end)
         }
         // @relation(RF-SW-NOC-008, RF-SW-NOC-009, scope=line, role=Implementation)
-        const { result, status, detail } = await hub.call('floor.sessionOperation', { op, key: session?.[1], query, prompt });
+        const { result, status, detail } = await hub.call('floor.sessionOperation', reply ? { op, key: session[1], ...replyBody } : { op, key: session?.[1], query, prompt });
         // @relation(RF-SW-NOC-002, scope=line, role=Implementation)
         if (!authenticate()) return reject(401);
         // @relation(RF-SW-NOC-012, RF-SW-NOC-007, scope=range_start, role=Implementation)
         if (status) {
           // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
+          if (reply && [502, 504].includes(status)) return send(504, { error: 'Reply outcome unknown. Resend the same operation without changing its text.' });
           if (followup && [502, 504].includes(status)) return send(504, { error: 'Follow-up outcome unknown. Check the transcript before sending again.' });
           return detail ? send(status, { error: detail }) : reject(status);
         }
@@ -257,8 +267,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       // @relation(RF-SW-NOC-012, RF-SW-NOC-007, scope=range_end)
       }
       const state = /^\/api\/request-state\/(request-[\w-]+)$/.exec(path);
-      // @relation(RF-SW-NOC-025, scope=line, role=Implementation)
-      const action = /^\/api\/requests\/(request-[\w-]+)\/(cancel|resume|wrap-up)$/.exec(path);
+      const action = /^\/api\/requests\/(request-[\w-]+)\/(cancel|wrap-up)$/.exec(path);
       // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
       // Per-agent steering: request-scoped, addressed to one agent instance.
       const agentSteer = /^\/api\/requests\/(request-[\w-]+)\/agents\/(agent-\d{3,6})\/steer$/.exec(path);

@@ -547,70 +547,48 @@ test('the timeline page offers steering only for an unfinished agent of a runnin
 // @relation(RF-SWT-FLOOR-174, scope=range_end, role=Test)
 
 // @relation(RF-SWT-NOC-028, scope=range_start, role=Test)
-test('the timeline page offers resume on a terminal job and replays an unconfirmed resume under the same operation id', async () => {
-  const storage = new Map();
-  const attempts = [];
-  let lost = true;
+test('the timeline offers a managed reply and resends the exact message after an unknown outcome', async () => {
+  const storage = new Map(), attempts = [];
+  let lost = true, canReply = true;
   const fetchImpl = async (url, init) => {
     const target = new URL(url, 'http://noc.test');
     if (target.pathname === `/api/pi-sessions/${key}`) {
       return { ok: true, json: async () => childPage([entry(1)],
-        { summary: { managed }, job: { status: 'interrupted', cancelRequested: false } }) };
+        { summary: { managed }, job: { status: canReply ? 'completed' : 'running', cancelRequested: false }, canReply }) };
     }
-    assert.equal(target.pathname, '/api/requests/request-1/resume',
-      'the button resumes the managed request behind this session');
+    assert.equal(target.pathname, `/api/pi-sessions/${key}/reply`);
     assert.equal(init.method, 'POST');
     attempts.push({ headers: init.headers, body: JSON.parse(init.body) });
     if (lost) throw new Error('lost reply');
-    return { ok: true, status: 202, json: async () => ({ requestId: 'request-new', runId: null, status: 'queued', timeBound: '8h' }) };
+    canReply = false;
+    return { ok: true, status: 202, json: async () => ({ requestId: 'request-1', replyAccepted: true }) };
   };
   const harness = loadPage({ fetchImpl, storage });
   await flush();
-  const form = harness.nodesById.get('session-resume');
-  const send = harness.nodesById.get('resume-send');
-  const status = harness.nodesById.get('resume-status');
-  assert.equal(form.hidden, false, 'a terminal managed job offers resume on its own timeline');
-  assert.equal(send.textContent, 'Retry');
+  const form = harness.nodesById.get('session-followup');
+  const send = harness.nodesById.get('followup-send');
+  const status = harness.nodesById.get('followup-status');
+  const draft = harness.nodesById.get('followup-prompt');
+  assert.equal(form.hidden, false);
+  assert.equal(send.disabled, true);
+  draft.value = 'One more thing\nKeep this verbatim.';
+  draft.dispatch('input', {});
   form.dispatch('submit', { preventDefault() {} });
   await flush();
   assert.equal(attempts.length, 1);
-  assert.equal(attempts[0].headers['X-Refainery-Request'], 'resume');
-  assert.deepEqual(attempts[0].body, { operationId: 'steer-op-1' });
-  assert.equal(storage.has(`refainery.noc.resume.${key}`), true,
-    'the unconfirmed command is saved before it could be mistaken for delivered');
+  assert.equal(attempts[0].headers['X-Refainery-Request'], 'reply');
+  assert.deepEqual(attempts[0].body, { operationId: 'steer-op-1', message: draft.value });
+  assert.equal(draft.readOnly, true);
+  assert.equal(storage.has(`refainery.noc.reply.${key}`), true);
   assert.match(status.textContent, /outcome unknown/i);
-
-  // The retry replays the exact saved bytes under the same operation identifier.
   lost = false;
   form.dispatch('submit', { preventDefault() {} });
   await flush();
   assert.equal(attempts.length, 2);
-  assert.deepEqual(attempts[1].body, attempts[0].body, 'the retry never generates a second operation id');
-  assert.equal(storage.size, 0, 'an accepted resume leaves nothing pending');
-  assert.match(status.textContent, /restarted as request-new/);
-});
-
-test('the timeline page offers resume only for a terminal job of a managed request', async () => {
-  const page = async (summary, job) => {
-    const harness = loadPage({ fetchImpl: async url => {
-      const target = new URL(url, 'http://noc.test');
-      if (target.pathname === `/api/pi-sessions/${key}`) {
-        return { ok: true, json: async () => childPage([entry(1)], { summary, job }) };
-      }
-      throw new Error(`unexpected read of ${target.pathname}`);
-    } });
-    await flush();
-    return harness.nodesById.get('session-resume').hidden;
-  };
-  assert.equal(await page(undefined, undefined), true, 'an ordinary session has nothing to resume');
-  assert.equal(await page({ managed }, { status: 'running', cancelRequested: false }), true,
-    'a running job is not resumable');
-  assert.equal(await page({ managed }, { status: 'completed', cancelRequested: false }), true,
-    'a completed job is not resumable');
-  assert.equal(await page({ managed }, { status: 'interrupted', cancelRequested: false }), false,
-    'an interrupted job offers resume');
-  assert.equal(await page({ managed }, { status: 'cancelled', cancelRequested: false }), false,
-    'a cancelled job offers resume');
+  assert.deepEqual(attempts[1].body, attempts[0].body);
+  assert.equal(storage.size, 0);
+  assert.equal(draft.value, '');
+  assert.equal(form.hidden, true, 'a running managed reply is no longer sendable');
 });
 // @relation(RF-SWT-NOC-028, scope=range_end, role=Test)
 

@@ -23,6 +23,8 @@ const rolePattern = /^[a-z][a-z0-9-]{0,31}$/;
 const namePattern = /^[a-zA-Z][a-zA-Z0-9.:-]{0,127}$/;
 const statuses = [400, 403, 404, 409, 503, 504];
 const matches = (pattern, value) => typeof value === 'string' && pattern.test(value);
+const validReplyReceipt = result => result?.replyAccepted === true &&
+  matches(/^request-[\w-]+$/, result.requestId) && matches(/^run-[\w-]+$/, result.runId);
 
 /** Internal listener. Each module gets a distinct credential; inter-module routes default to deny. */
 export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}, routes = [] }) {
@@ -168,8 +170,10 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
     const timeout = setTimeout(() => disconnect(peer), session ? (params?.op === 'config' ? 40000 : 15000) : 2000);
     const finish = value => { clearTimeout(timeout); peer.pending.delete(id); resolve(value); };
     // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
-    const check = role === 'floor' && Object.hasOwn(validReceipt, method) ? validReceipt[method] : undefined;
-    const mutation = check || (role === 'floor' && method === 'floor.sessionOperation' && params?.op === 'prompt');
+    const sessionOperation = role === 'floor' && method === 'floor.sessionOperation';
+    const check = sessionOperation && params?.op === 'reply' ? validReplyReceipt :
+      role === 'floor' && Object.hasOwn(validReceipt, method) ? validReceipt[method] : undefined;
+    const mutation = check || (sessionOperation && params?.op === 'prompt');
     // @relation(RF-SW-NOC-007, scope=range_start, role=Implementation)
     peer.pending.set(id, {
       // @relation(RF-SW-NOC-007, scope=line, role=Implementation)

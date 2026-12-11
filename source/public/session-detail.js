@@ -15,14 +15,27 @@ let chosenTip = /^[1-9]\d{0,8}$/.test(query.get('tip')) ? query.get('tip') : '';
 // @relation(RF-SW-FLOOR-056, scope=range_end)
 let request, pageState, markRequest, opened = false;
 let cursor, busy = false, dirty = false, branchOptions;
-let followup = null, sending = false, sendError = '';
+// @relation(RF-SW-NOC-025, scope=line, role=Implementation)
+let followup = null, sending = false, sendError = '', canReply = false;
+const replyStorageKey = `refainery.noc.reply.${key}`;
+let replyPending = null;
+try {
+  const saved = JSON.parse(sessionStorage.getItem(replyStorageKey));
+  if (saved && typeof saved.operationId === 'string' && typeof saved.message === 'string') {
+    replyPending = saved;
+    followupPrompt.value = saved.message;
+  }
+} catch { /* No recoverable pending reply. */ }
 
 // @relation(RF-SW-NOC-021, scope=range_start, role=Implementation)
 // @relation(RF-SW-FLOOR-052, scope=range_start, role=Implementation)
 function renderFollowup() {
-  followupForm.hidden = followup == null || !!chosenTip;
+  followupForm.hidden = (!!chosenTip && !replyPending) || (followup == null && !replyPending && (!canReply || !!steerPending));
   followupSend.disabled = sending || followup === 'running' || !followupPrompt.value.trim();
-  followupStatus.textContent = sending ? 'Sending…' : sendError || (followup === 'running' ? 'Pi is replying…' :
+  followupPrompt.readOnly = !!replyPending;
+  followupSend.textContent = replyPending ? 'Resend reply' : 'Submit Reply';
+  followupStatus.textContent = sending ? 'Sending…' : sendError || (replyPending ? 'Reply outcome unconfirmed. Resend the same message.' :
+    followup === 'running' ? 'Pi is replying…' :
     followup === 'failed' ? 'Pi did not finish successfully. Check the transcript before retrying.' : '');
 }
 
@@ -30,22 +43,34 @@ followupPrompt.addEventListener('input', () => { sendError = ''; renderFollowup(
 followupForm.addEventListener('submit', async event => {
   event.preventDefault();
   if (followupForm.hidden || followupSend.disabled) return;
-  const prompt = followupPrompt.value;
+  const prompt = followupPrompt.value, managed = canReply || !!replyPending;
+  if (managed && !replyPending) {
+    replyPending = { operationId: crypto.randomUUID(), message: prompt };
+    try { sessionStorage.setItem(replyStorageKey, JSON.stringify(replyPending)); } catch { /* In-memory resend still works. */ }
+  }
   sending = true;
   sendError = '';
   renderFollowup();
+  renderSteer();
   try {
-    const response = await fetch(`/api/pi-sessions/${key}/prompt`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Refainery-Request': 'submit' },
-      body: JSON.stringify({ prompt }),
+    const response = await fetch(`/api/pi-sessions/${key}/${managed ? 'reply' : 'prompt'}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Refainery-Request': managed ? 'reply' : 'submit' },
+      body: JSON.stringify(managed ? replyPending : { prompt }),
     });
+    if (managed && (response.status === 202 || [400, 401, 403, 404, 409, 415].includes(response.status))) {
+      replyPending = null;
+      try { sessionStorage.removeItem(replyStorageKey); } catch { /* The in-memory state is cleared. */ }
+    }
     if (!response.ok) throw new Error((await response.json()).error);
+    if (managed) canReply = false;
     if (followupPrompt.value === prompt) followupPrompt.value = '';
   } catch (error) {
-    sendError = error.message || 'Could not send the follow-up.';
+    sendError = managed && replyPending ? 'Reply outcome unknown. Resend the same message.' :
+      error.message || 'Could not send the reply.';
   } finally {
     sending = false;
     renderFollowup();
+    renderSteer();
     void updateLive();
   }
 });
@@ -69,7 +94,7 @@ try {
 } catch { /* No recoverable pending steer. */ }
 
 function renderSteer() {
-  steerForm.hidden = !steerTarget && !steerPending;
+  steerForm.hidden = !!replyPending || (!steerTarget && !steerPending);
   steerSend.disabled = steerSending || !steerInstruction.value.trim();
   steerSend.textContent = steerPending ? 'Retry steering' : 'Steer agent';
   steerStatus.textContent = steerSending ? 'Steering…' : steerError || (steerPending
@@ -115,68 +140,14 @@ steerForm.addEventListener('submit', async event => {
       steerError = data.error || `Steering was refused (${response.status}).`;
     } else steerError = data.error || 'Steering outcome unknown. Retry the saved command.';
   } catch { steerError = 'Steering outcome unknown. Retry the saved command.'; }
-  finally { steerSending = false; renderSteer(); }
+  finally { steerSending = false; renderSteer(); renderFollowup(); }
 });
 renderSteer();
 // @relation(RF-SW-FLOOR-179, scope=range_end)
 // @relation(RF-SW-NOC-021, scope=range_end)
 
 // @relation(RF-SW-NOC-025, scope=range_start, role=Implementation)
-// Resume for terminal managed jobs: the button restarts the same goal as a new
-// job through FLOOR's intake, so the terminal row is never rewritten. An
-// unconfirmed outcome keeps its operation id so a retry replays the exact
-// command instead of starting the job twice.
-const resumeForm = byId('session-resume'), resumeSend = byId('resume-send'), resumeStatus = byId('resume-status');
-const resumeStorageKey = `refainery.noc.resume.${key}`;
-let resumeTarget = null, resumePending = null, resumeSending = false, resumeError = '', resumeDone = '';
-try {
-  const saved = JSON.parse(sessionStorage.getItem(resumeStorageKey)) ?? null;
-  if (saved && /^request-[\w-]+$/.test(saved.requestId ?? '') && typeof saved.operationId === 'string') resumePending = saved;
-} catch { /* No recoverable pending resume. */ }
-
-function renderResume() {
-  resumeForm.hidden = !resumeTarget && !resumePending;
-  resumeSend.disabled = resumeSending;
-  resumeSend.textContent = resumePending ? 'Retry again' : 'Retry';
-  resumeStatus.textContent = resumeSending ? 'Retrying…' : resumeError || resumeDone || (resumePending
-    ? `Outcome unconfirmed. A retry reuses operation ${resumePending.operationId}, so the job starts at most once.` : '');
-}
-
-function showResume(managed, job) {
-  resumeTarget = managed?.requestId && job && ['interrupted', 'cancelled'].includes(job.status)
-    ? { requestId: managed.requestId } : null;
-  renderResume();
-}
-
-resumeForm.addEventListener('submit', async event => {
-  event.preventDefault();
-  if (resumeForm.hidden || resumeSend.disabled) return;
-  if (!resumePending) {
-    if (!resumeTarget) return;
-    resumePending = { ...resumeTarget, operationId: crypto.randomUUID() };
-    try { sessionStorage.setItem(resumeStorageKey, JSON.stringify(resumePending)); }
-    catch { resumeStatus.textContent = 'Could not save the retry information in this tab.'; }
-  }
-  resumeSending = true; resumeError = ''; resumeDone = '';
-  renderResume();
-  try {
-    const response = await fetch(`/api/requests/${resumePending.requestId}/resume`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Refainery-Request': 'resume' },
-      body: JSON.stringify({ operationId: resumePending.operationId }),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (response.status === 202) {
-      sessionStorage.removeItem(resumeStorageKey); resumePending = null;
-      resumeDone = typeof data.requestId === 'string' ? `Retry accepted — restarted as ${data.requestId}.` : 'Retry accepted.';
-    } else if ([400, 404, 409].includes(response.status)) {
-      // A refusal is final for this identifier: drop it so the next click is new work.
-      sessionStorage.removeItem(resumeStorageKey); resumePending = null;
-      resumeError = data.error || `Retry was refused (${response.status}).`;
-    } else resumeError = data.error || 'Retry outcome unknown. Retry the saved command.';
-  } catch { resumeError = 'Retry outcome unknown. Retry the saved command.'; }
-  finally { resumeSending = false; renderResume(); }
-});
-renderResume();
+renderFollowup();
 // @relation(RF-SW-NOC-025, scope=range_end)
 
 // @relation(RF-SW-NOC-020, scope=range_start, role=Implementation)
@@ -973,16 +944,15 @@ function markThisRead() {
 
 // @relation(RF-SW-FLOOR-055, scope=range_end)
 
-function renderHeader({ summary, tips, latest, job, followup: nextFollowup, statisticsRevision, outcome }) {
+function renderHeader({ summary, tips, latest, job, followup: nextFollowup, canReply: allowsReply, statisticsRevision, outcome }) {
   const statusInToolbar = summary.managed?.isRoot || !job ? job?.status ?? summary.managed?.status : undefined;
   renderOutcome(outcomeNotice, outcome, !!outcome?.status && outcome.status === statusInToolbar);
   queueStatistics(statisticsRevision, /^(queued|starting|running)$/.test(job?.status) || nextFollowup === 'running');
   followup = nextFollowup;
+  canReply = allowsReply === true;
   renderFollowup();
   // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
   showSteer(summary.managed, job);
-  // @relation(RF-SW-NOC-025, scope=line, role=Implementation)
-  showResume(summary.managed, job);
   // @relation(RF-SW-NOC-020, scope=line, role=Implementation)
   renderRunStatus(summary, job);
   title.textContent = summary.title;
@@ -1270,6 +1240,7 @@ visibleSessionStream(`/api/pi-sessions/events?key=${key}`, 'session', {
       usageByAgent.clear();
       byId('session-statistics').hidden = byId('statistics-dashboard').hidden = byId('statistics-breakdown').hidden = true;
       followup = null;
+      canReply = false;
       renderFollowup();
       // @relation(RF-SW-NOC-020, scope=line, role=Implementation)
       renderRunStatus(null, null);

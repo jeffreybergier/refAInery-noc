@@ -16,7 +16,11 @@ cancellation, and Wrap up; the legacy `/goals` URL redirects to `/`.
 reaches exactly that one agent, never the rest of the job tree. **Wrap up**
 stays on the Desk: it lets running tools finish, skips unstarted subagents,
 and asks the root to submit early. The Desk shows delivery per operation and
-per agent; acceptance is not delivery or a completed goal.
+per agent; acceptance is not delivery or a completed goal. Once a managed
+request is terminal, **Reply** on its agent's latest timeline starts a new
+managed turn in that same transcript, not a fresh goal. The addressed agent
+uses the current managed settings and the request's saved overrides. If a
+send's outcome is unknown, resend the saved message rather than retyping it.
 The session browser preserves native
 session branches, transcript filters and paging, inline Pi images, statistics,
 read receipts, live updates, ordinary-session follow-ups, and read-only Settings.
@@ -144,6 +148,7 @@ a receipt and a request's absence from it does not mean the command was rejected
 | NOC → FLOOR | `floor.submit` | `{ goal, root?, priority?, operationId, source }` → `{ requestId, runId: null, status: "queued" }`. `source` is set by NOC (`web` or `cli`). |
 | NOC → FLOOR | `floor.cancel` | `{ requestId, operationId }` → `{ requestId, cancellationAccepted: true }`. This records the cancellation intent; it does not assert the request stopped. |
 | NOC → FLOOR | `floor.steer` | `{ requestId, operationId, kind, message?, agentInstanceId? }` → `{ requestId, operationId, kind, steeringAccepted: true, agentInstanceId? }`. `kind` is `steer` (1–4096 characters, not all whitespace; `agentInstanceId` names the one unfinished agent instance and is echoed in the receipt) or `wrap-up` (no message, no agent; still whole-tree). Retry uncertain outcomes with identical input and operation ID; a reused ID with different content or a different target is a 409 conflict. |
+| NOC → FLOOR | `floor.sessionOperation` (managed reply) | `{ op: 'reply', key, operationId, message }` → `{ requestId, runId, replyAccepted: true }`. NOC sends this from `POST /api/pi-sessions/:key/reply` with `X-RefAInery-Request: reply` and JSON `{ operationId, message }`. Retry an unknown outcome with the same operation ID and exact text. |
 | NOC → FLOOR | `floor.sessionSnapshot` | No params. Returns `{ rows: [{ session, revision }], requests }` for the current session and active-goal projections. The revision is opaque and changes when the transcript, read receipt, or related job/follow-up/rollup state changes. |
 | NOC → FLOOR | `floor.sessionMonitor` | Boolean: start or stop FLOOR's session-directory watcher. FLOOR also tears the watcher down when NOC disconnects. |
 | NOC → FLOOR | `floor.sessionOperation` | `{ op, key?, query?, prompt? }`; `op` is `detail`, `statistics`, `responses`, `read`, `prompt`, or `config`. `read` without a key marks all; `prompt` returns `{ accepted: true }` after Pi starts, not a durable receipt. `query` supplies the validated branch/filter/page options or config refresh flag. |
