@@ -153,23 +153,7 @@ function sessionRow(item, { headingLevel, id, open, hasDetail, showKind } = {}, 
     header.append(unread);
   }
   // @relation(RF-SW-NOC-026, scope=range_start, role=Implementation)
-  const updated = shortTime(item.modified, !!item.managed);
-  if (run || child) {
-    const context = element('div', null, 'session-metadata session-card-context');
-    if (run && showKind) context.append(element('span', 'Managed run'));
-    if (item.modified && updated.dateTime) {
-      const stamp = element('span', 'Updated ');
-      stamp.append(updated);
-      context.append(stamp);
-    }
-    const submitted = Date.parse(item.job?.receivedAt ?? '');
-    if (run && Number.isFinite(submitted)) {
-      const date = element('span', 'Submitted ');
-      date.append(shortTime(submitted));
-      context.append(date);
-    }
-    if (context.childElementCount) header.append(context);
-  }
+  if (run && showKind) header.append(element('div', 'Managed run', 'session-metadata session-card-context'));
   row.append(header);
   if (run || child) {
     if (item.managed.report) row.append(briefCard('outcome', 'Final report', item.managed.report));
@@ -182,6 +166,22 @@ function sessionRow(item, { headingLevel, id, open, hasDetail, showKind } = {}, 
 
   const footer = element('div', null, 'session-card-footer');
   const metadata = element('div', null, 'session-metadata');
+  // @relation(RF-SW-NOC-026, scope=range_start, role=Implementation)
+  const updated = shortTime(item.modified, !!item.managed);
+  if (run || child) {
+    if (item.modified && updated.dateTime) {
+      const stamp = element('span', 'Updated ');
+      stamp.append(updated);
+      metadata.append(stamp);
+    }
+    const submitted = Date.parse(item.job?.receivedAt ?? '');
+    if (run && Number.isFinite(submitted)) {
+      const date = element('span', 'Submitted ');
+      date.append(shortTime(submitted));
+      metadata.append(date);
+    }
+  } else metadata.append(updated);
+  // @relation(RF-SW-NOC-026, scope=range_end)
   // @relation(RF-SW-NOC-024, scope=range_start, role=Implementation)
   // The one bounded exception on the row face: the current budget line, using
   // the shared boundText wording. An unbound job shows nothing.
@@ -198,7 +198,6 @@ function sessionRow(item, { headingLevel, id, open, hasDetail, showKind } = {}, 
   // The active run's priority, in the intake select's own words: the retired
   // strip carried it, and the row now owns it.
   if (run && item.job?.priority && !terminalStatus(status)) metadata.append(element('span', priorityLabels[item.job.priority] ?? item.job.priority));
-  if (!item.managed) metadata.append(updated);
   footer.append(metadata);
   const actions = element('div', null, 'session-actions');
   // @relation(RF-SW-NOC-023, RF-SW-NOC-024, scope=range_start, role=Implementation)

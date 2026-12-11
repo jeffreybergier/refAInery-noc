@@ -1097,6 +1097,7 @@ test('managed cards lead with status, runtime and agent type above the linked go
     spark: { widthMs: 45_000, responses: [3, 1, 0, 2], toolCalls: [0, 1, 1, 0] } };
   const item = runItem({ digest, lastAnswer: 'Index rebuilt; tests are green.' });
   item.managed.run.agent = 'orchestrator';
+  item.job.receivedAt = '2023-11-14T21:00:00.000Z';
   const harness = sessionsHarness({ sessions: [item], requests: [] });
   await flush();
   const row = harness.rows()[0];
@@ -1113,8 +1114,11 @@ test('managed cards lead with status, runtime and agent type above the linked go
   assert.equal(heading.tagName, 'h2');
   assert.equal(heading.children[0].tagName, 'a');
   assert.equal(text(heading), 'Redesign the sessions page');
-  assert.match(text(header), /Updated /);
-  assert.doesNotMatch(text(header), /Managed run|Original goal/);
+  assert.doesNotMatch(text(header), /Updated |Submitted |Managed run|Original goal/);
+  const footer = panel(row, 'session-card-footer');
+  assert.ok(row.children.at(-1) === footer, 'the dateline is below the goal and latest update');
+  assert.match(text(footer), /Updated .*Submitted /);
+  assert.equal(walk(footer).filter(node => node.tagName === 'time').length, 2);
   assert.match(text(panel(row, 'session-update')), /Latest update.*Index rebuilt; tests are green\./);
   assert.equal(panel(row, 'session-outcome'), undefined, 'no final report is invented while running');
   assert.ok(!walk(row).some(node => node.tagName === 'svg'), 'the list ignores the supplied sparkline');
@@ -1189,7 +1193,11 @@ test('subagents stay behind a count drawer and share the run card layout', async
   assert.equal(text(statusLine.children[1]), 'Runtime 10m');
   assert.equal(text(statusLine.children[2]), 'coder');
   assert.match(running.className, /\bsession-row--managed\b/);
-  assert.doesNotMatch(text(panel(running, 'session-card-context')), /coder/);
+  assert.doesNotMatch(text(running.children[0]), /Updated |Submitted /);
+  const footer = panel(running, 'session-card-footer');
+  assert.ok(running.children.at(-1) === footer, 'the subagent dateline is below its report');
+  assert.match(text(footer), /Updated /);
+  assert.doesNotMatch(text(footer), /Submitted |coder/);
   assert.equal(text(heading), 'Child 3');
   const finished = spawned().find(row => row.dataset.key === '2'.repeat(64));
   assert.match(text(panel(finished, 'session-outcome')), /Final report.*Reported green\./);
