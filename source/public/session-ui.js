@@ -116,7 +116,6 @@ const sessionSearchable = (item, query) => [item.title, item.cwd, item.promptPre
 const runStatus = item => item.job?.status ?? item.managed?.status;
 const isRootSession = item => !!item.managed && (item.managed.isRoot ?? item.managed.agentId === rootAgentId);
 const isChildSession = item => !!item.managed && !isRootSession(item);
-const agentLabel = item => item.managed.agentId === rootAgentId ? 'Orchestrator' : item.managed.agentId;
 
 // Managed sessions sharing a run form one unit: the orchestrator card owns the spawned
 // transcripts as visual children. Children whose orchestrator row is absent stay flat.

@@ -113,7 +113,8 @@ function sessionRow(item, { headingLevel, id, open, hasDetail, showKind } = {}, 
   // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
   // The left rail: one status-colored edge on every managed row, so a scan
   // down the timeline answers "what is alive" without reading a single badge.
-  const row = element('article', null, `session-row ${run ? 'session-row--run' : child ? 'session-row--child' : 'session-row--pi'}`);
+  const row = element('article', null, `session-row ${run ? 'session-row--managed session-row--run'
+    : child ? 'session-row--managed session-row--child' : 'session-row--pi'}`);
   if (statusView) row.className += ` session-rail session-rail-${statusView.tone}${statusView.live ? ' session-rail-live' : ''}`;
   if (child) row.style.setProperty('--session-depth', Math.min(item.managed.depth ?? 1, 4));
   row.dataset.key = item.key;
@@ -133,12 +134,14 @@ function sessionRow(item, { headingLevel, id, open, hasDetail, showKind } = {}, 
   } else link = element('strong', headingText);
   heading.append(link);
   const digest = (run || child) && item.digest;
-  if (statusView || digest) {
+  const agentType = item.managed?.kind || (run && (item.managed.run?.agent || item.job?.rootAgent));
+  if (statusView || digest || agentType) {
     const statusLine = element('div', null, 'session-card-state');
     // @relation(RF-SW-NOC-024, scope=line, role=Implementation)
     if (statusView) statusLine.append(element('span', statusView.label,
       `badge session-status session-status-${statusView.tone}${statusView.live ? ' session-status-live' : ''}`));
     if (digest) statusLine.append(runtimeLabel(digest));
+    if (agentType) statusLine.append(element('span', agentType, 'session-agent-type'));
     header.append(statusLine);
   }
   header.append(heading);
@@ -154,7 +157,6 @@ function sessionRow(item, { headingLevel, id, open, hasDetail, showKind } = {}, 
   if (run || child) {
     const context = element('div', null, 'session-metadata session-card-context');
     if (run && showKind) context.append(element('span', 'Managed run'));
-    if (child) context.append(element('span', item.managed.kind || agentLabel(item)));
     if (item.modified && updated.dateTime) {
       const stamp = element('span', 'Updated ');
       stamp.append(updated);
@@ -192,7 +194,6 @@ function sessionRow(item, { headingLevel, id, open, hasDetail, showKind } = {}, 
   }
   // @relation(RF-SW-NOC-024, scope=range_end)
 
-  if (run && (item.managed.run?.agent || item.job?.rootAgent)) metadata.append(element('span', item.managed.run?.agent || item.job.rootAgent));
   // @relation(RF-SW-FLOOR-064, scope=line, role=Implementation)
   // The active run's priority, in the intake select's own words: the retired
   // strip carried it, and the row now owns it.

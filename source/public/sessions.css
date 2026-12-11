@@ -128,12 +128,10 @@
 /* @relation(RF-SW-FLOOR-078, scope=range_end) */
 /* @relation(RF-SW-FLOOR-085, scope=range_start, role=Implementation) */
 .session-run, .session-run-main { display: grid; min-width: 0; }
-.session-run { gap: .55rem; }
-.session-run-main { --run-surface: #201d1c; --run-border: #4b403a; }
-.session-run-main:has(> :is(.session-row--run, .session-subagent-drawer):is(:hover, :focus-within)) { --run-border: #76513a; }
-.session-run-main > .session-row--run { padding: .9rem 1rem; background: var(--run-surface); border-color: var(--run-border); }
-:is(.session-row--run, .session-row--child) .session-card-heading { flex-basis: 0; }
-.session-row--run .session-card-heading { font-size: 1.05rem; font-weight: 650; }
+.session-run { gap: .55rem; --managed-surface: #201d1c; --managed-border: #4b403a; }
+.session-run-main:has(> :is(.session-row--managed, .session-subagent-drawer):is(:hover, :focus-within)) { --managed-border: #76513a; }
+.session-row--managed { padding: .9rem 1rem; background: var(--managed-surface); border-color: var(--managed-border); }
+.session-row--managed .session-card-heading { flex-basis: 0; font-size: 1.05rem; font-weight: 650; }
 .session-rail .session-link:hover { text-decoration: underline; text-underline-offset: .15em; }
 .session-children { display: grid; gap: .4rem; margin-inline-start: .85rem; padding-inline-start: .65rem; border-inline-start: 2px solid #4b403a; }
 .session-children[hidden] { display: none; }
@@ -143,8 +141,8 @@
 .session-subagent-drawer {
   position: relative; justify-self: start; display: inline-flex; align-items: center; gap: .4rem;
   margin: -1px .75rem 0; max-width: calc(100% - 1.5rem); padding: .25rem .6rem;
-  border: 1px solid var(--run-border); border-top-color: var(--run-surface); border-radius: 0 0 .5rem .5rem;
-  background: var(--run-surface); color: var(--bs-secondary-color);
+  border: 1px solid var(--managed-border); border-top-color: var(--managed-surface); border-radius: 0 0 .5rem .5rem;
+  background: var(--managed-surface); color: var(--bs-secondary-color);
   font-size: .8rem; font-weight: 600; text-align: start; cursor: pointer;
 }
 .session-subagent-drawer[hidden] { display: none; }
@@ -156,7 +154,6 @@
 @media (prefers-reduced-motion: reduce) { .session-drawer-arrow { transition: none; } }
 /* @relation(RF-SW-NOC-026, scope=end) */
 .session-children .session-row--child { margin-inline-start: calc((var(--session-depth, 1) - 1) * clamp(.2rem, 1vw, .85rem)); }
-.session-row--child { padding: .55rem .8rem; background: #141516; }
 .session-status { background: var(--bs-tertiary-bg); color: var(--bs-secondary-color); border: 1px solid var(--bs-border-color); font-weight: 550; }
 .session-status-running, .session-status-starting, .session-status-waiting { background: #30221b; color: var(--bs-link-color); border-color: #594032; }
 .session-status-complete, .session-status-completed { background: #16281c; color: #8fd6a4; border-color: #2c4a36; }
@@ -193,15 +190,12 @@
 }
 .session-card-state { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .65rem; }
 .session-card-state > .session-status { line-height: 1.25; }
+.session-runtime, .session-agent-type { color: var(--bs-secondary-color); font-size: .8rem; }
 /* Preserve the runtime tooltip over the subagent's stretched link. */
-.session-runtime {
-  position: relative; z-index: 1; white-space: nowrap;
-  color: var(--bs-secondary-color); font-size: .8rem; font-variant-numeric: tabular-nums;
-}
+.session-runtime { position: relative; z-index: 1; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .session-runtime strong { color: var(--bs-body-color); font-weight: 600; }
-.session-row--child .session-brief-text { font-size: .85rem; }
 @media (max-width: 650px) {
-  .session-run-main > .session-row--run { padding: .7rem .75rem; }
+  .session-row--managed { padding: .7rem .75rem; }
   .session-children { margin-inline-start: .35rem; padding-inline-start: .45rem; }
 }
 /* @relation(RF-SW-NOC-026, scope=range_end) */

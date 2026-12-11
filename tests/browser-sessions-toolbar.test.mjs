@@ -1091,11 +1091,13 @@ test('choosing a sort updates the list without changing the defaults in other vi
   assert.equal(sort.value, 'updated-asc');
 });
 
-test('managed cards lead with status and runtime above the linked goal, without an activity chart', async () => {
+test('managed cards lead with status, runtime and agent type above the linked goal, without an activity chart', async () => {
   const digest = { responses: 12, toolCalls: 5, toolErrors: 2,
     firstActivity: '2026-11-29T10:00:00.000Z', lastActivity: '2026-11-29T12:30:00.000Z',
     spark: { widthMs: 45_000, responses: [3, 1, 0, 2], toolCalls: [0, 1, 1, 0] } };
-  const harness = sessionsHarness({ sessions: [runItem({ digest, lastAnswer: 'Index rebuilt; tests are green.' })], requests: [] });
+  const item = runItem({ digest, lastAnswer: 'Index rebuilt; tests are green.' });
+  item.managed.run.agent = 'orchestrator';
+  const harness = sessionsHarness({ sessions: [item], requests: [] });
   await flush();
   const row = harness.rows()[0];
   const panel = (row, className) => walk(row).find(node => node.className?.split(' ').includes(className));
@@ -1105,6 +1107,9 @@ test('managed cards lead with status and runtime above the linked goal, without 
   assert.equal(text(statusLine.children[0]), 'Running');
   assert.ok(statusLine.children[1] === panel(header, 'session-runtime'), 'runtime sits to the right of status');
   assert.equal(text(statusLine.children[1]), 'Runtime 2h 30m');
+  assert.equal(text(statusLine.children[2]), 'orchestrator');
+  assert.match(row.className, /\bsession-row--managed\b/);
+  assert.doesNotMatch(text(panel(row, 'session-card-footer')), /orchestrator/);
   assert.equal(heading.tagName, 'h2');
   assert.equal(heading.children[0].tagName, 'a');
   assert.equal(text(heading), 'Redesign the sessions page');
@@ -1133,6 +1138,8 @@ test('managed cards lead with status and runtime above the linked goal, without 
   const plain = sessionsHarness({ sessions: [runItem()], requests: [] });
   await flush();
   assert.equal(panel(plain.rows()[0], 'session-runtime'), undefined, 'no digest means no runtime');
+  plain.page.applySessions([runItem({ managed: { isRoot: true, agentId: 'agent-001' }, job: { rootAgent: 'planner' } })]);
+  assert.equal(text(panel(plain.rows()[0], 'session-agent-type')), 'planner', 'the request is the fallback before run metadata exists');
   plain.page.applySessions([runItem({ digest: { responses: 0, toolCalls: 0, toolErrors: 0 } })]);
   assert.equal(text(panel(plain.rows()[0], 'session-runtime')), 'Runtime —');
   assert.doesNotMatch(text(plain.rows()[0]), /No plotted activity/);
@@ -1173,14 +1180,16 @@ test('subagents stay behind a count drawer and share the run card layout', async
   assert.equal(harness.rowButtons('read').length, 1, 'only the root exposes Mark read');
   assert.equal(harness.nodesById.get('mark-all-read').hidden, false);
   assert.ok(spawned().every(row => walk(row).some(node => node.title === 'Unread')));
-  // A subagent card shares the run card layout: status and runtime above the
-  // title, with an outcome preview when available.
+  // Subagents use the same card styling and header fields as the root.
   const panel = (row, className) => walk(row).find(node => node.className?.split(' ').includes(className));
   const running = spawned().find(row => row.dataset.key === '3'.repeat(64));
   assert.match(running.className, /session-rail-running session-rail-live/, 'a running subagent pulses its rail');
   const [statusLine, heading] = running.children[0].children;
   assert.equal(text(statusLine.children[0]), 'Running');
   assert.equal(text(statusLine.children[1]), 'Runtime 10m');
+  assert.equal(text(statusLine.children[2]), 'coder');
+  assert.match(running.className, /\bsession-row--managed\b/);
+  assert.doesNotMatch(text(panel(running, 'session-card-context')), /coder/);
   assert.equal(text(heading), 'Child 3');
   const finished = spawned().find(row => row.dataset.key === '2'.repeat(64));
   assert.match(text(panel(finished, 'session-outcome')), /Final report.*Reported green\./);
