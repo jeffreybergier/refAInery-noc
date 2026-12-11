@@ -145,21 +145,19 @@
 /* @relation(RF-SW-NOC-021, scope=range_end) */
 
 /* @relation(RF-SW-NOC-022, scope=range_start, role=Implementation) */
-/* The panel becomes an inline control group when there is room. Its nested
-   Advanced panel then floats above the bar, rather than above the group. */
+/* View becomes an inline control group when there is room. */
 .detail-view { flex: none; margin-inline-start: auto; }
 .detail-toolbar[data-layout="wide"] #session-view-panel {
   position: static; width: auto; max-height: none; overflow: visible;
   padding: 0; background: none; border: 0; box-shadow: none;
 }
-.detail-toolbar[data-layout="wide"] #session-view-panel:not([hidden]) { display: flex; align-items: end; gap: .45rem; }
 .detail-toolbar[data-layout="wide"] .detail-view-primary { flex-wrap: nowrap; }
+.detail-toolbar[data-layout="wide"] .detail-view-primary > .page-toolbar-field { flex: none; }
 .detail-toolbar[data-layout="wide"] #session-tier { width: 10rem; }
 .detail-toolbar[data-layout="wide"] #session-order { width: 8rem; }
-.detail-toolbar:not([data-layout="wide"]) #session-advanced-panel {
-  position: static; width: auto; max-height: none; overflow: visible;
-  padding: .5rem 0 0; background: none; border: 0; box-shadow: none;
-}
+.detail-toolbar[data-layout="wide"] #branch-tip { width: min(16vw, 14rem); }
+.detail-toolbar[data-layout="wide"] #tier-guide { display: none; }
+.detail-toolbar:not([data-layout="wide"]) #branch-control { flex-basis: 100%; }
 /* @relation(RF-SW-NOC-022, scope=range_end) */
 #tier-guide, .transcript-status { margin: .38rem 0 0; color: var(--bs-secondary-color); font-size: .76rem; }
 .transcript-status { margin: .7rem 0 .55rem; min-height: 1.15em; }

@@ -860,17 +860,14 @@ test('the view settings popover holds the relocated controls and still drives th
 // @relation(RF-SWT-NOC-025, RF-SYST-041, scope=range_end)
 
 // @relation(RF-SWT-NOC-025, RF-SYST-041, scope=range_start, role=Test)
-test('detail toolbar moves from compact View to inline tier and order without reloading', async () => {
+test('detail toolbar moves from compact View to inline filters without reloading', async () => {
   const harness = detailHarness({ title: 'Chat' }, null, 'idle');
   await flush();
   const node = id => harness.document.getElementById(id);
   const toolbar = node('session-toolbar'), view = node('session-view-panel'), viewToggle = node('session-view-toggle');
-  const advanced = node('session-advanced-panel'), advancedToggle = node('session-advanced-toggle');
   const tier = node('session-tier'), branch = node('branch-tip'), draft = node('followup-prompt');
-  view.append(tier, advancedToggle, advanced);
-  advanced.append(branch);
+  view.append(tier, branch);
   tier.focus = () => { harness.document.activeElement = tier; };
-  advancedToggle.focus = () => { harness.document.activeElement = advancedToggle; };
   const reads = harness.reads.length;
   draft.value = 'Keep the draft';
   tier.value = '3';
@@ -878,23 +875,16 @@ test('detail toolbar moves from compact View to inline tier and order without re
 
   assert.equal(toolbar.dataset.layout, 'compact');
   assert.equal(view.hidden, true);
-  assert.equal(advancedToggle.hidden, true);
   viewToggle.dispatch('click');
   assert.equal(view.hidden, false);
-  assert.equal(advanced.hidden, false, 'compact View includes advanced settings');
   harness.document.activeElement = viewToggle;
   harness.wideToolbar.resize(true);
   assert.equal(toolbar.dataset.layout, 'wide');
   assert.equal(harness.document.activeElement, tier, 'the retiring View button hands focus to an inline control');
   assert.equal(viewToggle.hidden, true);
-  assert.equal(view.hidden, false, 'tier and order are always visible in wide mode');
-  assert.equal(advanced.hidden, true);
-  advancedToggle.dispatch('click');
-  assert.equal(advanced.hidden, false);
+  assert.equal(view.hidden, false, 'tier, order and any available branch are inline in wide mode');
   harness.document.dispatch('keydown', { key: 'Escape' });
-  assert.equal(advanced.hidden, true);
-  assert.equal(harness.document.activeElement, advancedToggle);
-  advancedToggle.dispatch('click');
+  assert.equal(view.hidden, false, 'Escape does not hide the inline controls');
   harness.document.activeElement = branch;
   harness.wideToolbar.resize(false);
   assert.equal(view.hidden, false, 'compact View stays open if a focused setting needs it');
@@ -946,7 +936,7 @@ test('the toolbar markup is the single home of the moved controls', () => {
   // The popover is wired for assistive technology and starts collapsed.
   assert.match(html, /id="session-view-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="session-view-panel"/);
   assert.match(html, /id="session-view-panel"[^>]*aria-label="View settings"[^>]*hidden/);
-  assert.match(html, /id="session-advanced-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="session-advanced-panel"/);
+  assert.doesNotMatch(html, /id="session-advanced-(?:toggle|panel)"/);
   // The composer forms and the view controls live inside the toolbar element,
   // and every relocated view control lives inside the popover panel.
   const toolbarEnd = html.lastIndexOf('</div>') + 6;

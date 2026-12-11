@@ -1217,35 +1217,23 @@ for (const control of [tier, order, branch]) control.addEventListener('change', 
 // filters or moves their nodes (and cannot discard a draft or reload history).
 const toolbar = byId('session-toolbar'), wideToolbar = sessionToolbarWide();
 const viewToggle = byId('session-view-toggle'), viewPanel = byId('session-view-panel');
-const advancedToggle = byId('session-advanced-toggle'), advancedPanel = byId('session-advanced-panel');
 let viewPanelOpen = false;
 function setViewPanel(open, restoreFocus = false) {
   const wide = wideToolbar.matches;
-  viewPanelOpen = open;
+  viewPanelOpen = !wide && open;
   toolbar.dataset.layout = wide ? 'wide' : 'compact';
   viewToggle.hidden = wide;
-  advancedToggle.hidden = !wide;
-  viewPanel.hidden = !wide && !open;
-  advancedPanel.hidden = wide && !open;
-  viewToggle.setAttribute('aria-expanded', String(!wide && open));
-  advancedToggle.setAttribute('aria-expanded', String(wide && open));
-  if (restoreFocus) (wide ? advancedToggle : viewToggle).focus({ preventScroll: true });
+  viewPanel.hidden = !wide && !viewPanelOpen;
+  viewToggle.setAttribute('aria-expanded', String(viewPanelOpen));
+  if (restoreFocus && !wide) viewToggle.focus({ preventScroll: true });
 }
-for (const toggle of [viewToggle, advancedToggle]) {
-  toggle.addEventListener('click', () => setViewPanel(!viewPanelOpen));
-}
-dismissToolbarPopover(() => !viewPanelOpen ? null : wideToolbar.matches
-  ? { panel: advancedPanel, toggle: advancedToggle } : { panel: viewPanel, toggle: viewToggle },
-restoreFocus => setViewPanel(false, restoreFocus));
+viewToggle.addEventListener('click', () => setViewPanel(!viewPanelOpen));
+dismissToolbarPopover(() => viewPanelOpen ? { panel: viewPanel, toggle: viewToggle } : null,
+  restoreFocus => setViewPanel(false, restoreFocus));
 wideToolbar.addEventListener('change', () => {
   const focused = document.activeElement;
-  if (wideToolbar.matches) {
-    setViewPanel(advancedPanel.contains(focused));
-    if (focused === viewToggle) tier.focus({ preventScroll: true });
-  } else {
-    setViewPanel(viewPanel.contains(focused));
-    if (focused === advancedToggle) viewToggle.focus({ preventScroll: true });
-  }
+  setViewPanel(viewPanel.contains(focused));
+  if (wideToolbar.matches && focused === viewToggle) tier.focus({ preventScroll: true });
 });
 setViewPanel(false);
 reserveSessionToolbar(toolbar);
