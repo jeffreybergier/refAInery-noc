@@ -10,7 +10,7 @@ const key = location.pathname.split('/').pop();
 const query = new URLSearchParams(location.search);
 tier.value = /^[1-4]$/.test(query.get('tier')) ? query.get('tier') : '2';
 order.value = query.get('order') === 'desc' ? 'desc' : 'asc';
-errors.checked = query.get('errors') !== '0';
+errors.checked = query.get('errors') === '1';
 usage.checked = query.get('usage') === '1';
 let chosenTip = /^[1-9]\d{0,8}$/.test(query.get('tip')) ? query.get('tip') : '';
 // @relation(RF-SW-FLOOR-056, scope=range_end)
@@ -1008,7 +1008,7 @@ function rememberView() {
   const params = filters();
   if (params.get('tier') === '2') params.delete('tier');
   if (params.get('order') === 'asc') params.delete('order');
-  if (params.get('errors') === '1') params.delete('errors');
+  if (params.get('errors') === '0') params.delete('errors');
   if (chosenTip) params.set('tip', chosenTip);
   history.replaceState(history.state, '', `${location.pathname}${params.size ? `?${params}` : ''}`);
 }

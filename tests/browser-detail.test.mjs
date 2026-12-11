@@ -86,7 +86,7 @@ function makeNode(tag) {
 }
 
 /** Load the detail page scripts against a scripted fetch and expose their bindings. */
-function loadPage({ fetchImpl, storage = new Map(), initialStream = true }) {
+function loadPage({ fetchImpl, storage = new Map(), initialStream = true, search = '' }) {
   const nodesById = new Map();
   const documentListeners = {};
   const document = {
@@ -111,7 +111,7 @@ function loadPage({ fetchImpl, storage = new Map(), initialStream = true }) {
       setProperty(name, value) { this.properties.set(name, String(value)); } } },
     dispatch(name, event = {}) { for (const handler of documentListeners[name] ?? []) handler({ target: null, preventDefault() {}, ...event }); },
   };
-  const location = { pathname: `/sessions/${key}`, search: '' };
+  const location = { pathname: `/sessions/${key}`, search };
   const streams = [];
   class StubEventSource {
     constructor(url) { this.url = url; this.readyState = 0; this.handlers = {}; streams.push(this); }
@@ -795,10 +795,10 @@ test('the view settings popover holds the relocated controls and still drives th
 
   // Toggling the controls updates the request filters and the URL exactly as before.
   assert.deepEqual(Object.fromEntries(harness.page.filters()),
-    { tier: '2', order: 'asc', errors: '1' }, 'the default view filters');
+    { tier: '2', order: 'asc', errors: '0' }, 'the default view filters');
   tier.value = '4';
   order.value = 'desc';
-  errors.checked = false;
+  errors.checked = true;
   usage.checked = true;
   const before = harness.reads.length;
   tier.dispatch('change');
@@ -808,9 +808,17 @@ test('the view settings popover holds the relocated controls and still drives th
   await flush();
   assert.ok(harness.reads.length > before, 'each control change re-reads the transcript');
   const last = new URL(harness.reads.at(-1), 'http://noc.test').searchParams;
-  assert.deepEqual(Object.fromEntries(last), { tier: '4', order: 'desc', errors: '0', usage: '1' });
-  assert.match(harness.location.search, /\?tier=4&order=desc&errors=0&usage=1/,
-    'the URL remembers the chosen view');
+  assert.deepEqual(Object.fromEntries(last), { tier: '4', order: 'desc', errors: '1', usage: '1' });
+  assert.match(harness.location.search, /\?tier=4&order=desc&errors=1&usage=1/,
+    'the URL remembers the explicit error override');
+  const reopened = loadPage({ ...fixture(), search: harness.location.search });
+  await flush();
+  assert.equal(reopened.nodesById.get('session-errors').checked, true, 'opening the URL restores the override');
+  errors.checked = false;
+  errors.dispatch('change');
+  await flush();
+  assert.equal(new URLSearchParams(harness.location.search).has('errors'), false,
+    'turning off the override removes it from the URL');
 
   // Escape closes the popover and returns focus to the button.
   let focused = false;
@@ -917,6 +925,7 @@ test('the toolbar markup is the single home of the moved controls', () => {
   // The composer limits and the collapsed popover state are markup facts.
   assert.match(html, /id="followup-prompt"[^>]*maxlength="65536"/);
   assert.match(html, /id="steer-instruction"[^>]*maxlength="4096"/);
+  assert.doesNotMatch(html, /id="session-errors"[^>]*\bchecked\b/);
   assert.equal(occurrences(/class="transcript-controls"/g), 0, 'the old transcript-controls section is gone');
   assert.equal(occurrences(/id="session-toolbar"/g), 1, 'the toolbar is one region');
   // The popover is wired for assistive technology and starts collapsed.
