@@ -6,15 +6,10 @@
 .session-detail { max-width: 72rem; padding-block: 1rem; padding-bottom: calc(var(--session-toolbar-height) + 1.5rem); }
 /* @relation(RF-SW-NOC-022, scope=range_end) */
 .transcript-followup { margin-block: 1rem; }
-/* @relation(RF-SW-FLOOR-078, scope=range_start, role=Implementation) */
-.transcript-followup-input { display: flex; align-items: flex-end; gap: .5rem; }
-.transcript-followup-input textarea.form-control { flex: 1; min-width: 0; min-height: 0; }
-.transcript-followup-input button { flex: none; white-space: nowrap; }
-/* @relation(RF-SW-FLOOR-078, scope=range_end) */
 .transcript-followup [role="status"]:not(:empty) { display: block; }
 .transcript-back { display: inline-block; font-size: .82rem; margin-bottom: .9rem; }
 .transcript-heading { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: .6rem 1rem; }
-.transcript-kicker, .transcript-field label {
+.transcript-kicker {
   font-size: .69rem; font-weight: 650; letter-spacing: .085em; text-transform: uppercase;
   color: var(--bs-secondary-color);
 }
@@ -107,20 +102,11 @@
 }
 
 /* @relation(RF-SW-NOC-022, scope=range_start, role=Implementation) */
-/* The pinned bottom toolbar: run status left, composer centre, view settings
-   right. It floats above the transcript (z-index 1030, below any Bootstrap
-   modal) and reserves its measured height through --session-toolbar-height. */
-.detail-toolbar {
-  position: fixed; inset: auto 0 0 0; z-index: 1030;
-  display: flex; align-items: center; gap: .5rem .9rem;
-  padding: .55rem clamp(.75rem, 2.5vw, 1.4rem);
-  padding-bottom: calc(.55rem + env(safe-area-inset-bottom));
-  background: #17181af0; border-top: 1px solid #45413e;
-  box-shadow: 0 -.35rem 1.1rem #00000059;
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-}
+/* The shared page toolbar supplies the fixed surface, safe-area inset,
+   control sizing, and popover dimensions. */
+.detail-toolbar .page-toolbar-panel { inset-inline-end: max(var(--toolbar-inset), calc((100% - 80rem) / 2)); }
 /* @relation(RF-SW-NOC-022, scope=range_end) */
-.detail-run { display: flex; align-items: center; min-width: 0; }
+.detail-run { display: flex; align-items: center; min-width: 0; max-width: 15rem; }
 .detail-run-status { display: inline-flex; min-width: 0; }
 .detail-status-chip {
   --chip-ink: var(--bs-secondary-color); --chip-paper: var(--bs-tertiary-bg); --chip-line: var(--bs-border-color);
@@ -142,50 +128,36 @@
 
 /* @relation(RF-SW-NOC-021, scope=range_start, role=Implementation) */
 /* One composer area holds both message boxes; only one is visible at a time. */
-.detail-composer { flex: 1 1 20rem; min-width: 0; max-width: 44rem; margin-inline: auto; }
+.detail-composer { flex: 1; min-width: 0; }
+.detail-composer:not(:has(> form:not([hidden]))) { display: none; }
 .detail-composer .transcript-followup { margin-block: 0; }
 .detail-composer .transcript-followup .form-label {
   margin: 0 0 .12rem; font-size: .69rem; font-weight: 650; letter-spacing: .085em; text-transform: uppercase;
   color: var(--bs-secondary-color);
 }
 .detail-composer .transcript-followup > .form-text { margin: .1rem 0 .3rem; font-size: .72rem; }
-.detail-composer .transcript-followup-input { margin-top: .05rem; }
-.detail-composer textarea.form-control { min-height: 2.3rem; padding-block: .38rem; font-size: .87rem; }
 .detail-composer .form-text { font-size: .74rem; }
 /* @relation(RF-SW-NOC-021, scope=range_end) */
 
 /* @relation(RF-SW-NOC-022, scope=range_start, role=Implementation) */
-/* View settings: a compact button plus a popover anchored above the bar. The
-   cluster stretches to the bar's full height so the popover's anchor is the
-   bar's top edge even when a tall composer pushes the button downwards. */
-.detail-view { position: relative; flex: none; align-self: stretch; display: flex; align-items: center; }
-.detail-view-toggle {
-  padding: .34rem .8rem; border: 1px solid #565453; border-radius: .5rem;
-  background: #202123; color: var(--bs-body-color);
-  font-size: .72rem; font-weight: 650; letter-spacing: .085em; text-transform: uppercase;
-  cursor: pointer;
+/* The panel becomes an inline control group when there is room. Its nested
+   Advanced panel then floats above the bar, rather than above the group. */
+.detail-view { flex: none; margin-inline-start: auto; }
+.detail-toolbar[data-layout="wide"] #session-view-panel {
+  position: static; width: auto; max-height: none; overflow: visible;
+  padding: 0; background: none; border: 0; box-shadow: none;
 }
-.detail-view-toggle:hover { border-color: var(--furnace); color: var(--furnace); }
-.detail-view-toggle[aria-expanded="true"] { border-color: var(--furnace); color: var(--furnace); background: #241d17; }
-.detail-view-panel {
-  position: absolute; bottom: calc(100% + .55rem); right: 0; z-index: 1;
-  width: min(23rem, calc(100vw - 1.5rem)); max-height: min(60vh, 26rem); overflow-y: auto;
-  padding: .7rem .8rem .55rem;
-  background: #1a1b1d; border: 1px solid #45413e; border-radius: .6rem; box-shadow: 0 .4rem 1.2rem #0009;
+.detail-toolbar[data-layout="wide"] #session-view-panel:not([hidden]) { display: flex; align-items: end; gap: .45rem; }
+.detail-toolbar[data-layout="wide"] .detail-view-primary { flex-wrap: nowrap; }
+.detail-toolbar[data-layout="wide"] #session-tier { width: 10rem; }
+.detail-toolbar[data-layout="wide"] #session-order { width: 8rem; }
+.detail-toolbar:not([data-layout="wide"]) #session-advanced-panel {
+  position: static; width: auto; max-height: none; overflow: visible;
+  padding: .5rem 0 0; background: none; border: 0; box-shadow: none;
 }
-.detail-view-panel::after {
-  content: ''; position: absolute; bottom: -.32rem; right: 1.1rem; width: .6rem; height: .6rem;
-  background: #1a1b1d; border-right: 1px solid #45413e; border-bottom: 1px solid #45413e;
-  transform: rotate(45deg);
-}
-.detail-view-body { display: grid; gap: .45rem; }
 /* @relation(RF-SW-NOC-022, scope=range_end) */
 /* @relation(RF-SW-FLOOR-078, scope=range_start, role=Implementation) */
-.transcript-filter-row { display: flex; flex-wrap: wrap; gap: .35rem .75rem; align-items: end; }
-.transcript-field { display: grid; min-width: 0; gap: .17rem; }
-.transcript-field select { min-width: 0; background-color: #141517; font-size: .81rem; }
-.transcript-branch { flex: 1 1 11rem; }
-.transcript-overrides { display: flex; flex-wrap: wrap; gap: 0 .8rem; margin-left: auto; }
+.transcript-overrides { display: flex; flex-wrap: wrap; gap: 0 .8rem; }
 /* @relation(RF-SW-FLOOR-078, scope=range_end) */
 .transcript-overrides label { display: flex; gap: .42rem; align-items: center; min-height: 1.8rem; font-size: .81rem; cursor: pointer; }
 .transcript-overrides input { accent-color: var(--furnace); }
@@ -329,12 +301,11 @@
 @media (max-width: 575.98px) {
   /* Status and View share the first row; the composer takes the full width
      below it, keeping its textarea and submit button adjacent on one line. */
-  .detail-toolbar { flex-wrap: wrap; gap: .45rem .6rem; }
-  .detail-run { flex: 1 1 auto; }
-  .detail-composer { order: 3; flex: 1 1 100%; max-width: none; margin-inline: 0; }
+  .detail-toolbar-row { flex-wrap: wrap; }
+  .detail-run { flex: 1 1 auto; max-width: none; }
+  .detail-composer { order: 1; flex-basis: 100%; }
   .detail-status-chip { padding-block: .2rem; font-size: .74rem; }
   /* @relation(RF-SW-NOC-022, scope=range_end) */
-  .transcript-overrides { margin-left: 0; }
   .transcript-timeline { --rail: .21rem; --dot-left: -.64rem; --dot-size: .37rem; padding-left: .85rem; }
   .transcript-card, .transcript-usage, .transcript-scope, .transcript-preview-toggle { scroll-margin-top: .5rem; }
   .transcript-scope { --scope-indent: .8rem; }

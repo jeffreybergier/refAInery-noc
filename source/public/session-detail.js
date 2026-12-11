@@ -1198,35 +1198,42 @@ for (const control of [tier, order, branch, errors, usage]) control.addEventList
 // @relation(RF-SW-FLOOR-056, scope=range_end)
 
 // @relation(RF-SW-NOC-022, scope=range_start, role=Implementation)
-// The view settings popover: anchored above the toolbar, keyboard- and
-// screen-reader-accessible, closed by Escape (focus returns to the button) or a
-// press outside the bar's view cluster.
+// The same controls sit inline or in the popover; resizing never changes the
+// filters or moves their nodes (and cannot discard a draft or reload history).
+const toolbar = byId('session-toolbar'), wideToolbar = sessionToolbarWide();
 const viewToggle = byId('session-view-toggle'), viewPanel = byId('session-view-panel');
+const advancedToggle = byId('session-advanced-toggle'), advancedPanel = byId('session-advanced-panel');
 let viewPanelOpen = false;
-function setViewPanel(open, restoreFocus) {
-  if (viewPanelOpen === open) return;
+function setViewPanel(open, restoreFocus = false) {
+  const wide = wideToolbar.matches;
   viewPanelOpen = open;
-  viewPanel.hidden = !open;
-  viewToggle.setAttribute('aria-expanded', String(open));
-  if (!open && restoreFocus) viewToggle.focus();
+  toolbar.dataset.layout = wide ? 'wide' : 'compact';
+  viewToggle.hidden = wide;
+  advancedToggle.hidden = !wide;
+  viewPanel.hidden = !wide && !open;
+  advancedPanel.hidden = wide && !open;
+  viewToggle.setAttribute('aria-expanded', String(!wide && open));
+  advancedToggle.setAttribute('aria-expanded', String(wide && open));
+  if (restoreFocus) (wide ? advancedToggle : viewToggle).focus({ preventScroll: true });
 }
-viewToggle.addEventListener('click', () => setViewPanel(!viewPanelOpen, false));
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && viewPanelOpen) setViewPanel(false, true);
+for (const toggle of [viewToggle, advancedToggle]) {
+  toggle.addEventListener('click', () => setViewPanel(!viewPanelOpen));
+}
+dismissToolbarPopover(() => !viewPanelOpen ? null : wideToolbar.matches
+  ? { panel: advancedPanel, toggle: advancedToggle } : { panel: viewPanel, toggle: viewToggle },
+restoreFocus => setViewPanel(false, restoreFocus));
+wideToolbar.addEventListener('change', () => {
+  const focused = document.activeElement;
+  if (wideToolbar.matches) {
+    setViewPanel(advancedPanel.contains(focused));
+    if (focused === viewToggle) tier.focus({ preventScroll: true });
+  } else {
+    setViewPanel(viewPanel.contains(focused));
+    if (focused === advancedToggle) viewToggle.focus({ preventScroll: true });
+  }
 });
-document.addEventListener('pointerdown', event => {
-  if (viewPanelOpen && !viewPanel.contains(event.target) && !viewToggle.contains(event.target)) setViewPanel(false, false);
-});
-
-// The page reserves the toolbar's measured height so no content hides behind
-// it; a CSS default keeps the page usable before or without this script.
-const toolbar = byId('session-toolbar');
-const measureToolbar = () => {
-  document.documentElement.style.setProperty('--session-toolbar-height', `${toolbar.getBoundingClientRect().height}px`);
-};
-if (typeof ResizeObserver === 'function') new ResizeObserver(measureToolbar).observe(toolbar);
-window.addEventListener('resize', measureToolbar);
-measureToolbar();
+setViewPanel(false);
+reserveSessionToolbar(toolbar);
 // @relation(RF-SW-NOC-022, scope=range_end)
 // @relation(RF-SW-FLOOR-057, scope=range_start, role=Implementation)
 more.addEventListener('click', () => {

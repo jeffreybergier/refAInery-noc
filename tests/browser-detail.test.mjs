@@ -109,7 +109,7 @@ function loadPage({ fetchImpl, storage = new Map(), initialStream = true }) {
     // The toolbar measures itself into this custom property to reserve page space.
     documentElement: { style: { properties: new Map(),
       setProperty(name, value) { this.properties.set(name, String(value)); } } },
-    dispatch(name, event = {}) { for (const handler of documentListeners[name] ?? []) handler({ target: null, ...event }); },
+    dispatch(name, event = {}) { for (const handler of documentListeners[name] ?? []) handler({ target: null, preventDefault() {}, ...event }); },
   };
   const location = { pathname: `/sessions/${key}`, search: '' };
   const streams = [];
@@ -131,7 +131,9 @@ function loadPage({ fetchImpl, storage = new Map(), initialStream = true }) {
     DateTimeFormat: class { format = value => String(value); },
   };
   const windowListeners = {};
-  const windowStub = { addEventListener(name, handler) { (windowListeners[name] ??= []).push(handler); },
+  const wideToolbar = { matches: false, addEventListener(name, handler) { this[name] = handler; },
+    resize(wide) { this.matches = wide; this.change?.(); } };
+  const windowStub = { matchMedia: () => wideToolbar, addEventListener(name, handler) { (windowListeners[name] ??= []).push(handler); },
     dispatch(name, event = {}) { for (const handler of windowListeners[name] ?? []) handler(event); },
     getSelection: () => ({ isCollapsed: true }), scrollBy() {} };
   let now = 0, nextTimer = 0;
@@ -166,7 +168,7 @@ function loadPage({ fetchImpl, storage = new Map(), initialStream = true }) {
 };`;
   vm.runInContext(page, context, { filename: 'session-detail-page.js' });
   if (initialStream) queueMicrotask(() => streams[0].emit('session', { available: true }));
-  return { context, page: context.__page, nodesById, streams, document, location, window: windowStub, resizeObservers,
+  return { context, page: context.__page, nodesById, streams, document, location, window: windowStub, resizeObservers, wideToolbar,
     advance(ms) {
       now += ms;
       for (const [id, timer] of timers) if (timer.due <= now) { timers.delete(id); timer.callback(); }
@@ -836,6 +838,53 @@ test('the view settings popover holds the relocated controls and still drives th
 // @relation(RF-SWT-NOC-025, RF-SYST-041, scope=range_end)
 
 // @relation(RF-SWT-NOC-025, RF-SYST-041, scope=range_start, role=Test)
+test('detail toolbar moves from compact View to inline tier and order without reloading', async () => {
+  const harness = detailHarness({ title: 'Chat' }, null, 'idle');
+  await flush();
+  const node = id => harness.document.getElementById(id);
+  const toolbar = node('session-toolbar'), view = node('session-view-panel'), viewToggle = node('session-view-toggle');
+  const advanced = node('session-advanced-panel'), advancedToggle = node('session-advanced-toggle');
+  const tier = node('session-tier'), usage = node('session-usage'), draft = node('followup-prompt');
+  view.append(tier, advancedToggle, advanced);
+  advanced.append(usage);
+  tier.focus = () => { harness.document.activeElement = tier; };
+  advancedToggle.focus = () => { harness.document.activeElement = advancedToggle; };
+  const reads = harness.reads.length;
+  draft.value = 'Keep the draft';
+  tier.value = '3';
+  usage.checked = true;
+
+  assert.equal(toolbar.dataset.layout, 'compact');
+  assert.equal(view.hidden, true);
+  assert.equal(advancedToggle.hidden, true);
+  viewToggle.dispatch('click');
+  assert.equal(view.hidden, false);
+  assert.equal(advanced.hidden, false, 'compact View includes advanced settings');
+  harness.document.activeElement = viewToggle;
+  harness.wideToolbar.resize(true);
+  assert.equal(toolbar.dataset.layout, 'wide');
+  assert.equal(harness.document.activeElement, tier, 'the retiring View button hands focus to an inline control');
+  assert.equal(viewToggle.hidden, true);
+  assert.equal(view.hidden, false, 'tier and order are always visible in wide mode');
+  assert.equal(advanced.hidden, true);
+  advancedToggle.dispatch('click');
+  assert.equal(advanced.hidden, false);
+  harness.document.dispatch('keydown', { key: 'Escape' });
+  assert.equal(advanced.hidden, true);
+  assert.equal(harness.document.activeElement, advancedToggle);
+  advancedToggle.dispatch('click');
+  harness.document.activeElement = usage;
+  harness.wideToolbar.resize(false);
+  assert.equal(view.hidden, false, 'compact View stays open if a focused setting needs it');
+  assert.equal(harness.document.activeElement, usage);
+  assert.equal(tier.value, '3');
+  assert.equal(usage.checked, true);
+  assert.equal(draft.value, 'Keep the draft');
+  assert.equal(harness.reads.length, reads, 'responsive state alone does not fetch a transcript');
+  harness.document.dispatch('focusin', { target: draft });
+  assert.equal(view.hidden, true, 'moving focus outside dismisses the panel');
+});
+
 test('the toolbar measures itself into the reserved page height', async () => {
   const harness = detailHarness({ title: 'Chat' }, null);
   await flush();
@@ -873,6 +922,7 @@ test('the toolbar markup is the single home of the moved controls', () => {
   // The popover is wired for assistive technology and starts collapsed.
   assert.match(html, /id="session-view-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="session-view-panel"/);
   assert.match(html, /id="session-view-panel"[^>]*aria-label="View settings"[^>]*hidden/);
+  assert.match(html, /id="session-advanced-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="session-advanced-panel"/);
   // The composer forms and the view controls live inside the toolbar element,
   // and every relocated view control lives inside the popover panel.
   const toolbarEnd = html.lastIndexOf('</div>') + 6;

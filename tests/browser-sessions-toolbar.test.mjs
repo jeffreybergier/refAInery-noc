@@ -274,7 +274,7 @@ function sessionsHarness(options = {}) {
   const page = source('session-ui.js') + '\n' + source('session-list.js') + '\n' + source('sessions.js')
     + '\n' + source('session-actions.js') + '\n' + source('desk.js') + `
 ;globalThis.__page = {
-  renderList, measureToolbar, applySessions, applySnapshot,
+  renderList, applySessions, applySnapshot,
   getScope: () => scope, isPanelOpen: () => toolbarPopup === 'intake',
   sessionRow, runDetailNode, filterSessionUnits, expandedRuns,
 };`;

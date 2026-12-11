@@ -29,7 +29,7 @@ const popovers = {
   intake: { toggle: deskToggle, panel: deskPanel },
   advanced: { toggle: advancedToggle, panel: advancedPanel },
 };
-const wideToolbar = window.matchMedia('(min-width: 66rem)');
+const wideToolbar = sessionToolbarWide();
 let toolbarPopup = null;
 
 function showToolbar() {
@@ -59,19 +59,7 @@ for (const [name, { toggle }] of Object.entries(popovers)) {
     if (opening && name === 'search') search.focus();
   });
 }
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && toolbarPopup) {
-    event.preventDefault(); // A native search input would clear its value on Escape.
-    setToolbarPopup(null, true);
-  }
-});
-function closeToolbarPopupOutside({ target }) {
-  if (!toolbarPopup) return;
-  const { panel, toggle } = popovers[toolbarPopup];
-  if (!panel.contains(target) && !toggle.contains(target)) setToolbarPopup(null);
-}
-document.addEventListener('pointerdown', closeToolbarPopupOutside);
-document.addEventListener('focusin', closeToolbarPopupOutside);
+dismissToolbarPopover(() => popovers[toolbarPopup], restoreFocus => setToolbarPopup(null, restoreFocus));
 wideToolbar.addEventListener('change', () => {
   if (toolbarPopup === 'search') return showToolbar();
   const focused = document.activeElement;
@@ -87,12 +75,7 @@ wideToolbar.addEventListener('change', () => {
 
 // Reserve the measured height, including the safe-area inset, so the list can
 // scroll clear of the bar. The popovers float above and do not add height.
-const measureToolbar = () => {
-  document.documentElement.style.setProperty('--session-toolbar-height', `${toolbar.getBoundingClientRect().height}px`);
-};
-if (typeof ResizeObserver === 'function') new ResizeObserver(measureToolbar).observe(toolbar);
-window.addEventListener('resize', measureToolbar);
-measureToolbar();
+reserveSessionToolbar(toolbar);
 // @relation(RF-SW-NOC-023, scope=range_end)
 
 let scope = 'managed';

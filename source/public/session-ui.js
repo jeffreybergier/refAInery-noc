@@ -232,6 +232,31 @@ function visibleSessionStream(url, baseline, handlers, fallback, { fallbackOnErr
 
 // @relation(RF-SW-FLOOR-060, scope=range_end)
 
+const sessionToolbarWide = () => window.matchMedia('(min-width: 66rem)');
+
+function dismissToolbarPopover(active, close) {
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !active()) return;
+    event.preventDefault();
+    close(true);
+  });
+  const dismissOutside = ({ target }) => {
+    const popup = active();
+    if (popup && !popup.panel.contains(target) && !popup.toggle.contains(target)) close(false);
+  };
+  document.addEventListener('pointerdown', dismissOutside);
+  document.addEventListener('focusin', dismissOutside);
+}
+
+function reserveSessionToolbar(toolbar) {
+  const measure = () => {
+    document.documentElement.style.setProperty('--session-toolbar-height', `${toolbar.getBoundingClientRect().height}px`);
+  };
+  if (typeof ResizeObserver === 'function') new ResizeObserver(measure).observe(toolbar);
+  window.addEventListener('resize', measure);
+  measure();
+}
+
 function unreadBadge() {
   return element('span', 'Unread', 'badge session-unread');
 }
