@@ -2,7 +2,7 @@ const list = byId('sessions'), listStatus = byId('list-status'), search = byId('
 const unreadOnly = byId('unread-only'), sort = byId('session-sort');
 const clearSearch = byId('clear-session-search'), searchQuery = byId('session-search-query');
 const refresh = byId('session-refresh'), markAll = byId('mark-all-read'), unavailable = byId('session-unavailable');
-let sessions = [], liveVersion = 0, connected = () => false;
+let sessions = [], liveVersion = 0, connected = () => false, listRefresh;
 const items = new Map(), rows = new Map();
 
 async function markListSession(item, button) {
@@ -146,11 +146,12 @@ function renderList() {
   // render, as managed run rows: the retired active-goals strip covered exactly
   // this gap, and the run row now owns it.
   const units = filterSessionUnits([...sessions, ...phantomRunItems()], scope, query, unreadOnly.checked, sort.value);
-  const matching = units.flatMap(unit => [unit.item, ...unit.children]);
-  // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
-  // Every matching subagent row stays visible under its run.
-  const shown = matching.length;
-  const unread = matching.filter(item => item.unread).length;
+  let shown = 0, unread = 0;
+  for (const { item, children } of units) {
+    shown += 1 + children.length;
+    if (item.unread) unread++;
+    for (const child of children) if (child.unread) unread++;
+  }
   listStatus.textContent = !units.length
     ? query || unreadOnly.checked ? 'No matching sessions.' : scope === 'managed' ? 'No managed runs yet.' : 'No saved Pi sessions.'
     : `${shown} shown${unread ? ` · ${unread} unread` : ''}`;
@@ -166,25 +167,17 @@ function renderList() {
   }
   let next = list.firstElementChild;
   for (const unit of units) {
-    const { id, item, open } = unit;
+    const { id, item } = unit;
     const headingLevel = 2;
-    // The joined request row joins the signature: a changed budget, stage,
-    // recovery note or steering delivery rebuilds the row — including an open
-    // detail — while an unchanged row stays byte-identical. The countdown
-    // granularity is the 5 s /api/requests refresh; remaining() rounds to whole
-    // minutes, so a faster ticker would be a second polling loop for nothing.
     // @relation(RF-SW-NOC-024, scope=line, role=Implementation)
-    // The action lock rides the signature too: the Wrap up and Cancel disabled
-    // state is a function of the join — the desk busy, rows not yet known, a
-    // cancel in flight — so a change there rebuilds the row instead of leaving
-    // a stale control on screen.
+    // Reconcile the action lock with the joined request row so the card never
+    // keeps stale controls when the desk or a cancel command is pending.
     const locked = !!item.managed?.requestId && !terminalStatus(runStatus(item))
       && (requestRowsBusy() || !requestRowsKnown() || cancelInFlight.has(item.managed.requestId));
     const showKind = scope === 'all';
-    const signature = JSON.stringify([item, open, runRequestRow(item), locked, showKind]);
     let row = rows.get(id);
     if (!row) rows.set(id, row = createSessionUnit());
-    updateSessionUnit(row, { ...unit, headingLevel, showKind }, signature, markListSession);
+    updateSessionUnit(row, { ...unit, headingLevel, showKind }, locked, markListSession);
     if (row.node !== next) list.insertBefore(row.node, next);
     next = row.node.nextElementSibling;
   }
@@ -201,7 +194,8 @@ function applySessions(upserts, removals = []) {
   let changed = false;
   for (const key of removals) changed = items.delete(key) || changed;
   for (const item of upserts) {
-    if (JSON.stringify(items.get(item.key)) === JSON.stringify(item)) continue;
+    const previous = items.get(item.key);
+    if (previous && JSON.stringify(previous) === JSON.stringify(item)) continue;
     items.set(item.key, item);
     changed = true;
   }
@@ -218,18 +212,21 @@ function applySnapshot(next) {
   applySessions(next, [...items.keys()].filter(key => !keys.has(key)));
 }
 
-async function updateSessionList() {
+function updateSessionList() {
+  if (listRefresh) return listRefresh;
   const version = liveVersion;
-  try {
-    const { sessions: next } = await read('/api/pi-sessions');
-    if (version === liveVersion) applySnapshot(next);
-  } catch (error) {
-    if (version !== liveVersion) return;
-    unavailable.textContent = error.message;
-    unavailable.hidden = false;
-    list.hidden = listStatus.hidden = markAll.hidden = true;
-    delete listStatus.dataset.loaded;
-  }
+  return listRefresh = (async () => {
+    try {
+      const { sessions: next } = await read('/api/pi-sessions');
+      if (version === liveVersion) applySnapshot(next);
+    } catch (error) {
+      if (version !== liveVersion) return;
+      unavailable.textContent = error.message;
+      unavailable.hidden = false;
+      list.hidden = listStatus.hidden = markAll.hidden = true;
+      delete listStatus.dataset.loaded;
+    }
+  })().finally(() => { listRefresh = undefined; });
 }
 
 // @relation(RF-SW-FLOOR-062, scope=range_end)
@@ -283,7 +280,8 @@ const redirectLegacySession = () => {
 
 window.addEventListener('hashchange', redirectLegacySession);
 if (!redirectLegacySession()) {
-  void reload();
+  // The stream supplies the first complete list. HTTP is only a fallback or
+  // an explicit refresh, not a second copy of every row on startup.
   const queueEvent = requests => window.dispatchEvent(new CustomEvent('refainery-queue', { detail: requests }));
   // @relation(RF-SW-FLOOR-062, scope=range_start, role=Implementation)
   connected = visibleSessionStream('/api/pi-sessions/events', 'snapshot', {
@@ -300,6 +298,6 @@ if (!redirectLegacySession()) {
   }, () => {
     void updateSessionList();
     window.dispatchEvent(new Event('refainery-queue-fallback'));
-  });
+  }, { fallbackOnError: true });
   // @relation(RF-SW-FLOOR-062, scope=range_end)
 }

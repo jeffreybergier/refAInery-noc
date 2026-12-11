@@ -293,16 +293,22 @@ function createSessionUnit() {
   return { node, main, drawer, label, team, children: new Map() };
 }
 
-function updateSessionUnit(state, unit, signature, markSession) {
-  if (state.signature !== signature) {
-    state.signature = signature;
+function updateSessionUnit(state, unit, locked, markSession) {
+  const { item, open: ledgerOpen, showKind } = unit;
+  const joined = runRequestRow(item), previous = state.rendered;
+  // The snapshot reconciler preserves unchanged session objects. Compare only
+  // the live request join by value instead of retaining a JSON copy of every row.
+  if (!previous || previous.item !== item || previous.ledgerOpen !== ledgerOpen ||
+      previous.locked !== locked || previous.showKind !== showKind ||
+      (previous.joined !== joined && JSON.stringify(previous.joined) !== JSON.stringify(joined))) {
+    state.rendered = { item, ledgerOpen, locked, showKind, joined };
     state.card?.remove();
-    state.card = sessionRow(unit.item, unit, markSession);
+    state.card = sessionRow(item, unit, markSession);
     // Leave the tab in place so refreshing the parent card doesn't steal focus.
     state.main.insertBefore(state.card, state.drawer);
     state.detail?.remove();
     // @relation(RF-SW-NOC-024, scope=line, role=Implementation)
-    state.detail = unit.open ? runDetailNode(unit.item, runRequestRow(unit.item)) : null;
+    state.detail = ledgerOpen ? runDetailNode(item, joined) : null;
     if (state.detail) state.main.append(state.detail);
   }
   // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
@@ -317,7 +323,15 @@ function updateSessionUnit(state, unit, signature, markSession) {
   state.drawer.setAttribute('aria-expanded', String(open));
   state.drawer.setAttribute('aria-label', `${open ? 'Hide' : 'Show'} ${label}`);
   state.team.hidden = !unit.children.length || !open;
-  if (state.team.hidden && !state.children.size) return;
+  if (state.team.hidden) {
+    // The list already holds the underlying session data; collapsed DOM is not
+    // a second cache. Rebuild it only if the operator opens the tab again.
+    if (state.children.size) {
+      state.team.replaceChildren();
+      state.children.clear();
+    }
+    return;
+  }
   const present = new Set(unit.children.map(child => child.key));
   for (const [key, row] of state.children) if (!present.has(key)) {
     row.node.remove();

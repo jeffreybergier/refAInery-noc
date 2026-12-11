@@ -182,14 +182,14 @@ const markAllSessionsRead = () => markRead('/api/pi-sessions/read');
 
 // A fresh stream sends a baseline, so there is no need to buffer events while hidden.
 // @relation(RF-SW-FLOOR-060, scope=range_start, role=Implementation)
-function visibleSessionStream(url, baseline, handlers, fallback) {
-  let stream, timer, ready = false, away = false, frozen = false;
+function visibleSessionStream(url, baseline, handlers, fallback, { fallbackOnError = false } = {}) {
+  let stream, timer, ready = false, away = false, frozen = false, recovering = false;
   const visible = () => !document.hidden && !away && !frozen;
   function sync() {
     if (!visible()) {
       stream?.close();
       stream = undefined;
-      ready = false;
+      ready = recovering = false;
       clearInterval(timer);
       return;
     }
@@ -197,12 +197,20 @@ function visibleSessionStream(url, baseline, handlers, fallback) {
     const current = stream = new EventSource(url);
     for (const [name, handler] of Object.entries(handlers)) current.addEventListener(name, event => {
       if (stream !== current || !visible()) return;
-      if (name === baseline) ready = true;
+      if (name === baseline) { ready = true; recovering = false; }
       handler(JSON.parse(event.data));
     });
-    current.onerror = () => { if (stream === current) ready = false; };
+    current.onerror = () => {
+      if (stream !== current || !visible()) return;
+      ready = false;
+      if (fallbackOnError && !recovering) {
+        recovering = true;
+        fallback();
+      }
+    };
     timer = setInterval(() => {
       if (!visible() || ready) return;
+      recovering = true;
       fallback();
       // A 503 during an EventSource reconnect can permanently close it. Keep
       // trying for a fresh baseline, not just polling for the rest of the tab.

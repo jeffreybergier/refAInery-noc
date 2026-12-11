@@ -71,7 +71,11 @@ function makeNode(tag) {
       if (this.parent) this.parent.children = this.parent.children.filter(item => item !== this);
       this.parent = null;
     },
-    replaceChildren(...nodes) { this.children = []; this.append(...nodes); },
+    replaceChildren(...nodes) {
+      for (const child of this.children) child.parent = null;
+      this.children = [];
+      this.append(...nodes);
+    },
     contains(candidate) {
       // Like the real DOM, a node contains itself.
       return candidate === this || this.children.includes(candidate) || this.children.some(child => child.contains?.(candidate));
@@ -225,7 +229,9 @@ function sessionsHarness(options = {}) {
       return { ok: true, status: 202, json: async () => ({ requestId: id, cancellationAccepted: true,
         steeringAccepted: true, ...(segments[4] ? { kind: segments[4] } : {}), operationId: body.operationId }) };
     }
-    if (parsed.pathname === '/api/pi-sessions') return { ok: true, json: async () => ({ sessions: state.sessions }) };
+    if (parsed.pathname === '/api/pi-sessions') return options.listResponse?.() ?? {
+      ok: true, json: async () => ({ sessions: state.sessions }),
+    };
     if (parsed.pathname === '/api/status') return { ok: true, json: async () => state.status };
     if (parsed.pathname === '/api/roots') {
       return { ok: true, json: async () => ({ defaultRoot: state.roots.defaultRoot, roots: state.roots.roots,
@@ -273,6 +279,11 @@ function sessionsHarness(options = {}) {
   sessionRow, runDetailNode, filterSessionUnits, expandedRuns,
 };`;
   vm.runInContext(page, context, { filename: 'sessions-page.js' });
+  if (options.initialStream !== false) queueMicrotask(() => streams[0]?.emit('snapshot', {
+    sessions: state.sessions,
+    requests: state.requests.filter(row => ['queued', 'starting', 'running'].includes(row.status))
+      .map(({ id, title, root, priority, status, runId, cancelRequested }) => ({ id, title, rootAgent: root, priority, status, runId, cancelRequested })),
+  }));
   const list = nodesById.get('sessions');
   return { context, page: context.__page, nodesById, document, location, window: windowStub,
     streams, resizeObservers, wideToolbar, state, scopeButtons, intake, submit, list,
@@ -866,12 +877,14 @@ test('Cancel stays disabled while its command is pending and until FLOOR confirm
   // request projection both move: still disabled, and the row reads Cancelling.
   harness.page.applySessions([runItem({ job: { status: 'running', cancelRequested: true,
     rootAgent: 'agent-001', priority: 'background' } })]);
+  harness.streams[0].emit('queue', [slimRow({ cancelRequested: true })]);
   harness.window.dispatch('refainery-request-rows', { detail: { rows: [requestRow({ cancelRequested: true })] } });
   await flush();
   assert.equal(harness.rowButtons('cancel')[0].disabled, true, 'a requested cancellation keeps Cancel disabled');
   assert.equal(text(walk(harness.list).find(node => node.className?.includes('session-status'))), 'Cancelling');
   // The request settles and leaves the projection: the row loses its actions.
   harness.state.requests = [];
+  harness.streams[0].emit('queue', []);
   harness.window.dispatch('refainery-request-rows', { detail: { rows: [] } });
   await flush();
   assert.equal(harness.rowButtons('cancel').length, 0, 'a settled request offers no Cancel');
@@ -1029,6 +1042,28 @@ test('the join adds no polling of its own', async () => {
 // @relation(RF-SWT-NOC-027, scope=range_end, role=Test)
 
 // @relation(RF-SWT-NOC-032, scope=range_start, role=Test)
+test('a healthy stream loads the list without a duplicate HTTP snapshot', async () => {
+  const harness = sessionsHarness({ sessions: [runItem()] });
+  await flush();
+  assert.equal(harness.rows().length, 1);
+  assert.equal(harness.state.fetches.filter(path => path === '/api/pi-sessions').length, 0);
+});
+
+test('a failed stream falls back to one HTTP request and a newer live snapshot wins', async () => {
+  const response = Promise.withResolvers();
+  const harness = sessionsHarness({ initialStream: false, listResponse: () => response.promise });
+  await flush();
+  assert.ok(!harness.state.fetches.includes('/api/pi-sessions'), 'no HTTP read before the stream fails');
+  const [stream] = harness.streams;
+  stream.onerror();
+  stream.onerror();
+  assert.equal(harness.state.fetches.filter(path => path === '/api/pi-sessions').length, 1);
+  stream.emit('snapshot', { sessions: [runItem()], requests: [] });
+  response.resolve({ ok: true, json: async () => ({ sessions: [] }) });
+  await flush();
+  assert.equal(harness.rows().length, 1, 'the late HTTP fallback does not erase the live snapshot');
+});
+
 /** A finished run item shaped like FLOOR's projection, orderable by submission. */
 const runAt = (seed, receivedAt, modified, extra = {}) => ({
   key: seed.repeat(64), title: `Run ${seed}`, modified,
@@ -1219,9 +1254,11 @@ test('subagents stay behind a count drawer and share the run card layout', async
   await flush();
   const closed = harness.rowButtons('children')[0];
   assert.equal(closed.attributes['aria-expanded'], 'false');
-  // The cached transcript rows stay in the collapsed drawer, hidden behind it.
-  assert.equal(spawned().length, 5);
-  assert.ok(spawned().every(row => row.parent?.className?.split(' ').includes('session-children') && row.parent.hidden),
-    'closing the drawer hides the transcript rows again');
+  assert.equal(spawned().length, 0, 'closing the drawer releases the transcript DOM');
+  assert.equal(updated.parent, null);
+  closed.dispatch('click');
+  await flush();
+  assert.equal(spawned().length, 5, 'reopening reconstructs the drawer from the list data');
+  assert.match(text(spawned().find(row => row.dataset.key === running.dataset.key)), /Verified the change\./);
 });
 // @relation(RF-SWT-NOC-032, scope=range_end)
