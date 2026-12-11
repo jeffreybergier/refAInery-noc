@@ -86,7 +86,7 @@ function makeNode(tag) {
 }
 
 /** Load the detail page scripts against a scripted fetch and expose their bindings. */
-function loadPage({ fetchImpl, storage = new Map() }) {
+function loadPage({ fetchImpl, storage = new Map(), initialStream = true }) {
   const nodesById = new Map();
   const documentListeners = {};
   const document = {
@@ -114,8 +114,9 @@ function loadPage({ fetchImpl, storage = new Map() }) {
   const location = { pathname: `/sessions/${key}`, search: '' };
   const streams = [];
   class StubEventSource {
-    constructor(url) { this.url = url; this.readyState = 0; streams.push(this); }
-    addEventListener() {}
+    constructor(url) { this.url = url; this.readyState = 0; this.handlers = {}; streams.push(this); }
+    addEventListener(name, handler) { this.handlers[name] = handler; }
+    emit(name, data) { this.handlers[name]?.({ data: JSON.stringify(data) }); }
     close() { this.readyState = 2; }
   }
   const resizeObservers = [];
@@ -133,8 +134,10 @@ function loadPage({ fetchImpl, storage = new Map() }) {
   const windowStub = { addEventListener(name, handler) { (windowListeners[name] ??= []).push(handler); },
     dispatch(name, event = {}) { for (const handler of windowListeners[name] ?? []) handler(event); },
     getSelection: () => ({ isCollapsed: true }), scrollBy() {} };
+  let now = 0, nextTimer = 0;
+  const timers = new Map();
   const sandbox = {
-    document, location,
+    document, location, Date: class extends Date { static now() { return now; } },
     history: { state: null, replaceState(_state, _title, url) { location.pathname = url.split('?')[0]; location.search = url.slice(url.indexOf('?')); } },
     window: windowStub,
     innerHeight: 800,
@@ -145,6 +148,8 @@ function loadPage({ fetchImpl, storage = new Map() }) {
     console,
     URL, URLSearchParams, AbortController, AbortSignal,
     setInterval: () => 0, clearInterval: () => {}, queueMicrotask,
+    setTimeout(callback, delay) { timers.set(++nextTimer, { callback, due: now + delay }); return nextTimer; },
+    clearTimeout(id) { timers.delete(id); },
     fetch: fetchImpl,
     // @relation(RF-SWT-FLOOR-174, scope=range_start, role=Test)
     crypto: { randomUUID: () => 'steer-op-1' },
@@ -160,7 +165,12 @@ function loadPage({ fetchImpl, storage = new Map() }) {
   renderRunStatus, setViewPanel, viewToggle, viewPanel, filters, rememberView, renderHeader,
 };`;
   vm.runInContext(page, context, { filename: 'session-detail-page.js' });
-  return { context, page: context.__page, nodesById, streams, document, location, window: windowStub, resizeObservers };
+  if (initialStream) queueMicrotask(() => streams[0].emit('session', { available: true }));
+  return { context, page: context.__page, nodesById, streams, document, location, window: windowStub, resizeObservers,
+    advance(ms) {
+      now += ms;
+      for (const [id, timer] of timers) if (timer.due <= now) { timers.delete(id); timer.callback(); }
+    } };
 }
 
 const flush = async () => { for (let round = 0; round < 12; round += 1) await new Promise(resolve => setImmediate(resolve)); };
@@ -236,7 +246,64 @@ test('the cache miss notice labels the miss and bills only a meaningful cost', (
   assert.equal(body.className, 'transcript-usage-body');
 });
 
-test('the child transcript panel loads once and follows live revision changes with after cursors', async () => {
+const childToggle = item => walk(item).find(node => node.className?.includes('transcript-child-toggle'));
+
+// @relation(RF-SWT-NOC-033, scope=range_start, role=Test)
+test('the detail stream triggers one initial read, catches up after reconnect, and honors a branch reset', async () => {
+  const replies = [childPage([entry(1)], { cursor: 'first' }),
+    childPage([entry(2)], { cursor: 'second', deltaMore: true }),
+    childPage([entry(3)], { cursor: 'third' }), childPage([entry(4)], { reset: true })];
+  const reads = [];
+  const harness = loadPage({ fetchImpl: async url => {
+    reads.push(new URL(url, 'http://noc.test').searchParams.get('after'));
+    return { ok: true, json: async () => replies.shift() };
+  } });
+  await flush();
+  assert.deepEqual(reads, [null]);
+  harness.document.hidden = true;
+  harness.document.dispatch('visibilitychange');
+  harness.document.hidden = false;
+  harness.document.dispatch('visibilitychange');
+  harness.streams[1].emit('session', { available: true });
+  await flush();
+  assert.deepEqual(reads, [null, 'first', 'second'], 'reconnect drains the burst using the saved cursor');
+  const timeline = harness.nodesById.get('session-entries');
+  assert.equal(timeline.children.length, 3);
+  harness.streams[1].emit('session', { available: true });
+  await flush();
+  assert.deepEqual(reads, [null, 'first', 'second', 'third']);
+  assert.equal(timeline.children.length, 1);
+  assert.match(text(timeline), /body 4/);
+});
+
+test('statistics coalesce during live updates and fetch a final revision without waiting', async () => {
+  const first = Promise.withResolvers();
+  const reads = [];
+  const root = (revision, status = 'running') => childPage([], { statisticsRevision: revision, job: { status } });
+  const unavailable = { ok: false, json: async () => ({ error: 'fixture unavailable' }) };
+  const harness = loadPage({ fetchImpl: async (url, options) => {
+    if (!url.endsWith('/statistics')) return { ok: true, json: async () => root('r1') };
+    reads.push(options.signal);
+    return reads.length === 1 ? first.promise : unavailable;
+  } });
+  await flush();
+  harness.page.renderHeader(root('r2'));
+  harness.page.renderHeader(root('r3'));
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].aborted, false, 'live revisions do not abort the active read');
+  first.resolve(unavailable);
+  await flush();
+  harness.advance(9999);
+  assert.equal(reads.length, 1);
+  harness.advance(1);
+  await flush();
+  assert.equal(reads.length, 2, 'the live burst produces one deferred read');
+  harness.page.renderHeader(root('r4', 'completed'));
+  await flush();
+  assert.equal(reads.length, 3, 'settling flushes the final read immediately');
+});
+
+test('child transcripts are lazy, follow live revisions while open, and release DOM on close', async () => {
   const replies = [
     childPage([entry(1)], { cursor: 'cursor-1' }),
     childPage([entry(2)], { cursor: 'cursor-2' }),
@@ -245,11 +312,16 @@ test('the child transcript panel loads once and follows live revision changes wi
   const harness = loadPage(f);
   await flush();
 
-  // The startup page rendered the delegation panel and loaded the child's first page.
   const item = harness.nodesById.get('session-entries').children.find(node => node.dataset.delegation === 'agent-002');
   assert.ok(item, 'the root transcript renders the delegation card');
   const panel = harness.page.delegationCards.get(item);
   const timeline = walk(item).find(node => node.className === 'transcript-timeline transcript-child-timeline');
+  const toggle = childToggle(item);
+  assert.equal(toggle.attributes['aria-expanded'], 'false');
+  assert.equal(f.calls.length, 1, 'startup loads only the root, without an extra live delta');
+  assert.equal(timeline.children.length, 0);
+  toggle.dispatch('click');
+  await flush();
   const firstLoad = f.calls.filter(call => call.url.pathname === `/api/pi-sessions/${childKey}`);
   assert.equal(firstLoad.length, 1, 'the panel loads its child transcript exactly once at rest');
   assert.equal(firstLoad[0].url.searchParams.get('after'), null, 'the first load is not a live read');
@@ -269,8 +341,18 @@ test('the child transcript panel loads once and follows live revision changes wi
   await flush();
   assert.equal(f.calls.filter(call => call.url.pathname === `/api/pi-sessions/${childKey}`).length, 2,
     'an unchanged revision is not re-read');
+  toggle.dispatch('click');
+  assert.equal(timeline.children.length, 0, 'collapse releases the DOM');
+  panel.update(child('rev-3'));
+  await flush();
+  assert.equal(f.calls.filter(call => call.url.pathname === `/api/pi-sessions/${childKey}`).length, 2,
+    'collapsed child does not follow revisions');
+  toggle.dispatch('click');
+  await flush();
+  assert.equal(f.calls.at(-1).url.searchParams.get('after'), null, 'reopening fetches a fresh page');
 });
 
+// @relation(RF-SWT-NOC-033, scope=range_end)
 test('a burst that reports deltaMore keeps reading until the revision is fully shown', async () => {
   const f = fixture({ childReplies: [
     childPage([entry(1)], { cursor: 'cursor-0' }),
@@ -281,6 +363,8 @@ test('a burst that reports deltaMore keeps reading until the revision is fully s
   await flush();
   const item = harness.nodesById.get('session-entries').children.find(node => node.dataset.delegation === 'agent-002');
   const timeline = walk(item).find(node => node.className === 'transcript-timeline transcript-child-timeline');
+  childToggle(item).dispatch('click');
+  await flush();
 
   harness.page.delegationCards.get(item).update(child('rev-2'));
   await flush();
@@ -302,7 +386,8 @@ test('a failed child read offers a retry instead of looping, and the retry reuse
   const harness = loadPage(f);
   await flush();
   const item = harness.nodesById.get('session-entries').children.find(node => node.dataset.delegation === 'agent-002');
-  const panel = harness.page.delegationCards.get(item);
+  childToggle(item).dispatch('click');
+  await flush();
   const retry = walk(item).find(node => node.tagName === 'button' && node.textContent === 'Retry loading child entries');
   assert.ok(retry, 'the failure offers a retry control');
   assert.equal(retry.hidden, false);
@@ -343,6 +428,8 @@ test('a replacement child transcript aborts the old read and starts from its fir
   const item = harness.nodesById.get('session-entries').children.find(node => node.dataset.delegation === 'agent-002');
   const panel = harness.page.delegationCards.get(item);
   const timeline = walk(item).find(node => node.className === 'transcript-timeline transcript-child-timeline');
+  childToggle(item).dispatch('click');
+  await flush();
   const inFlight = reads.find(read => read.path === `/api/pi-sessions/${childKey}`);
   assert.ok(inFlight, 'the first child read is under way');
 

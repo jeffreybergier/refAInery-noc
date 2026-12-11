@@ -256,6 +256,8 @@ function usageView({ tokens, cost, durationMs, stopReason }) {
 // @relation(RF-SW-FLOOR-053, scope=range_end)
 
 let statisticsRevision, statisticsRequest, statisticsData;
+let statisticsWanted, statisticsTimer, statisticsLastStart = -Infinity, statisticsWasLive = false;
+const STATISTICS_INTERVAL_MS = 10_000;
 let usageByAgent = new Map();
 const statisticsStatus = byId('statistics-status'), statisticsScope = byId('statistics-session-scope');
 const agentStatus = {
@@ -559,9 +561,35 @@ function renderStatisticsScope() {
 
 statisticsScope.addEventListener('change', renderStatisticsScope);
 
+// @relation(RF-SW-NOC-027, scope=range_start, role=Implementation)
+function queueStatistics(revision, live) {
+  const settled = statisticsWasLive && !live;
+  statisticsWasLive = live;
+  const urgent = settled || (statisticsWanted?.revision === revision && statisticsWanted?.urgent);
+  statisticsWanted = revision && revision !== statisticsRevision && revision !== statisticsRequest?.revision
+    ? { revision, urgent } : undefined;
+  drainStatistics();
+}
+
+function drainStatistics() {
+  clearTimeout(statisticsTimer);
+  statisticsTimer = undefined;
+  if (!statisticsWanted || statisticsRequest || document.hidden) return;
+  const { revision, urgent } = statisticsWanted;
+  if (revision === statisticsRevision) { statisticsWanted = undefined; return; }
+  const wait = STATISTICS_INTERVAL_MS - (Date.now() - statisticsLastStart);
+  if (!urgent && wait > 0) {
+    statisticsTimer = setTimeout(drainStatistics, wait);
+    return;
+  }
+  statisticsWanted = undefined;
+  void refreshStatistics(revision);
+}
+
+document.addEventListener('visibilitychange', drainStatistics);
+
 async function refreshStatistics(revision) {
-  if (statisticsRevision === revision || statisticsRequest?.revision === revision) return;
-  statisticsRequest?.controller.abort();
+  statisticsLastStart = Date.now();
   const pending = statisticsRequest = { revision, controller: new AbortController() };
   byId('session-statistics').hidden = false;
   if (!statisticsRevision) statisticsStatus.textContent = 'Loading statistics…';
@@ -577,9 +605,14 @@ async function refreshStatistics(revision) {
     if (statisticsRequest === pending) statisticsStatus.textContent = statisticsRevision
       ? 'Statistics could not refresh. Showing the last available totals.' : 'Statistics are unavailable.';
   } finally {
-    if (statisticsRequest === pending) statisticsRequest = null;
+    if (statisticsRequest === pending) {
+      statisticsRequest = null;
+      drainStatistics();
+    }
   }
 }
+
+// @relation(RF-SW-NOC-027, scope=range_end)
 
 // @relation(RF-SW-FLOOR-054, scope=range_start, role=Implementation)
 function entrySource(line, timestamp) {
@@ -678,11 +711,18 @@ function updateDelegations(timeline, delegations) {
   }
 }
 
+// @relation(RF-SW-NOC-027, scope=range_start, role=Implementation)
 function delegationPanel(item, id, child, params, managed) {
   const panel = element('div', null, 'transcript-delegation-panel');
   const label = element('div', 'Child transcript', 'transcript-delegation-label');
   const badge = element('span', null, 'transcript-context');
-  label.append(badge);
+  const toggle = element('button', 'Show child transcript', 'btn btn-sm btn-outline-secondary transcript-child-toggle');
+  toggle.type = 'button';
+  const content = element('div');
+  content.id = `child-transcript-${++nextPreviewId}`;
+  toggle.setAttribute('aria-controls', content.id);
+  label.append(badge, toggle);
+  const preview = element('p', null, 'transcript-status');
   const actions = element('div', null, 'transcript-delegation-actions');
   const link = element('a', 'Open full session ↗');
   const message = element('p', null, 'transcript-status');
@@ -694,17 +734,24 @@ function delegationPanel(item, id, child, params, managed) {
   const retry = element('button', 'Retry loading child entries', 'btn btn-sm btn-outline-secondary');
   moreChild.type = retry.type = 'button';
   actions.append(link, retry);
-  panel.append(label, actions, message, timeline, moreChild);
+  content.append(actions, timeline, moreChild);
+  panel.append(label, preview, message, content);
   item.dataset.delegation = id;
   item.append(panel);
 
   const desc = params.get('order') === 'desc';
-  let request, shown, cursor, pageTip, nextOffset, firstLive, failed;
+  let request, shown, cursor, pageTip, nextOffset, firstLive, failed, open = false;
   const render = () => {
     const tokenUsage = usageByAgent.get(id);
     const tokens = tokenUsage?.metrics.totalTokens.value != null ? `${recorded(tokenUsage, 'totalTokens')} tokens` : '';
     badge.textContent = [child && (agentStatus[child.status] ?? child.status), tokens].filter(Boolean).join(' · ');
     const target = child?.transcript;
+    toggle.hidden = !target;
+    toggle.textContent = open ? 'Hide child transcript' : 'Show child transcript';
+    toggle.setAttribute('aria-expanded', String(open));
+    content.hidden = !open;
+    preview.textContent = child?.preview ?? '';
+    preview.hidden = !preview.textContent;
     link.hidden = !target;
     if (target) link.href = `${sessionURL(target.key)}?${params}`;
     moreChild.hidden = nextOffset == null;
@@ -712,28 +759,29 @@ function delegationPanel(item, id, child, params, managed) {
     retry.hidden = !failed;
     if (!target) message.textContent = 'No saved child transcript available.';
   };
+  function clear() {
+    request?.abort();
+    timeline.removeAttribute('aria-busy');
+    request = shown = cursor = pageTip = nextOffset = firstLive = failed = undefined;
+    replaceCards(timeline);
+    message.textContent = '';
+  }
   function update(next) {
-    const changed = child?.transcript?.key !== next?.transcript?.key;
-    if (changed) {
-      request?.abort();
-      timeline.removeAttribute('aria-busy');
-      request = shown = cursor = pageTip = nextOffset = firstLive = failed = undefined;
-      replaceCards(timeline);
-      message.textContent = '';
-    }
+    if (child?.transcript?.key !== next?.transcript?.key) clear();
     child = next;
+    if (!child?.transcript) open = false;
     render();
     refresh();
   }
   function refresh() {
     const target = child?.transcript;
-    if (target && target.revision !== shown && target.revision !== failed?.revision) {
+    if (open && target && target.revision !== shown && target.revision !== failed?.revision) {
       void load(cursor ? 'live' : 'first');
     }
   }
   async function load(mode = 'first', offset = 0) {
     const target = child?.transcript;
-    if (!target || request || !item.isConnected) return;
+    if (!open || !target || request || !item.isConnected) return;
     const pending = request = new AbortController();
     failed = undefined;
     const query = new URLSearchParams(params);
@@ -797,15 +845,20 @@ function delegationPanel(item, id, child, params, managed) {
       }
     }
   }
+  toggle.addEventListener('click', () => {
+    open = !open;
+    if (!open) clear();
+    render();
+    refresh();
+  });
   moreChild.addEventListener('click', () => void load('more', nextOffset));
   retry.addEventListener('click', () => { if (failed) void load(failed.mode, failed.offset); });
   delegationCards.set(item, { update, render, abort: () => request?.abort() });
   render();
-  // Start after the transcript page inserts the card, including nested and live pages.
-  queueMicrotask(() => void load());
   return panel;
 }
 
+// @relation(RF-SW-NOC-027, scope=range_end)
 function replaceCards(timeline, ...children) {
   for (const card of timeline.querySelectorAll('[data-delegation]')) delegationCards.get(card)?.abort();
   for (const node of timeline.querySelectorAll('.transcript-preview, .transcript-body')) {
@@ -908,7 +961,7 @@ function markThisRead() {
 // @relation(RF-SW-FLOOR-055, scope=range_end)
 
 function renderHeader({ summary, tips, latest, job, followup: nextFollowup, statisticsRevision }) {
-  void refreshStatistics(statisticsRevision);
+  queueStatistics(statisticsRevision, /^(queued|starting|running)$/.test(job?.status) || nextFollowup === 'running');
   followup = nextFollowup;
   renderFollowup();
   // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
@@ -1183,14 +1236,27 @@ more.addEventListener('click', () => {
   }
 });
 // @relation(RF-SW-FLOOR-057, scope=range_end)
-void show();
+// @relation(RF-SW-NOC-027, scope=range_start, role=Implementation)
+// Let the stream's initial availability frame trigger the first transcript read.
+// A failed or stalled stream still falls back to the direct read.
 // @relation(RF-SW-FLOOR-058, scope=range_start, role=Implementation)
 visibleSessionStream(`/api/pi-sessions/events?key=${key}`, 'session', {
   session({ available }) {
     if (available) void updateLive();
     else {
+      request?.abort();
+      busy = dirty = opened = false;
+      cursor = pageState = null;
+      replaceCards(entries);
+      clearLive();
+      entries.setAttribute('aria-busy', 'false');
+      more.hidden = true;
+      more.disabled = false;
       statisticsRequest?.controller.abort();
-      statisticsRequest = statisticsRevision = statisticsData = undefined;
+      statisticsRequest = statisticsRevision = statisticsData = statisticsWanted = undefined;
+      statisticsLastStart = -Infinity;
+      statisticsWasLive = false;
+      drainStatistics();
       usageByAgent.clear();
       byId('session-statistics').hidden = byId('statistics-dashboard').hidden = byId('statistics-breakdown').hidden = true;
       followup = null;
@@ -1200,5 +1266,6 @@ visibleSessionStream(`/api/pi-sessions/events?key=${key}`, 'session', {
       status.textContent = 'Session not found.';
     }
   },
-}, () => void updateLive());
+}, () => void updateLive(), { fallbackOnError: true });
 // @relation(RF-SW-FLOOR-058, scope=range_end)
+// @relation(RF-SW-NOC-027, scope=range_end)

@@ -255,6 +255,7 @@
 .transcript-delegation-panel { margin-top: .45rem; }
 .transcript-delegation-label { color: var(--ink); font-size: .81rem; }
 .transcript-delegation-label .transcript-context:not(:empty)::before { content: ' · '; }
+.transcript-child-toggle { margin-inline-start: .55rem; }
 .transcript-delegation-goal { margin-bottom: .55rem; font-size: .8rem; }
 .transcript-delegation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .75rem; font-size: .78rem; }
 .transcript-child-timeline + button { margin-top: .45rem; }
