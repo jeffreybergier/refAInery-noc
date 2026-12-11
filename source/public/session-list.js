@@ -95,43 +95,13 @@ function briefCard(kind, label, content) {
   return card;
 }
 
-const metricNumber = new Intl.NumberFormat();
-function activityStrip(digest) {
-  const strip = element('div', null, 'session-activity');
+function runtimeLabel(digest) {
   const span = Date.parse(digest.lastActivity ?? '') - Date.parse(digest.firstActivity ?? '');
   const duration = Number.isFinite(span) ? formatDuration(span) || (span === 0 ? '0s' : '<1s') : '—';
   const runtime = element('span', 'Runtime ', 'session-runtime');
   runtime.append(element('strong', duration));
   runtime.title = 'Time from first to last recorded activity';
-  const track = element('div', null, 'session-activity-track');
-  strip.append(runtime, track);
-  const { responses = [], toolCalls = [] } = digest.spark ?? {};
-  if (!responses.some(Boolean) && !toolCalls.some(Boolean)) {
-    track.append(element('span', 'No plotted activity', 'session-activity-empty'));
-    return strip;
-  }
-
-  const svgNode = (tag, attributes) => {
-    const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
-    return node;
-  };
-  const peak = Math.max(1, ...responses, ...toolCalls);
-  const label = `Activity over the session lifetime: ${metricNumber.format(digest.responses)} responses (cyan), ` +
-    `${metricNumber.format(digest.toolCalls)} tool calls (gold), ${metricNumber.format(digest.toolErrors)} tool errors`;
-  track.title = label;
-  const chart = svgNode('svg', { class: 'session-spark', viewBox: `0 0 ${responses.length * 8} 24`,
-    preserveAspectRatio: 'none', role: 'img', 'aria-label': label });
-  // One path per series, not two DOM nodes per bucket. Leave empty buckets blank.
-  for (const [values, offset, name] of [[responses, 1, 'responses'], [toolCalls, 4, 'tools']]) {
-    const d = values.map((value, index) => {
-      const height = Math.max(1, Math.round(value / peak * 24));
-      return value ? `M${index * 8 + offset} 24v-${height}h3v${height}z` : '';
-    }).join('');
-    chart.append(svgNode('path', { d, class: `session-spark-${name}` }));
-  }
-  track.append(chart);
-  return strip;
+  return runtime;
 }
 // @relation(RF-SW-NOC-026, scope=range_end)
 
@@ -162,14 +132,16 @@ function sessionRow(item, { headingLevel, id, open, hasDetail, showKind } = {}, 
     link.href = sessionURL(item.key);
   } else link = element('strong', headingText);
   heading.append(link);
-  header.append(heading);
-  if (statusView) {
+  const digest = (run || child) && item.digest;
+  if (statusView || digest) {
+    const statusLine = element('div', null, 'session-card-state');
     // @relation(RF-SW-NOC-024, scope=line, role=Implementation)
-    // One running indicator from the shared status vocabulary: the Cancelling
-    // override, the badge tone and the live pulse all come from runStatusView.
-    header.append(element('span', statusView.label,
+    if (statusView) statusLine.append(element('span', statusView.label,
       `badge session-status session-status-${statusView.tone}${statusView.live ? ' session-status-live' : ''}`));
+    if (digest) statusLine.append(runtimeLabel(digest));
+    header.append(statusLine);
   }
+  header.append(heading);
   // @relation(RF-SW-FLOOR-063, scope=line, role=Implementation)
   if (item.unread) {
     const unread = element('span', null, 'session-unread');
@@ -200,7 +172,6 @@ function sessionRow(item, { headingLevel, id, open, hasDetail, showKind } = {}, 
   if (run || child) {
     if (item.managed.report) row.append(briefCard('outcome', 'Final report', item.managed.report));
     else if (item.lastAnswer) row.append(briefCard('update', 'Latest update', item.lastAnswer));
-    if (item.digest) row.append(activityStrip(item.digest));
   } else {
     if (item.promptPreview && headingText !== item.promptPreview) row.append(previewLine('Prompt', item.promptPreview));
     if (item.answerPreview) row.append(previewLine('Latest answer', item.answerPreview));
@@ -231,9 +202,7 @@ function sessionRow(item, { headingLevel, id, open, hasDetail, showKind } = {}, 
   const actions = element('div', null, 'session-actions');
   // @relation(RF-SW-NOC-023, RF-SW-NOC-024, scope=range_start, role=Implementation)
   // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
-  // The transcripts are always visible under the run, so the run's one
-  // disclosure now reveals only its ledger detail — budget stage, recovery
-  // notes, steering ledger.
+  // The ledger disclosure is independent of the subagent pull tab.
   if (hasDetail) {
     const toggle = listControl(open ? 'Hide run detail' : 'Show run detail', 'btn-outline-secondary', 'detail');
     toggle.setAttribute('aria-expanded', String(open));
@@ -291,7 +260,7 @@ function createSessionUnit() {
   // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
   // The subagent drawer: one pull tab under the run card naming the count, with
   // an arrow that flips when the transcripts open. Collapsed by default.
-  const drawer = element('button', null, 'btn btn-sm btn-outline-secondary session-subagent-drawer');
+  const drawer = element('button', null, 'session-subagent-drawer');
   drawer.type = 'button';
   drawer.dataset.action = 'children';
   const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -319,17 +288,22 @@ function createSessionUnit() {
       : expandedSubagents.add(drawer.dataset.run);
     renderList();
   });
-  node.append(main, drawer, team);
+  main.append(drawer);
+  node.append(main, team);
   return { node, main, drawer, label, team, children: new Map() };
 }
 
 function updateSessionUnit(state, unit, signature, markSession) {
   if (state.signature !== signature) {
     state.signature = signature;
-    const card = sessionRow(unit.item, unit, markSession);
+    state.card?.remove();
+    state.card = sessionRow(unit.item, unit, markSession);
+    // Leave the tab in place so refreshing the parent card doesn't steal focus.
+    state.main.insertBefore(state.card, state.drawer);
+    state.detail?.remove();
     // @relation(RF-SW-NOC-024, scope=line, role=Implementation)
-    const detail = unit.open && runDetailNode(unit.item, runRequestRow(unit.item));
-    state.main.replaceChildren(...(detail ? [card, detail] : [card]));
+    state.detail = unit.open ? runDetailNode(unit.item, runRequestRow(unit.item)) : null;
+    if (state.detail) state.main.append(state.detail);
   }
   // @relation(RF-SW-NOC-026, scope=line, role=Implementation)
   const open = expandedSubagents.has(unit.id);

@@ -974,10 +974,10 @@ test('spawned rows stay visible through a search, and an unchanged joined row ke
     job: { status: 'running', cancelRequested: false, rootAgent: 'agent-001' } };
   const harness = sessionsHarness({ sessions: [runItem(), childItem], requests: [requestRow()] });
   await flush();
-  // The drawer opens its transcripts without forcing the ledger open, because
-  // there is no ledger content left to reveal beyond the toggle.
+  // The pull tab opens its transcripts without forcing the ledger open.
   assert.equal(harness.rows().some(row => row.dataset.key === 'b'.repeat(64)), false);
-  harness.rowButtons('children')[0].dispatch('click');
+  const drawer = harness.rowButtons('children')[0];
+  drawer.dispatch('click');
   await flush();
   const spawned = harness.rows().find(row => row.dataset.key === 'b'.repeat(64));
   assert.ok(spawned, 'the drawer reveals the spawned row');
@@ -1003,8 +1003,12 @@ test('spawned rows stay visible through a search, and an unchanged joined row ke
   await flush();
   harness.window.dispatch('refainery-request-rows', { detail: { rows: [requestRow({ timeBoundRemainingMs: 28 * 60_000 })] } });
   await flush();
-  assert.ok(walk(harness.list).some(node => node.className?.includes('session-run-detail')),
-    'the open detail survives a budget change');
+  const ledger = walk(harness.list).find(node => node.className?.includes('session-run-detail'));
+  assert.ok(ledger, 'the open detail survives a budget change');
+  assert.ok(harness.rows().find(row => row.dataset.key === key).nextElementSibling === drawer,
+    'rebuilding the card and opening the ledger keeps the same tab attached');
+  assert.ok(drawer.nextElementSibling === ledger, 'the ledger appears below the attached tab');
+  assert.equal(drawer.attributes['aria-expanded'], 'true', 'the ledger does not close the drawer');
 });
 
 
@@ -1087,7 +1091,7 @@ test('choosing a sort updates the list without changing the defaults in other vi
   assert.equal(sort.value, 'updated-asc');
 });
 
-test('managed cards lead with linked goals and show an inline runtime and activity chart', async () => {
+test('managed cards lead with status and runtime above the linked goal, without an activity chart', async () => {
   const digest = { responses: 12, toolCalls: 5, toolErrors: 2,
     firstActivity: '2026-11-29T10:00:00.000Z', lastActivity: '2026-11-29T12:30:00.000Z',
     spark: { widthMs: 45_000, responses: [3, 1, 0, 2], toolCalls: [0, 1, 1, 0] } };
@@ -1096,25 +1100,21 @@ test('managed cards lead with linked goals and show an inline runtime and activi
   const row = harness.rows()[0];
   const panel = (row, className) => walk(row).find(node => node.className?.split(' ').includes(className));
   const header = row.children[0];
-  assert.equal(header.children[0].tagName, 'h2');
-  assert.equal(header.children[0].children[0].tagName, 'a');
-  assert.equal(text(header.children[0]), 'Redesign the sessions page');
-  assert.equal(text(panel(header, 'session-status')), 'Running');
+  const [statusLine, heading] = header.children;
+  assert.ok(statusLine.children[0] === panel(header, 'session-status'), 'status leads the top line');
+  assert.equal(text(statusLine.children[0]), 'Running');
+  assert.ok(statusLine.children[1] === panel(header, 'session-runtime'), 'runtime sits to the right of status');
+  assert.equal(text(statusLine.children[1]), 'Runtime 2h 30m');
+  assert.equal(heading.tagName, 'h2');
+  assert.equal(heading.children[0].tagName, 'a');
+  assert.equal(text(heading), 'Redesign the sessions page');
   assert.match(text(header), /Updated /);
   assert.doesNotMatch(text(header), /Managed run|Original goal/);
   assert.match(text(panel(row, 'session-update')), /Latest update.*Index rebuilt; tests are green\./);
   assert.equal(panel(row, 'session-outcome'), undefined, 'no final report is invented while running');
-  const activity = panel(row, 'session-activity');
-  assert.equal(activity.tagName, 'div');
-  assert.equal(text(activity.children[0]), 'Runtime 2h 30m');
-  assert.ok(!walk(activity).some(node => ['details', 'summary', 'button'].includes(node.tagName)));
-  const spark = activity.children[1].children[0];
-  assert.equal(spark.tagName, 'svg');
-  assert.equal(spark.attributes.role, 'img');
-  assert.match(spark.attributes['aria-label'], /12 responses.*5 tool calls.*2 tool errors/);
-  assert.equal(spark.children.filter(node => node.tagName === 'path').length, 2, 'only one SVG path per series');
-  harness.page.applySessions([runItem({ digest: { ...digest, responses: 13 } })]);
-  assert.match(walk(harness.rows()[0]).find(node => node.tagName === 'svg').attributes['aria-label'], /13 responses/);
+  assert.ok(!walk(row).some(node => node.tagName === 'svg'), 'the list ignores the supplied sparkline');
+  harness.page.applySessions([runItem({ digest: { ...digest, lastActivity: '2026-11-29T13:00:00.000Z' } })]);
+  assert.equal(text(panel(harness.rows()[0], 'session-runtime')), 'Runtime 3h');
   harness.scopeButtons.find(button => button.dataset.scope === 'all').dispatch('click');
   assert.match(text(harness.rows()[0].children[0]), /Managed run/);
   harness.scopeButtons.find(button => button.dataset.scope === 'managed').dispatch('click');
@@ -1130,15 +1130,12 @@ test('managed cards lead with linked goals and show an inline runtime and activi
   assert.equal(panel(closed, 'session-update'), undefined, 'a saved outcome takes priority over older commentary');
   finished.page.applySessions([runItem({ job: { status: 'cancelled' } })]);
   assert.equal(panel(finished.rows()[0], 'session-outcome'), undefined, 'a missing report leaves no empty preview');
-  // A row without a digest renders no digest zone at all.
   const plain = sessionsHarness({ sessions: [runItem()], requests: [] });
   await flush();
-  assert.equal(panel(plain.rows()[0], 'session-activity'), undefined);
+  assert.equal(panel(plain.rows()[0], 'session-runtime'), undefined, 'no digest means no runtime');
   plain.page.applySessions([runItem({ digest: { responses: 0, toolCalls: 0, toolErrors: 0 } })]);
-  const empty = panel(plain.rows()[0], 'session-activity');
-  assert.equal(text(empty.children[0]), 'Runtime —');
-  assert.match(text(empty.children[1]), /No plotted activity/);
-  assert.ok(!walk(empty).some(node => node.tagName === 'svg'), 'no chart is drawn without plotted activity');
+  assert.equal(text(panel(plain.rows()[0], 'session-runtime')), 'Runtime —');
+  assert.doesNotMatch(text(plain.rows()[0]), /No plotted activity/);
   plain.page.applySessions([runItem({ digest: { ...digest, lastActivity: digest.firstActivity } })]);
   assert.equal(text(panel(plain.rows()[0], 'session-runtime')), 'Runtime 0s');
 });
@@ -1162,6 +1159,7 @@ test('subagents stay behind a count drawer and share the run card layout', async
   assert.equal(spawned().length, 0, 'subagents start collapsed');
   const drawer = harness.rowButtons('children')[0];
   assert.ok(drawer, 'the run carries a subagent drawer');
+  assert.ok(harness.rows()[0].nextElementSibling === drawer, 'the pull tab sits directly against the parent card');
   assert.match(text(drawer), /5 subagents/);
   assert.equal(drawer.attributes['aria-expanded'], 'false');
   assert.ok(walk(drawer).some(node => node.tagName === 'svg'), 'the drawer shows a down arrow');
@@ -1175,16 +1173,18 @@ test('subagents stay behind a count drawer and share the run card layout', async
   assert.equal(harness.rowButtons('read').length, 1, 'only the root exposes Mark read');
   assert.equal(harness.nodesById.get('mark-all-read').hidden, false);
   assert.ok(spawned().every(row => walk(row).some(node => node.title === 'Unread')));
-  // A subagent card shares the run card layout: a title-first header, an
-  // outcome preview when available, and a visible activity strip.
+  // A subagent card shares the run card layout: status and runtime above the
+  // title, with an outcome preview when available.
   const panel = (row, className) => walk(row).find(node => node.className?.split(' ').includes(className));
   const running = spawned().find(row => row.dataset.key === '3'.repeat(64));
   assert.match(running.className, /session-rail-running session-rail-live/, 'a running subagent pulses its rail');
-  assert.equal(text(running.children[0].children[0]), 'Child 3');
-  assert.equal(text(panel(running, 'session-runtime')), 'Runtime 10m');
+  const [statusLine, heading] = running.children[0].children;
+  assert.equal(text(statusLine.children[0]), 'Running');
+  assert.equal(text(statusLine.children[1]), 'Runtime 10m');
+  assert.equal(text(heading), 'Child 3');
   const finished = spawned().find(row => row.dataset.key === '2'.repeat(64));
   assert.match(text(panel(finished, 'session-outcome')), /Final report.*Reported green\./);
-  assert.ok(walk(finished).some(node => node.tagName === 'svg'), 'the subagent carries its own activity chart');
+  assert.ok(!walk(finished).some(node => node.tagName === 'svg'), 'subagents also omit the activity chart');
   assert.equal(panel(finished, 'session-update'), undefined, 'a saved report wins over the latest update');
   assert.match(text(running), /Child 3/);
   const parentNode = harness.rows()[0];
@@ -1196,7 +1196,7 @@ test('subagents stay behind a count drawer and share the run card layout', async
   assert.equal(spawned().find(row => row.dataset.key === finished.dataset.key), finished, 'an unchanged sibling keeps its node');
   const updated = spawned().find(row => row.dataset.key === running.dataset.key);
   assert.match(text(updated), /Verified the change\./);
-  assert.ok(walk(updated).some(node => node.tagName === 'svg'), 'a live update keeps the chart visible');
+  assert.equal(text(panel(updated, 'session-runtime')), 'Runtime 10m');
   assert.equal(harness.state.fetches.length, fetchesBefore, 'no row-level fetch for the child update');
   open.dispatch('click');
   await flush();
