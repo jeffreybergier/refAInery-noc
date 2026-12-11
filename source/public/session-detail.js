@@ -1,7 +1,8 @@
 const title = byId('session-title'), status = byId('session-status'), header = byId('session-header');
 const entries = byId('session-entries'), branch = byId('branch-tip'), more = byId('session-more');
 const liveEntries = byId('session-live-entries'), newMessages = byId('session-new');
-const tier = byId('session-tier'), order = byId('session-order'), errors = byId('session-errors'), usage = byId('session-usage');
+const tier = byId('session-tier'), order = byId('session-order');
+const outcomeNotice = byId('session-outcome');
 const branchControl = byId('branch-control'), markReadButton = byId('detail-mark-read');
 const followupForm = byId('session-followup'), followupPrompt = byId('followup-prompt');
 const followupSend = byId('followup-send'), followupStatus = byId('followup-status');
@@ -10,8 +11,6 @@ const key = location.pathname.split('/').pop();
 const query = new URLSearchParams(location.search);
 tier.value = /^[1-4]$/.test(query.get('tier')) ? query.get('tier') : '2';
 order.value = query.get('order') === 'desc' ? 'desc' : 'asc';
-errors.checked = query.get('errors') === '1';
-usage.checked = query.get('usage') === '1';
 let chosenTip = /^[1-9]\d{0,8}$/.test(query.get('tip')) ? query.get('tip') : '';
 // @relation(RF-SW-FLOOR-056, scope=range_end)
 let request, pageState, markRequest, opened = false;
@@ -703,6 +702,15 @@ function compactBody(card, content) {
 
 const delegationCards = new WeakMap();
 
+// @relation(RF-SW-NOC-028, scope=line, role=Implementation)
+function renderOutcome(node, outcome, statusAlreadyVisible = false) {
+  const text = statusAlreadyVisible ? (outcome.reason ? `Stop reason: ${outcome.reason}` : '')
+    : outcome ? [outcome.title, outcome.reason].filter(Boolean).join(' — ') : '';
+  if (node.textContent !== text) node.textContent = text;
+  node.hidden = !text;
+  node.classList.toggle('transcript-outcome-cancelled', outcome?.status === 'cancelled');
+}
+
 function updateDelegations(timeline, delegations) {
   const byAgent = new Map(delegations?.map(child => [child.id, child]));
   for (const card of timeline.querySelectorAll('[data-delegation]')) {
@@ -727,6 +735,9 @@ function delegationPanel(item, id, child, params, managed) {
   const link = element('a', 'Open full session ↗');
   const message = element('p', null, 'transcript-status');
   message.setAttribute('role', 'status');
+  const outcome = element('p', null, 'transcript-outcome');
+  outcome.setAttribute('role', 'status');
+  outcome.hidden = true;
   const timeline = element('div', null, 'transcript-timeline transcript-child-timeline');
   timeline.setAttribute('aria-label', 'Child transcript');
   timeline.setAttribute('role', 'region');
@@ -734,7 +745,7 @@ function delegationPanel(item, id, child, params, managed) {
   const retry = element('button', 'Retry loading child entries', 'btn btn-sm btn-outline-secondary');
   moreChild.type = retry.type = 'button';
   actions.append(link, retry);
-  content.append(actions, timeline, moreChild);
+  content.append(actions, outcome, timeline, moreChild);
   panel.append(label, preview, message, content);
   item.dataset.delegation = id;
   item.append(panel);
@@ -765,6 +776,7 @@ function delegationPanel(item, id, child, params, managed) {
     request = shown = cursor = pageTip = nextOffset = firstLive = failed = undefined;
     replaceCards(timeline);
     message.textContent = '';
+    renderOutcome(outcome);
   }
   function update(next) {
     if (child?.transcript?.key !== next?.transcript?.key) clear();
@@ -801,6 +813,7 @@ function delegationPanel(item, id, child, params, managed) {
       const saved = data.summary.managed;
       if (!saved || saved.agentId !== id || saved.sessionId !== target.sessionId ||
           saved.runId !== managed.runId || saved.requestId !== managed.requestId) throw new Error('Saved child transcript is unavailable.');
+      if (mode !== 'more') renderOutcome(outcome, data.outcome);
       const batch = pageView(data, params);
       const first = batch.firstElementChild;
       if (mode === 'more') {
@@ -960,7 +973,9 @@ function markThisRead() {
 
 // @relation(RF-SW-FLOOR-055, scope=range_end)
 
-function renderHeader({ summary, tips, latest, job, followup: nextFollowup, statisticsRevision }) {
+function renderHeader({ summary, tips, latest, job, followup: nextFollowup, statisticsRevision, outcome }) {
+  const statusInToolbar = summary.managed?.isRoot || !job ? job?.status ?? summary.managed?.status : undefined;
+  renderOutcome(outcomeNotice, outcome, !!outcome?.status && outcome.status === statusInToolbar);
   queueStatistics(statisticsRevision, /^(queued|starting|running)$/.test(job?.status) || nextFollowup === 'running');
   followup = nextFollowup;
   renderFollowup();
@@ -998,17 +1013,17 @@ function renderHeader({ summary, tips, latest, job, followup: nextFollowup, stat
   branchControl.hidden = branch.options.length < 2;
 }
 
+// @relation(RF-SW-NOC-028, scope=line, role=Implementation)
 function filters() {
-  const params = new URLSearchParams({ tier: tier.value, order: order.value, errors: errors.checked ? '1' : '0' });
-  if (usage.checked) params.set('usage', '1');
-  return params;
+  // The legacy API still accepts overrides; the transcript UI uses normal tiers.
+  return new URLSearchParams({ tier: tier.value, order: order.value, errors: '0' });
 }
 
 function rememberView() {
   const params = filters();
   if (params.get('tier') === '2') params.delete('tier');
   if (params.get('order') === 'asc') params.delete('order');
-  if (params.get('errors') === '0') params.delete('errors');
+  params.delete('errors');
   if (chosenTip) params.set('tip', chosenTip);
   history.replaceState(history.state, '', `${location.pathname}${params.size ? `?${params}` : ''}`);
 }
@@ -1189,7 +1204,7 @@ newMessages.addEventListener('click', () => {
 markReadButton.addEventListener('click', () => void markThisRead());
 // @relation(RF-SW-FLOOR-056, scope=range_start, role=Implementation)
 byId('detail-refresh').addEventListener('click', () => { chosenTip = ''; rememberView(); void show(0, true); });
-for (const control of [tier, order, branch, errors, usage]) control.addEventListener('change', () => {
+for (const control of [tier, order, branch]) control.addEventListener('change', () => {
   if (control === branch) chosenTip = branch.value;
   renderFollowup();
   rememberView();
@@ -1270,6 +1285,7 @@ visibleSessionStream(`/api/pi-sessions/events?key=${key}`, 'session', {
       renderFollowup();
       // @relation(RF-SW-NOC-020, scope=line, role=Implementation)
       renderRunStatus(null, null);
+      renderOutcome(outcomeNotice);
       status.textContent = 'Session not found.';
     }
   },

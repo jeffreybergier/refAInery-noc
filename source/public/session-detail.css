@@ -21,6 +21,11 @@
 .transcript-meta { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .7rem; color: var(--bs-secondary-color); font-size: .77rem; }
 .transcript-meta time { font-size: inherit; }
 .transcript-workspace { margin: .3rem 0 0; color: var(--bs-secondary-color); overflow-wrap: anywhere; font: .76rem/1.4 var(--bs-font-monospace); }
+.transcript-outcome {
+  margin: .55rem 0 .75rem; padding: .48rem .7rem; border: 1px solid #694043; border-radius: .45rem;
+  background: #291d1e; color: #ffb3a7; font-size: .85rem; overflow-wrap: anywhere;
+}
+.transcript-outcome-cancelled { border-color: #374a5e; background: #1b2430; color: #a9c3de; }
 
 .session-statistics {
   --stats-line: #344456; --stats-paper: #121b25; --stats-muted: #aebdcd;
@@ -156,11 +161,6 @@
   padding: .5rem 0 0; background: none; border: 0; box-shadow: none;
 }
 /* @relation(RF-SW-NOC-022, scope=range_end) */
-/* @relation(RF-SW-FLOOR-078, scope=range_start, role=Implementation) */
-.transcript-overrides { display: flex; flex-wrap: wrap; gap: 0 .8rem; }
-/* @relation(RF-SW-FLOOR-078, scope=range_end) */
-.transcript-overrides label { display: flex; gap: .42rem; align-items: center; min-height: 1.8rem; font-size: .81rem; cursor: pointer; }
-.transcript-overrides input { accent-color: var(--furnace); }
 #tier-guide, .transcript-status { margin: .38rem 0 0; color: var(--bs-secondary-color); font-size: .76rem; }
 .transcript-status { margin: .7rem 0 .55rem; min-height: 1.15em; }
 

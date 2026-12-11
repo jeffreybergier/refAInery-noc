@@ -278,6 +278,29 @@ test('the detail stream triggers one initial read, catches up after reconnect, a
   assert.match(text(timeline), /body 4/);
 });
 
+// @relation(RF-SWT-NOC-034, scope=line, role=Test)
+test('the outcome stays visible at a low tier and follows status-only live updates', async () => {
+  let outcome = { title: 'Session failed', reason: 'Response invalid' };
+  const harness = loadPage({ search: '?tier=1', fetchImpl: async () => ({
+    ok: true, json: async () => childPage([], { outcome }),
+  }) });
+  await flush();
+  const notice = harness.document.getElementById('session-outcome');
+  assert.equal(notice.hidden, false);
+  assert.match(text(notice), /Session failed.*Response invalid/);
+  outcome = { title: 'Session cancelled', status: 'cancelled' };
+  harness.streams[0].emit('session', { available: true });
+  await flush();
+  assert.equal(text(notice), 'Session cancelled');
+  const root = { summary: { managed: { ...managed, isRoot: true } }, job: { status: 'failed' } };
+  harness.page.renderHeader(childPage([], { ...root, outcome: { title: 'Session failed', status: 'failed', reason: 'Response invalid' } }));
+  assert.equal(text(notice), 'Stop reason: Response invalid', 'root outcome status is already shown in the toolbar');
+  outcome = undefined;
+  harness.streams[0].emit('session', { available: true });
+  await flush();
+  assert.equal(notice.hidden, true);
+});
+
 test('statistics coalesce during live updates and fetch a final revision without waiting', async () => {
   const first = Promise.withResolvers();
   const reads = [];
@@ -774,6 +797,7 @@ test('the toolbar composer serves both session kinds with one message box and th
 // @relation(RF-SWT-NOC-025, RF-SYST-041, scope=range_end)
 
 // @relation(RF-SWT-NOC-025, RF-SYST-041, scope=range_start, role=Test)
+// @relation(RF-SWT-NOC-034, scope=line, role=Test)
 test('the view settings popover holds the relocated controls and still drives the filters', async () => {
   const harness = detailHarness({ title: 'Chat', cwd: '/tmp' }, null);
   await flush();
@@ -790,35 +814,25 @@ test('the view settings popover holds the relocated controls and still drives th
   // every relocated control sits inside the popover panel.)
   const tier = harness.nodesById.get('session-tier');
   const order = harness.nodesById.get('session-order');
-  const errors = harness.nodesById.get('session-errors');
-  const usage = harness.nodesById.get('session-usage');
 
-  // Toggling the controls updates the request filters and the URL exactly as before.
+  // Changing tier and order updates the request filters and URL. The
+  // browser no longer offers either low-tier override.
   assert.deepEqual(Object.fromEntries(harness.page.filters()),
     { tier: '2', order: 'asc', errors: '0' }, 'the default view filters');
   tier.value = '4';
   order.value = 'desc';
-  errors.checked = true;
-  usage.checked = true;
   const before = harness.reads.length;
   tier.dispatch('change');
   order.dispatch('change');
-  errors.dispatch('change');
-  usage.dispatch('change');
   await flush();
   assert.ok(harness.reads.length > before, 'each control change re-reads the transcript');
   const last = new URL(harness.reads.at(-1), 'http://noc.test').searchParams;
-  assert.deepEqual(Object.fromEntries(last), { tier: '4', order: 'desc', errors: '1', usage: '1' });
-  assert.match(harness.location.search, /\?tier=4&order=desc&errors=1&usage=1/,
-    'the URL remembers the explicit error override');
-  const reopened = loadPage({ ...fixture(), search: harness.location.search });
+  assert.deepEqual(Object.fromEntries(last), { tier: '4', order: 'desc', errors: '0' });
+  assert.equal(harness.location.search, '?tier=4&order=desc');
+  const reopened = loadPage({ ...fixture(), search: '?tier=2&errors=1&usage=1' });
   await flush();
-  assert.equal(reopened.nodesById.get('session-errors').checked, true, 'opening the URL restores the override');
-  errors.checked = false;
-  errors.dispatch('change');
-  await flush();
-  assert.equal(new URLSearchParams(harness.location.search).has('errors'), false,
-    'turning off the override removes it from the URL');
+  assert.deepEqual(Object.fromEntries(reopened.page.filters()), { tier: '2', order: 'asc', errors: '0' },
+    'legacy URL overrides are no longer applied by the browser');
 
   // Escape closes the popover and returns focus to the button.
   let focused = false;
@@ -852,15 +866,15 @@ test('detail toolbar moves from compact View to inline tier and order without re
   const node = id => harness.document.getElementById(id);
   const toolbar = node('session-toolbar'), view = node('session-view-panel'), viewToggle = node('session-view-toggle');
   const advanced = node('session-advanced-panel'), advancedToggle = node('session-advanced-toggle');
-  const tier = node('session-tier'), usage = node('session-usage'), draft = node('followup-prompt');
+  const tier = node('session-tier'), branch = node('branch-tip'), draft = node('followup-prompt');
   view.append(tier, advancedToggle, advanced);
-  advanced.append(usage);
+  advanced.append(branch);
   tier.focus = () => { harness.document.activeElement = tier; };
   advancedToggle.focus = () => { harness.document.activeElement = advancedToggle; };
   const reads = harness.reads.length;
   draft.value = 'Keep the draft';
   tier.value = '3';
-  usage.checked = true;
+  branch.value = '2';
 
   assert.equal(toolbar.dataset.layout, 'compact');
   assert.equal(view.hidden, true);
@@ -881,12 +895,12 @@ test('detail toolbar moves from compact View to inline tier and order without re
   assert.equal(advanced.hidden, true);
   assert.equal(harness.document.activeElement, advancedToggle);
   advancedToggle.dispatch('click');
-  harness.document.activeElement = usage;
+  harness.document.activeElement = branch;
   harness.wideToolbar.resize(false);
   assert.equal(view.hidden, false, 'compact View stays open if a focused setting needs it');
-  assert.equal(harness.document.activeElement, usage);
+  assert.equal(harness.document.activeElement, branch);
   assert.equal(tier.value, '3');
-  assert.equal(usage.checked, true);
+  assert.equal(branch.value, '2');
   assert.equal(draft.value, 'Keep the draft');
   assert.equal(harness.reads.length, reads, 'responsive state alone does not fetch a transcript');
   harness.document.dispatch('focusin', { target: draft });
@@ -917,15 +931,16 @@ test('the toolbar markup is the single home of the moved controls', () => {
   const html = source('session-detail.html');
   const occurrences = pattern => (html.match(pattern) ?? []).length;
   // Every relocated control appears exactly once in the page.
-  for (const id of ['session-tier', 'session-order', 'branch-tip', 'branch-control', 'session-errors',
-    'session-usage', 'tier-guide', 'session-followup', 'followup-prompt', 'followup-send', 'followup-status',
+  for (const id of ['session-tier', 'session-order', 'branch-tip', 'branch-control',
+    'tier-guide', 'session-followup', 'followup-prompt', 'followup-send', 'followup-status',
     'session-steer', 'steer-instruction', 'steer-send', 'steer-status']) {
     assert.equal(occurrences(new RegExp(`id="${id}"`, 'g')), 1, `#${id} occurs exactly once`);
   }
   // The composer limits and the collapsed popover state are markup facts.
   assert.match(html, /id="followup-prompt"[^>]*maxlength="65536"/);
   assert.match(html, /id="steer-instruction"[^>]*maxlength="4096"/);
-  assert.doesNotMatch(html, /id="session-errors"[^>]*\bchecked\b/);
+  assert.doesNotMatch(html, /id="session-(?:errors|usage)"/);
+  assert.match(html, /id="session-outcome"[^>]*role="status"/);
   assert.equal(occurrences(/class="transcript-controls"/g), 0, 'the old transcript-controls section is gone');
   assert.equal(occurrences(/id="session-toolbar"/g), 1, 'the toolbar is one region');
   // The popover is wired for assistive technology and starts collapsed.
@@ -937,7 +952,7 @@ test('the toolbar markup is the single home of the moved controls', () => {
   const toolbarEnd = html.lastIndexOf('</div>') + 6;
   const toolbar = html.slice(html.indexOf('<div id="session-toolbar"'), toolbarEnd);
   for (const marker of ['id="session-followup"', 'id="session-steer"', 'id="session-tier"', 'id="session-order"',
-    'id="branch-tip"', 'id="session-errors"', 'id="session-usage"', 'id="tier-guide"']) {
+    'id="branch-tip"', 'id="tier-guide"']) {
     assert.ok(toolbar.includes(marker), `${marker} is inside the toolbar`);
   }
   // The view cluster is the toolbar's last cluster, so the panel runs to the
@@ -950,7 +965,7 @@ test('the toolbar markup is the single home of the moved controls', () => {
     'the composer forms close before the view cluster opens');
   const panel = html.slice(panelStart, toolbarEnd);
   for (const marker of ['id="session-tier"', 'id="session-order"', 'id="branch-tip"', 'id="branch-control"',
-    'id="session-errors"', 'id="session-usage"', 'id="tier-guide"']) {
+    'id="tier-guide"']) {
     assert.ok(panel.includes(marker), `${marker} is inside the view popover`);
   }
   // The composer forms sit in the toolbar but outside the view popover.

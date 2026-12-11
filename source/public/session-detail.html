@@ -35,6 +35,7 @@
         </div>
       </div>
       <div id="session-header"></div>
+      <p id="session-outcome" class="transcript-outcome" role="status" hidden></p>
       <section id="session-statistics" class="session-statistics" aria-labelledby="statistics-title" hidden>
         <header class="statistics-header">
           <div>
@@ -166,10 +167,6 @@
               <div id="branch-control" class="page-toolbar-field" hidden>
                 <label for="branch-tip">Branch</label>
                 <select id="branch-tip" class="form-select form-select-sm"></select>
-              </div>
-              <div class="transcript-overrides">
-                <label for="session-errors"><input id="session-errors" type="checkbox"> Always show errors</label>
-                <label for="session-usage"><input id="session-usage" type="checkbox"> Always show usage</label>
               </div>
               <p id="tier-guide">Each tier includes the ones above it. Goal &amp; reports are for managed sessions only.</p>
             </div>
