@@ -156,6 +156,7 @@ button.detail-status-chip { cursor: pointer; }
 /* @relation(RF-SW-NOC-022, scope=range_start, role=Implementation) */
 /* View becomes an inline control group when there is room. */
 .detail-view { flex: none; margin-inline-start: auto; }
+.detail-toolbar :is(.page-toolbar-input > .btn-submit, .detail-view-primary .form-select) { min-block-size: 2.125rem; }
 .detail-toolbar[data-layout="wide"] #session-view-panel {
   position: static; width: auto; max-height: none; overflow: visible;
   padding: 0; background: none; border: 0; box-shadow: none;

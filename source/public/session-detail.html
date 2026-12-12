@@ -112,7 +112,7 @@
             <label for="followup-prompt" class="visually-hidden">Send a follow-up</label>
             <div class="page-toolbar-input">
               <textarea id="followup-prompt" class="form-control" rows="1" maxlength="65536" required></textarea>
-              <button id="followup-send" class="btn btn-submit" type="submit">Submit Reply</button>
+              <button id="followup-send" class="btn btn-submit" type="submit">Reply</button>
             </div>
             <span id="followup-status" class="form-text" role="status"></span>
           </form>
@@ -123,7 +123,7 @@
             <p class="form-text">The instruction reaches this agent only, at its next model turn or scheduled phase.</p>
             <div class="page-toolbar-input">
               <textarea id="steer-instruction" class="form-control" rows="2" maxlength="4096" required></textarea>
-              <button id="steer-send" class="btn btn-submit" type="submit">Steer agent</button>
+              <button id="steer-send" class="btn btn-submit" type="submit">Steer</button>
             </div>
             <span id="steer-status" class="form-text" role="status"></span>
           </form>
@@ -136,7 +136,7 @@
             <!-- @relation(RF-SW-FLOOR-056, scope=range_start, role=Implementation) -->
             <div class="page-toolbar-fields detail-view-primary">
               <div class="page-toolbar-field">
-                <label for="session-tier">Detail tier</label>
+                <label for="session-tier" class="visually-hidden">Detail tier</label>
                 <select id="session-tier" class="form-select form-select-sm" aria-describedby="tier-guide">
                   <option value="1">1 · Goal &amp; reports</option>
                   <option value="2" selected>2 · Conversation</option>
@@ -145,7 +145,7 @@
                 </select>
               </div>
               <div class="page-toolbar-field">
-                <label for="session-order">Order</label>
+                <label for="session-order" class="visually-hidden">Order</label>
                 <select id="session-order" class="form-select form-select-sm">
                   <option value="asc">Oldest first</option>
                   <option value="desc">Newest first</option>

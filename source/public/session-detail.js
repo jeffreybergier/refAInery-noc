@@ -33,7 +33,7 @@ function renderFollowup() {
   followupForm.hidden = (!!chosenTip && !replyPending) || (followup == null && !replyPending && (!canReply || !!steerPending));
   followupSend.disabled = sending || followup === 'running' || !followupPrompt.value.trim();
   followupPrompt.readOnly = !!replyPending;
-  followupSend.textContent = replyPending ? 'Resend reply' : 'Submit Reply';
+  followupSend.textContent = replyPending ? 'Resend reply' : 'Reply';
   followupStatus.textContent = sending ? 'Sending…' : sendError || (replyPending ? 'Reply outcome unconfirmed. Resend the same message.' :
     followup === 'running' ? 'Pi is replying…' :
     followup === 'failed' ? 'Pi did not finish successfully. Check the transcript before retrying.' : '');
@@ -96,7 +96,7 @@ try {
 function renderSteer() {
   steerForm.hidden = !!replyPending || (!steerTarget && !steerPending);
   steerSend.disabled = steerSending || !steerInstruction.value.trim();
-  steerSend.textContent = steerPending ? 'Retry steering' : 'Steer agent';
+  steerSend.textContent = steerPending ? 'Retry steering' : 'Steer';
   steerStatus.textContent = steerSending ? 'Steering…' : steerError || (steerPending
     ? `Outcome unconfirmed. Retries reuse operation ${steerPending.operationId}, so the agent receives it at most once.` : '');
 }

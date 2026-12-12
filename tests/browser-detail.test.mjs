@@ -769,6 +769,7 @@ test('the toolbar composer serves both session kinds with one message box and th
   const prompt = ordinary.nodesById.get('followup-prompt');
   const send = ordinary.nodesById.get('followup-send');
   const statusLine = ordinary.nodesById.get('followup-status');
+  assert.equal(send.textContent, 'Reply');
   assert.equal(send.disabled, true, 'an empty prompt is not sendable');
   prompt.value = 'Keep going.';
   prompt.dispatch('input');
@@ -813,7 +814,7 @@ test('the toolbar composer serves both session kinds with one message box and th
   steerPrompt.value = 'Prefer the durable store.';
   steerPrompt.dispatch('input');
   assert.equal(steerSend.disabled, false);
-  assert.equal(steerSend.textContent, 'Steer agent');
+  assert.equal(steerSend.textContent, 'Steer');
   form_submit(steer);
   await flush();
   assert.equal(attempts.length, 1);
@@ -969,6 +970,8 @@ test('the toolbar markup is the single home of the moved controls', () => {
   // The popover is wired for assistive technology and starts collapsed.
   assert.match(html, /id="session-view-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="session-view-panel"/);
   assert.match(html, /id="session-view-panel"[^>]*aria-label="View settings"[^>]*hidden/);
+  assert.match(html, /<label for="session-tier" class="visually-hidden">Detail tier<\/label>/);
+  assert.match(html, /<label for="session-order" class="visually-hidden">Order<\/label>/);
   assert.doesNotMatch(html, /id="session-advanced-(?:toggle|panel)"/);
   // The composer forms and the view controls live inside the toolbar element,
   // and every relocated view control lives inside the popover panel.
