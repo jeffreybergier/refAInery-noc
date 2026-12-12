@@ -8,10 +8,12 @@ import { createSessionFeed, cursorPattern, sessionKey } from './session-feed.js'
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
 const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-actions', 'config-view'];
-const styles = ['refainery', 'sessions', 'session-detail'];
+const styles = ['refainery', 'sessions', 'session-detail', 'config'];
 const javascript = 'text/javascript; charset=utf-8', css = 'text/css; charset=utf-8';
 const files = [
   ['/sessions', './public/sessions.html', html],
+  // @relation(RF-SW-NOC-029, scope=line, role=Implementation)
+  ['/config', './public/config.html', html],
   ['detail', './public/session-detail.html', html],
   ['/assets/bootstrap.min.css', '../node_modules/bootstrap/dist/css/bootstrap.min.css', css],
   ...scripts.map(name => [`/assets/${name}.js`, `./public/${name}.js`, javascript]),
@@ -117,7 +119,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       const [path, query = ''] = (req.url ?? '/').split(/\?(.*)/s, 2);
       if (query.length > 4096) return reject(400);
       const sessionPage = sessionPageRoute.test(path);
-      const browserPage = sessionPage || path === '/' || path === '/sessions' || path === '/goals';
+      const browserPage = sessionPage || path === '/' || path === '/sessions' || path === '/goals' || path === '/config';
       const session = sessionRoute.exec(path);
       const params = new URLSearchParams(query);
       const allowed = sessionPage ? sessionPageQueryKeys : assets.get(path)?.hash ? ['v'] :

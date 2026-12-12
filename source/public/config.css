@@ -1,0 +1,30 @@
+.config-page { max-inline-size: 61rem; overflow-wrap: anywhere; }
+.config-heading, .config-index, .config-meta, .config-catalog, .config-row-heading {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem .8rem;
+}
+.config-tag {
+  display: inline-flex; border: 1px solid var(--bs-border-color); border-radius: 10rem;
+  padding: .13rem .52rem; color: var(--bs-secondary-color); font-size: .75rem;
+}
+.config-meta { gap: .6rem 2rem; margin-block: 1.25rem; }
+.config-meta dt, .config-label { color: var(--bs-secondary-color); font-size: .78rem; }
+.config-meta dd { margin: 0; }
+.config-index { gap: .5rem 1.25rem; border-block: 1px solid var(--bs-border-color); padding-block: .65rem; }
+.config-index a { font-size: .9rem; text-underline-offset: .2em; }
+.config-section { margin-block: 1.6rem 2rem; scroll-margin-block-start: 1rem; }
+.config-section h2 { font-size: 1.35rem; }
+.config-catalog { align-items: center; margin-block: .55rem; }
+.config-list { padding: 0; margin: 0; list-style: none; border-block-start: 1px solid var(--bs-border-color); }
+.config-row { border-block-end: 1px solid var(--bs-border-color); padding: .55rem .45rem; }
+.config-row details > summary { cursor: pointer; }
+.config-row details > summary:hover { color: var(--bs-link-hover-color); }
+.config-row-heading { display: inline-flex; vertical-align: baseline; max-inline-size: calc(100% - 1.4rem); }
+.config-row-body { margin: .55rem 0 .25rem 1rem; }
+.config-badge { color: var(--bs-body-color); background: var(--bs-tertiary-bg); white-space: normal; text-align: start; }
+.config-schema {
+  max-block-size: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  background: var(--bs-tertiary-bg); border: 1px solid var(--bs-border-color); border-radius: .4rem; padding: .5rem .65rem;
+}
+.config-schema-table { --bs-table-bg: transparent; table-layout: fixed; }
+.config-schema-table th:nth-child(1) { width: 27%; }
+.config-schema-table th:nth-child(2) { width: 23%; }

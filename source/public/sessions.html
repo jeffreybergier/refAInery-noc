@@ -13,7 +13,6 @@
     <script src="/assets/session-list.js" defer></script>
     <script src="/assets/sessions.js" defer></script>
     <script src="/assets/session-actions.js" defer></script>
-    <script src="/assets/config-view.js" defer></script>
     <script src="/assets/desk.js" defer></script>
   </head>
   <body>
@@ -24,7 +23,8 @@
           <span class="brand-mark" aria-hidden="true">r/</span><span class="wordmark">ref<span>AI</span>nery</span>
         </a>
         <div class="d-flex align-items-center gap-2">
-          <button id="open-config" class="btn btn-outline-secondary" type="button" aria-label="Active configuration">&#9881; Settings</button>
+          <!-- @relation(RF-SW-NOC-029, scope=line, role=Implementation) -->
+          <a class="btn btn-outline-secondary" href="/config">Config</a>
         </div>
       </div>
     </header>
@@ -135,14 +135,6 @@
       </div>
     </div>
     <!-- @relation(RF-SW-NOC-023, scope=range_end) -->
-    <dialog id="config-dialog" class="bg-body text-body border rounded p-4" aria-labelledby="config-title">
-      <h2 id="config-title" class="h4">Active Configuration</h2>
-      <p id="config-status" class="text-body-secondary small" role="status"></p>
-      <div id="config-body"></div>
-      <div class="d-flex gap-2 mt-3">
-        <button id="close-config" class="btn btn-outline-secondary" type="button">Close</button>
-      </div>
-    </dialog>
     <noscript><p class="container-xl">Enable JavaScript to submit goals and browse Pi sessions.</p></noscript>
   </body>
 </html>

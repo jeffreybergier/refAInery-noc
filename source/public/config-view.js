@@ -1,6 +1,10 @@
-// Read-only settings view: the active agents, the tool catalog the host Pi reports, and the skills it loads.
+// @relation(RF-SW-NOC-029, scope=range_start, role=Implementation)
+// Read-only view of the active agents and the host Pi catalog.
 {
-  const dialog = byId('config-dialog'), status = byId('config-status'), body = byId('config-body');
+  const status = byId('config-status'), retry = byId('config-retry');
+  const reprobe = byId('config-reprobe'), catalogStatus = byId('config-catalog-status');
+  const agents = byId('config-agents'), tools = byId('config-tools'), skills = byId('config-skills');
+  let hasConfig = false;
 
   function badgeList(items, className) {
     const wrap = element('div', null, 'd-flex flex-wrap gap-1');
@@ -12,22 +16,27 @@
 
   function labeled(label, value) {
     const row = element('div', null, 'mt-2');
-    row.append(element('div', label, 'small text-body-secondary mb-1'), value);
+    row.append(element('div', label, 'config-label mb-1'), value);
     return row;
   }
 
   function agentItem(agent) {
-    const item = element('li', null, 'list-group-item');
-    const heading = element('div', null, 'd-flex flex-wrap align-items-baseline gap-2 mb-1');
-    heading.append(element('strong', agent.name), element('code', agent.id, 'small text-body-secondary'));
-    if (agent.root) heading.append(element('span', 'Root', 'badge config-badge'));
-    item.append(heading,
-      labeled('Model', element('span', agent.model ?? 'Host default', agent.model ? '' : 'text-body-secondary fst-italic')),
-      labeled('Allowed tools', badgeList(agent.availableTools, 'config-badge')),
-      labeled('Can delegate to', badgeList(agent.allowedAgents, 'badge session-kind')),
+    const item = element('li', null, 'config-row');
+    const details = element('details');
+    const summary = element('summary');
+    const heading = element('span', null, 'config-row-heading');
+    heading.append(element('strong', agent.name), element('code', agent.id, 'small text-body-secondary'),
+      element('span', agent.model ?? 'Host default', 'small text-body-secondary'));
+    if (agent.root) heading.append(element('span', 'Can start goals', 'config-tag'));
+    summary.append(heading);
+    const permissions = element('div', null, 'config-row-body');
+    permissions.append(labeled('Allowed tools', badgeList(agent.availableTools, 'config-badge')),
+      labeled('Can delegate to', badgeList(agent.allowedAgents, 'config-badge')),
       labeled('Skills', agent.skills === null
         ? element('span', 'Profile default (all discovered)', 'text-body-secondary fst-italic')
         : badgeList(agent.skills, 'config-badge')));
+    details.append(summary, permissions);
+    item.append(details);
     return item;
   }
 
@@ -77,85 +86,84 @@
   }
 
   function toolItem(tool) {
-    const item = element('li', null, 'list-group-item');
-    const summary = element('summary', null, 'd-flex flex-wrap align-items-baseline gap-2');
-    summary.append(element('strong', tool.name),
-      element('span', tool.workflow ? 'Workflow' : tool.source, `badge ${tool.workflow ? 'config-badge' : 'session-kind'}`));
-    if (tool.scope !== 'unknown') summary.append(element('span', `${tool.scope}/${tool.origin}`, 'small text-body-secondary'));
-    summary.append(element('span', tool.grantedBy.length ? `Granted to ${tool.grantedBy.join(', ')}` : 'Not granted to any agent',
+    const item = element('li', null, 'config-row');
+    const summary = element('summary');
+    const heading = element('span', null, 'config-row-heading');
+    heading.append(element('strong', tool.name),
+      element('span', tool.workflow ? 'Workflow' : tool.source, 'config-tag'));
+    if (tool.scope !== 'unknown') heading.append(element('span', `${tool.scope}/${tool.origin}`, 'small text-body-secondary'));
+    heading.append(element('span', tool.grantedBy.length ? `Granted to ${tool.grantedBy.join(', ')}` : 'Not granted to any agent',
       `small ${tool.grantedBy.length ? 'text-body-secondary' : 'text-warning'}`));
-    const details = element('details', null, 'config-tool');
-    details.append(summary);
-    const content = element('div', null, 'pt-2');
+    summary.append(heading);
+    const details = element('details');
+    const content = element('div', null, 'config-row-body');
     if (tool.description) content.append(element('p', tool.description, 'small mb-2 text-break'));
     for (const guideline of tool.guidelines ?? []) content.append(element('p', `• ${guideline}`, 'small text-body-secondary mb-1'));
     const table = parameterTable(tool.parameters);
-    content.append(table
-      ? labeled('Parameters', table)
-      : element('p', 'No parameter list.', 'small text-body-secondary fst-italic mb-2'));
-    details.append(content);
+    if (table) {
+      const params = element('details', null, 'mt-2');
+      params.append(element('summary', 'Parameters', 'small text-body-secondary'), table);
+      content.append(params);
+    }
     if (tool.parameters) {
       const raw = element('details', null, 'mt-2');
-      raw.append(element('summary', 'JSON Schema', 'small text-body-secondary'),
+      raw.append(element('summary', 'Raw JSON schema', 'small text-body-secondary'),
         element('pre', JSON.stringify(tool.parameters, null, 2), 'config-schema small mb-0'));
-      details.append(raw);
+      content.append(raw);
     }
+    details.append(summary, content);
     item.append(details);
     return item;
   }
 
   function skillItem(skill) {
-    const item = element('li', null, 'list-group-item');
-    const heading = element('div', null, 'd-flex flex-wrap align-items-baseline gap-2 mb-1');
+    const item = element('li', null, 'config-row');
+    const heading = element('div', null, 'config-row-heading');
     heading.append(element('strong', skill.name), element('code', skill.invocation, 'small text-body-secondary'),
-      element('span', skill.source, 'badge session-kind'));
+      element('span', skill.source, 'config-tag'));
     if (skill.scope !== 'unknown') heading.append(element('span', skill.scope, 'small text-body-secondary'));
     if (skill.grantedBy.length) heading.append(element('span', `Granted to ${skill.grantedBy.join(', ')}`, 'small text-body-secondary'));
     item.append(heading, element('div', skill.description, 'small text-body-secondary text-break'));
     return item;
   }
 
-  async function load(refresh) {
-    dialog.showModal();
-    body.replaceChildren();
-    status.textContent = 'Loading the active configuration…';
+  const empty = message => element('li', message, 'config-row small text-body-secondary');
+
+  async function load(refresh = false) {
+    retry.disabled = reprobe.disabled = true;
+    const feedback = refresh ? byId('config-probe-feedback') : status;
+    feedback.textContent = refresh ? 'Probing the tool catalog…' : 'Loading active config…';
     try {
       const config = await read(`/api/config${refresh ? '?refresh=1' : ''}`);
       const catalog = config.pi?.catalog;
-      status.textContent = `Default root: ${config.rootAgent} · Tool catalog ${config.toolCatalogVersion}` +
-        (config.pi?.version ? ` · Pi ${config.pi.version}` : '') +
-        (catalog ? ` · catalog probed ${displayDate(catalog.probedAt)}` : '');
-      const agents = element('ul', null, 'list-group mb-4');
-      agents.append(...config.agents.map(agentItem));
-      body.append(element('h3', 'Agents', 'h5 mt-3'), agents);
-
-      const tools = element('h3', 'Tools', 'h5'), toolList = element('ul', null, 'list-group mb-4');
-      const reload = element('button', 'Re-probe', 'btn btn-sm btn-outline-secondary ms-2');
-      reload.addEventListener('click', () => load(true));
-      tools.append(reload);
-      if (!config.tools) {
-        toolList.append(element('li', 'Host Pi is unavailable, so its tool catalog could not be probed.',
-          'list-group-item text-body-secondary'));
-      } else if (!config.tools.length) {
-        toolList.append(element('li', 'Host Pi reported no tools.', 'list-group-item text-body-secondary'));
-      } else toolList.append(...config.tools.map(toolItem));
-      body.append(tools,
-        element('p', 'Every tool the host Pi loads, with the parameter schema it declares to agents. ' +
-          'Open a tool for its description and schema; the grant column shows which agents may call it.',
-        'small text-body-secondary'), toolList);
-
-      const skills = element('ul', null, 'list-group');
-      if (!config.skills.length) skills.append(element('li', 'No profile skills were discovered.', 'list-group-item text-body-secondary'));
-      else skills.append(...config.skills.map(skillItem));
-      body.append(element('h3', 'Profile Skills', 'h5'),
-        element('p', catalog ? 'Skills the host Pi loads for every agent, as Pi itself reports them.'
-          : 'Skills the native Pi profile loads for every agent, read from the profile because no catalog probe succeeded.',
-        'small text-body-secondary'), skills);
+      byId('config-root').textContent = config.rootAgent ?? 'Not reported';
+      byId('config-pi').textContent = config.pi?.version ?? 'Not reported';
+      byId('config-meta').hidden = false;
+      catalogStatus.textContent = [catalog ? `Last probe: ${displayDate(catalog.probedAt)}` : 'No successful probe reported',
+        config.toolCatalogVersion && `Catalog: ${config.toolCatalogVersion}`].filter(Boolean).join(' · ');
+      agents.replaceChildren(...(config.agents.length ? config.agents.map(agentItem) : [empty('No agents configured.')]));
+      tools.replaceChildren(...(config.tools?.length ? config.tools.map(toolItem) : [empty(config.tools
+        ? 'Host Pi reported no tools.' : 'The host Pi tool catalog is unavailable.')]));
+      byId('config-skills-note').textContent = catalog ? 'Skills reported by the host Pi.'
+        : 'Skills read from the native Pi profile because no catalog probe succeeded.';
+      skills.replaceChildren(...(config.skills.length ? config.skills.map(skillItem) : [empty('No profile skills were discovered.')]));
+      feedback.textContent = refresh ? (catalog ? 'Catalog refreshed.' : 'No successful catalog probe was reported.') : '';
+      if (!hasConfig) {
+        const section = location.hash.slice(1);
+        if (['agents', 'tools', 'skills'].includes(section)) byId(section).scrollIntoView();
+      }
+      hasConfig = true;
     } catch (error) {
-      status.textContent = error.message;
+      feedback.textContent = `${refresh ? 'Could not re-probe the catalog' : 'Could not load Config'}: ${error.message}`;
+    } finally {
+      retry.hidden = hasConfig;
+      retry.disabled = false;
+      reprobe.disabled = !hasConfig;
     }
   }
 
-  byId('open-config').addEventListener('click', () => load(false));
-  byId('close-config').addEventListener('click', () => dialog.close());
+  retry.addEventListener('click', () => load());
+  reprobe.addEventListener('click', () => load(true));
+  void load();
 }
+// @relation(RF-SW-NOC-029, scope=range_end)

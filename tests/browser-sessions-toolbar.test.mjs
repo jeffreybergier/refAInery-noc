@@ -499,7 +499,7 @@ test('the toolbar markup is the single home of the relocated intake', () => {
   // The bar is pinned outside the scrolling main.
   assert.ok(html.indexOf('<div id="desk-toolbar"') > html.indexOf('</main>'), 'the toolbar is outside main');
   // The toolbar has one composer and a separate search popover.
-  const toolbarEnd = html.indexOf('<dialog id="config-dialog"');
+  const toolbarEnd = html.indexOf('<noscript>');
   const toolbar = html.slice(html.indexOf('<div id="desk-toolbar"'), toolbarEnd);
   const panel = toolbar.slice(toolbar.indexOf('<div id="desk-panel"'), toolbar.indexOf('type="submit"'));
   for (const marker of ['id="root"', 'id="priority"', 'id="time-bound"', 'id="agent-levels"', 'id="request-state"',
@@ -587,7 +587,7 @@ function lookupsIn(script) {
 
 test('every element the sessions page scripts reach for exists in the real markup', () => {
   const markup = pageMarkup('sessions.html');
-  const scripts = ['session-ui.js', 'session-list.js', 'sessions.js', 'session-actions.js', 'config-view.js',
+  const scripts = ['session-ui.js', 'session-list.js', 'sessions.js', 'session-actions.js',
     'desk.js'];
   const reached = new Set();
   for (const script of scripts) {
@@ -606,7 +606,7 @@ test('every element the sessions page scripts reach for exists in the real marku
   }
   // The scan found the page's own anchors: a regex that matched nothing would
   // otherwise pass every assertion above.
-  for (const id of ['sessions', 'list-status', 'desk-toggle', 'desk-panel', 'agent-levels', 'config-dialog']) {
+  for (const id of ['sessions', 'list-status', 'desk-toggle', 'desk-panel', 'agent-levels']) {
     assert.ok(reached.has(id), `the reconciliation really looked at #${id}`);
   }
 });

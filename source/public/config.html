@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Config · refAInery</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/assets/bootstrap.min.css">
+    <link rel="stylesheet" href="/assets/refainery.css">
+    <link rel="stylesheet" href="/assets/config.css">
+    <script src="/assets/session-ui.js" defer></script>
+    <script src="/assets/config-view.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to Content</a>
+    <header class="site-header">
+      <div class="navbar container-xl py-3">
+        <a class="navbar-brand d-flex align-items-center gap-3" href="/" aria-label="refAInery Home">
+          <span class="brand-mark" aria-hidden="true">r/</span><span class="wordmark">ref<span>AI</span>nery</span>
+        </a>
+        <a class="btn btn-outline-secondary" href="/sessions">← Sessions</a>
+      </div>
+    </header>
+    <!-- @relation(RF-SW-NOC-029, scope=range_start, role=Implementation) -->
+    <main id="main" class="config-page container-xl py-4">
+      <div class="config-heading">
+        <h1 class="display-6 fw-semibold mb-0">Config</h1>
+        <span class="config-tag">Read-only</span>
+      </div>
+      <p class="text-body-secondary mt-2">Inspect the active FLOOR configuration and what its Pi runtime makes available.</p>
+      <dl class="config-meta" hidden id="config-meta">
+        <div><dt>Default agent</dt><dd id="config-root"></dd></div>
+        <div><dt>Pi version</dt><dd id="config-pi"></dd></div>
+      </dl>
+      <nav class="config-index" aria-label="On this page">
+        <a href="#agents">Agents</a>
+        <a href="#tools">Tools</a>
+        <a href="#skills">Skills</a>
+      </nav>
+      <p id="config-status" class="text-body-secondary small my-3" role="status">Loading active config…</p>
+      <button id="config-retry" type="button" class="btn btn-sm btn-outline-secondary" hidden>Retry</button>
+      <section id="agents" class="config-section" aria-labelledby="agents-heading">
+        <h2 id="agents-heading">Agents</h2>
+        <p class="text-body-secondary small">Expand an agent to see its tools, delegation targets, and skills.</p>
+        <ul id="config-agents" class="config-list"></ul>
+      </section>
+      <section id="tools" class="config-section" aria-labelledby="tools-heading">
+        <h2 id="tools-heading">Tools</h2>
+        <div class="config-catalog">
+          <p id="config-catalog-status" class="text-body-secondary small mb-0"></p>
+          <button id="config-reprobe" type="button" class="btn btn-sm btn-outline-secondary" disabled>Re-probe catalog</button>
+        </div>
+        <p id="config-probe-feedback" class="text-body-secondary small mb-0" role="status"></p>
+        <p class="text-body-secondary small">Expand a tool for its description and parameters. Grants show which agents can call it.</p>
+        <ul id="config-tools" class="config-list"></ul>
+      </section>
+      <section id="skills" class="config-section" aria-labelledby="skills-heading">
+        <h2 id="skills-heading">Skills</h2>
+        <p id="config-skills-note" class="text-body-secondary small"></p>
+        <ul id="config-skills" class="config-list"></ul>
+      </section>
+      <noscript><p>Enable JavaScript to load the active configuration.</p></noscript>
+    </main>
+    <!-- @relation(RF-SW-NOC-029, scope=range_end) -->
+  </body>
+</html>

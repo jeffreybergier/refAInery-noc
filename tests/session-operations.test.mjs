@@ -58,6 +58,28 @@ async function webFixture(t, { connected = true } = {}) {
     revoke: () => { tokens = []; }, setConnected: value => { reachable = value; }, setReply };
 }
 
+// @relation(RF-SWT-NOC-035, scope=line, role=Test)
+test('Config is a linkable browser page behind the same authentication boundary', async t => {
+  const { ask, read, calls } = await webFixture(t, { connected: false });
+  const sessions = await read('/sessions');
+  assert.match(sessions.text, /<a[^>]*href="\/config"[^>]*>Config<\/a>/);
+  assert.doesNotMatch(sessions.text, /config-dialog|config-view\.js/);
+  const page = await read('/config');
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-type'), /^text\/html/);
+  assert.match(page.text, /<a[^>]*href="\/sessions"/);
+  for (const section of ['agents', 'tools', 'skills']) {
+    assert.ok(page.text.includes(`href="#${section}"`));
+    assert.ok(page.text.includes(`id="${section}"`));
+  }
+  assert.equal((await ask('/config', { method: 'HEAD', headers: bearer(pat) })).status, 200);
+  const anonymous = await ask('/config');
+  assert.equal(anonymous.status, 401);
+  assert.match(anonymous.text, /Sign in to NOC/);
+  assert.equal((await read('/config', { Origin: 'http://elsewhere.test' })).status, 403);
+  assert.deepEqual(calls, [], 'the page shell does not call FLOOR');
+});
+
 // @relation(RF-SWT-NOC-005, RF-SYST-036, scope=line, role=Test)
 test('the follow-up prompt route guards the POST and reports the relayed outcome', async t => {
   const unknown = 'Follow-up outcome unknown. Check the transcript before sending again.';
