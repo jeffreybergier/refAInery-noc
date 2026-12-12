@@ -99,7 +99,7 @@ function controls() {
   for (const field of [root, form.elements.priority, timeBoundField, form.elements.goal]) if (field) field.disabled = !!pending;
   // @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=line, role=Implementation)
   for (const select of levelSelects.values()) select.disabled = !!pending;
-  button.textContent = pending ? labels[pending.type][0] : 'Submit goal';
+  button.textContent = pending ? labels[pending.type][0] : 'Start';
   button.formNoValidate = !!pending;
   button.disabled = sending || (!pending && !ready);
   // @relation(RF-SW-NOC-024, scope=range_start, role=Implementation)

@@ -74,7 +74,7 @@
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h7M3 7h5M3 11h3m6-7v9m-2-2 2 2 2-2"/></svg>
           </button>
           <div id="sort-panel" class="page-toolbar-panel session-sort" role="group" aria-label="Sort sessions" hidden>
-            <label for="session-sort">Sort</label>
+            <label for="session-sort" class="visually-hidden">Sort</label>
             <select id="session-sort" class="form-select form-select-sm">
               <option id="sort-submitted" value="submitted">Submitted (newest)</option>
               <option value="updated">Last updated (newest)</option>
@@ -90,11 +90,11 @@
           <div id="desk-panel" class="page-toolbar-panel" role="group" aria-label="Goal intake" hidden>
             <div class="page-toolbar-fields">
               <div class="page-toolbar-field">
-                <label for="root">Root</label>
+                <label for="root" id="desk-root-label">Root</label>
                 <select id="root" name="root" class="form-select form-select-sm" required><option value="">Waiting for FLOOR…</option></select>
               </div>
               <div class="page-toolbar-field">
-                <label for="priority">Priority</label>
+                <label for="priority" id="desk-priority-label">Priority</label>
                 <select id="priority" name="priority" class="form-select form-select-sm">
                   <option value="user-initiated">Normal</option>
                   <option value="user-interactive">Interactive</option>
@@ -103,7 +103,7 @@
               </div>
               <!-- @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation) -->
               <div class="page-toolbar-field">
-                <label for="time-bound">Time bound</label>
+                <label for="time-bound" id="desk-time-bound-label">Time bound</label>
                 <select id="time-bound" name="timeBound" class="form-select form-select-sm" title="Wall-clock budget of prompted work. Queue and seat waits never count. FLOOR warns at 30 minutes remaining, starts Wrap up at expiry, and cancels unfinished jobs after 15 more wall-clock minutes.">
                   <option value="2h">2 hours</option>
                   <option value="4h">4 hours</option>
@@ -126,7 +126,7 @@
               <div id="steering-state" class="page-toolbar-note"></div>
             </div>
           </div>
-          <button class="btn btn-submit" type="submit" disabled>Submit goal</button>
+          <button class="btn btn-submit" type="submit" disabled>Start</button>
         </form>
       </div>
       <div class="page-toolbar-feedback">

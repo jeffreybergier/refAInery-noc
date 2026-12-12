@@ -142,6 +142,12 @@ function sessionsHarness(options = {}) {
   // The stub mirrors the markup's defaults: the first option of each select.
   intake.elements.priority.value = 'user-initiated';
   intake.elements.timeBound.value = '8h';
+  for (const [id, select, optionText] of [['priority', intake.elements.priority, 'Normal'], ['time-bound', intake.elements.timeBound, '8 hours']]) {
+    const option = makeNode('option');
+    option.textContent = optionText;
+    select.append(option);
+    nodesById.set(id, select);
+  }
   nodesById.set('intake', intake);
   nodesById.set('agent-levels', makeNode('div'));
   // The stub DOM carries no static HTML; seed the popover's markup defaults so
@@ -309,6 +315,7 @@ test('the ?tab=desk query opens the intake popover instead of a retired view', a
   assert.equal(harness.page.getScope(), 'managed', 'the popover is not a scope of its own');
   // The FLOOR availability status stays visible outside either popover.
   assert.equal(harness.nodesById.get('desk-health').textContent, 'FLOOR is ready.');
+  assert.equal(harness.submit.textContent, 'Start');
   // The retired view leaves no trace in the script's storage either.
   assert.equal(harness.localStorage.has('refainery-session-view'), false, 'the old desk view key is never written');
 
@@ -357,7 +364,11 @@ test('the toolbar switches between inline controls and independent compact panel
   const get = id => harness.nodesById.get(id);
   const searchPanel = get('search-panel'), sortPanel = get('sort-panel');
   const intakeOptions = get('desk-panel'), advanced = get('advanced-panel');
+  const labels = ['root', 'priority', 'time-bound'].map(id => get(`desk-${id}-label`));
+  assert.ok(labels.every(label => label.classList.classes.has('visually-hidden')));
   assert.equal(searchPanel.hidden, true);
+  assert.equal(get('priority').options[0].attributes.label, 'Priority: Normal');
+  assert.equal(get('time-bound').options[0].attributes.label, 'Limit: 8 hours');
   assert.equal(sortPanel.hidden, false);
   assert.equal(get('sort-toggle').hidden, true);
   assert.equal(intakeOptions.hidden, false);
@@ -380,6 +391,9 @@ test('the toolbar switches between inline controls and independent compact panel
   harness.intake.elements.goal.value = 'unsent goal';
   harness.intake.elements.priority.value = 'background';
   harness.wideToolbar.resize(false);
+  assert.ok(labels.every(label => !label.classList.classes.has('visually-hidden')));
+  assert.equal(get('priority').options[0].attributes.label, undefined);
+  assert.equal(get('time-bound').options[0].attributes.label, undefined);
   assert.equal(searchPanel.hidden, false, 'resizing preserves the open search');
   assert.equal(intakeOptions.hidden, true);
   assert.equal(sortPanel.hidden, true);

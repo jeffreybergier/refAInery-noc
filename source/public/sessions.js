@@ -30,11 +30,23 @@ const popovers = {
   advanced: { toggle: advancedToggle, panel: advancedPanel },
 };
 const wideToolbar = sessionToolbarWide();
+const intakeLabels = ['root', 'priority', 'time-bound'].map(id => byId(`desk-${id}-label`));
+const inlineOptionPrefixes = [[byId('priority'), 'Priority'], [byId('time-bound'), 'Limit']];
 let toolbarPopup = null;
 
 function showToolbar() {
   const wide = wideToolbar.matches;
-  toolbar.dataset.layout = wide ? 'wide' : 'compact';
+  const layout = wide ? 'wide' : 'compact';
+  if (toolbar.dataset.layout !== layout) {
+    toolbar.dataset.layout = layout;
+    for (const label of intakeLabels) label.classList.toggle('visually-hidden', wide);
+    for (const [select, prefix] of inlineOptionPrefixes) {
+      for (const option of select.options) {
+        if (wide) option.setAttribute('label', `${prefix}: ${option.textContent}`);
+        else option.removeAttribute('label');
+      }
+    }
+  }
   sortToggle.hidden = deskToggle.hidden = wide;
   advancedToggle.hidden = !wide;
   searchPanel.hidden = toolbarPopup !== 'search';
