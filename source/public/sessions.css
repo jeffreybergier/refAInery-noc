@@ -58,8 +58,24 @@
 }
 .page-toolbar-toggle:hover, .page-toolbar-toggle[aria-expanded="true"], .page-toolbar-toggle[data-active="true"] { border-color: var(--furnace); color: var(--furnace); }
 .page-toolbar-icon { width: 2.1rem; height: 2.1rem; padding: 0; }
-#desk-toolbar :is(.page-toolbar-toggle, .form-select, .btn-submit, #session-search) { min-block-size: 2.125rem; }
-#desk-toolbar .page-toolbar-icon { inline-size: 2.125rem; }
+#desk-toolbar { --desk-control-size: 2.125rem; }
+#desk-toolbar :is(.page-toolbar-toggle, .form-select, .btn-submit, #session-search) { min-block-size: var(--desk-control-size); }
+#desk-toolbar .page-toolbar-icon { inline-size: var(--desk-control-size); }
+#desk-toolbar :is(.page-toolbar-row, .page-toolbar-input) { align-items: flex-end; }
+#desk-toolbar #goal {
+  min-block-size: var(--desk-control-size);
+  block-size: var(--desk-control-size);
+  overflow-y: hidden;
+  transition: block-size 180ms ease-out;
+}
+#desk-toolbar #goal:focus {
+  block-size: clamp(var(--desk-control-size), 42vh, 14rem);
+  block-size: clamp(var(--desk-control-size), 42dvh, 14rem);
+  overflow-y: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  #desk-toolbar #goal { transition: none; }
+}
 .page-toolbar-icon svg { display: block; margin: auto; }
 .page-toolbar-toggle:focus-visible, .session-scopes button:focus-visible { outline: 2px solid var(--furnace); outline-offset: 2px; }
 .page-toolbar-panel {

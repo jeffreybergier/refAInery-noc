@@ -485,7 +485,8 @@ test('the toolbar markup is the single home of the relocated intake', () => {
     assert.equal(occurrences(pattern), 0, `${pattern} is gone from the page`);
   }
   // The composer limits and the collapsed popover state are markup facts.
-  assert.match(html, /id="goal"[^>]*maxlength="65536"/);
+  assert.match(html, /<textarea id="goal"[^>]*rows="1"[^>]*maxlength="65536"/,
+    'the goal editor starts as one row without changing its length limit');
   assert.match(html, /id="desk-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="desk-panel"/);
   assert.match(html, /id="desk-panel"[^>]*aria-label="Goal intake"[^>]*hidden/);
   assert.match(html, /id="search-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="search-panel"/);
