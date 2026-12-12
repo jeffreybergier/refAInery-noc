@@ -112,7 +112,14 @@
 .detail-toolbar .page-toolbar-panel { inset-inline-end: max(var(--toolbar-inset), calc((100% - 80rem) / 2)); }
 /* @relation(RF-SW-NOC-022, scope=range_end) */
 .detail-run { display: flex; align-items: center; min-width: 0; max-width: 15rem; }
-.detail-run-status { display: inline-flex; min-width: 0; }
+.detail-run-status { position: relative; display: inline-flex; min-width: 0; }
+.detail-status-tooltip {
+  position: absolute; inset-block-end: 100%; inset-inline-start: 0; z-index: 2;
+  width: max-content; max-width: min(23rem, calc(100vw - 2rem)); max-height: 45vh; overflow: auto;
+  overflow-wrap: anywhere; padding: .5rem .7rem; border-radius: .45rem;
+  color: var(--bs-body-color); background: var(--bs-body-bg); border: 1px solid var(--bs-border-color);
+  box-shadow: 0 .25rem 1rem #0005; font-size: .8rem; line-height: 1.35;
+}
 .detail-status-chip {
   --chip-ink: var(--bs-secondary-color); --chip-paper: var(--bs-tertiary-bg); --chip-line: var(--bs-border-color);
   display: inline-flex; align-items: center; gap: .42rem; min-width: 0; max-width: 100%;
@@ -120,6 +127,8 @@
   background: var(--chip-paper); border: 1px solid var(--chip-line); border-radius: 2rem;
   color: var(--chip-ink); font-size: .78rem; font-weight: 600; line-height: 1.25;
 }
+button.detail-status-chip { cursor: pointer; }
+.detail-status-chip:focus-visible { outline: 2px solid var(--furnace); outline-offset: 2px; }
 .detail-status-dot { flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; }
 .detail-status-label { min-width: 0; overflow-wrap: anywhere; }
 /* Outcome colours follow the session list's run-status vocabulary. */

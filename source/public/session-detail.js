@@ -151,36 +151,90 @@ renderFollowup();
 // @relation(RF-SW-NOC-025, scope=range_end)
 
 // @relation(RF-SW-NOC-020, scope=range_start, role=Implementation)
-// The bottom toolbar owns the page's single run status; the header metadata no
-// longer repeats it. Colour follows the outcome class — live, success, failure,
-// cancelled — reusing the shared status vocabulary from session-ui.js, including
-// the Cancelling case the header used to render for a cancelRequested run.
+// The chip describes the managed run, or the reply for a regular Pi session.
 const runStatusNode = byId('session-run-status');
-let runStatusRendered = '';
-function renderRunStatus(summary, job) {
-  const source = job ?? (summary?.managed ? { status: summary.managed.status, cancelRequested: false } : null);
-  let outcome, label;
-  if (!source) {
-    outcome = 'muted';
-    label = 'No run';
-  } else {
-    const cancelling = source.cancelRequested && ['starting', 'running'].includes(source.status);
-    label = cancelling ? 'Cancelling' : statusLabel(source.status);
-    outcome = cancelling || source.status === 'cancelled' ? 'cancelled'
-      : isBadStatus(source.status) ? 'failure'
-      : isDoneStatus(source.status) ? 'success'
-      : 'live';
+const managedStatusDescriptions = new Map([
+  ['staged', 'The parent created this subagent but has not finished handing off its assignment.'],
+  ['queued', 'The work is eligible to start and is waiting for the scheduler.'],
+  ['starting', 'The coordinator picked up the job and is preparing it to run.'],
+  ['running', 'The managed run is in progress.'],
+  ['waiting', 'The agent is waiting for a subagent to report back. Other agents may still be working.'],
+  ['completed', 'The managed run finished successfully.'],
+  ['failed', 'The managed run ended with a recorded failure.'],
+  ['blocked', 'The agent could not finish because something it needed was missing or unresolved.'],
+  ['cancelling', 'Cancellation was requested, but the run has not finished stopping.'],
+  ['cancelled', 'The coordinator recorded the cancellation. The run is no longer executing.'],
+  ['interrupted', 'Execution stopped without completing or being cancelled. Partial work may remain.'],
+  ['timed_out', 'The agent ran out of time before saving a report. Partial work may remain.'],
+  ['skipped', 'The subagent did not start.'],
+]);
+let runStatusRendered, dismissStatusTooltip;
+function runStatusViewForDetail(summary, job, reply, notice) {
+  if (!summary) return;
+  if (!job && !summary.managed) {
+    if (reply === 'running') return ['Running', 'live', 'A Pi reply is in progress.', true];
+    if (notice || reply === 'failed') {
+      const description = notice?.title === 'Response limit reached'
+        ? ['The reply reached its length limit. A partial answer may be available.', notice.reason].filter(Boolean).join(' ')
+        : notice ? [notice.title, notice.reason].filter(Boolean).join(' — ')
+          : 'The Pi reply did not finish successfully.';
+      return ['Failed', 'failure', description];
+    }
+    return ['Idle', 'muted', 'No Pi reply is in progress and there is no more specific reply outcome to show.'];
   }
-  const pulsing = outcome === 'live' && isActiveStatus(source?.status ?? '');
-  const signature = `${outcome}|${label}|${pulsing}`;
+  const status = job?.status ?? summary.managed?.status;
+  const cancelling = job?.cancelRequested && ['starting', 'running'].includes(status);
+  const state = cancelling ? 'cancelling' : status === 'ready' ? 'queued' : status === 'complete' ? 'completed' : status;
+  const label = state === 'waiting' ? 'Waiting' : state === 'cancelling' ? 'Cancelling' : state === 'timed_out' ? 'Timed out'
+    : state === 'skipped' ? 'Skipped' : state ? statusLabel(state) : 'Unknown';
+  const tone = cancelling || state === 'cancelled' ? 'cancelled'
+    : isBadStatus(state) || state === 'timed_out' ? 'failure'
+    : isDoneStatus(state) ? 'success' : state && state !== 'skipped' ? 'live' : 'muted';
+  const description = managedStatusDescriptions.get(state) ?? 'No further run status information is available.';
+  return [label, tone, [description, notice && notice.status === state && notice.reason].filter(Boolean).join(' '),
+    tone === 'live' && isActiveStatus(state)];
+}
+
+function renderRunStatus(summary, job, reply, notice) {
+  const view = runStatusViewForDetail(summary, job, reply, notice);
+  const signature = JSON.stringify(view);
   if (signature === runStatusRendered) return;
   runStatusRendered = signature;
-  const chip = element('span', null, `detail-status-chip is-${outcome}${pulsing ? ' is-pulsing' : ''}`);
+  const keepFocus = runStatusNode.contains(document.activeElement);
+  dismissStatusTooltip = undefined;
+  if (!view) {
+    runStatusNode.onpointerenter = runStatusNode.onpointerleave = null;
+    runStatusNode.replaceChildren();
+    return;
+  }
+  const [label, tone, description, pulsing] = view;
+  const chip = element('button', null, `detail-status-chip is-${tone}${pulsing ? ' is-pulsing' : ''}`);
+  chip.type = 'button';
   const dot = element('span', null, 'detail-status-dot');
   dot.setAttribute('aria-hidden', 'true');
   chip.append(dot, element('span', label, 'detail-status-label'));
-  runStatusNode.replaceChildren(chip);
+  const tooltip = element('span', description, 'detail-status-tooltip');
+  tooltip.id = 'session-status-tooltip';
+  tooltip.setAttribute('role', 'tooltip');
+  tooltip.hidden = true;
+  chip.setAttribute('aria-describedby', tooltip.id);
+  let pinned = false;
+  const close = dismissStatusTooltip = () => { pinned = false; tooltip.hidden = true; };
+  runStatusNode.onpointerenter = event => { if (event.pointerType === 'mouse') tooltip.hidden = false; };
+  runStatusNode.onpointerleave = event => { if (event.pointerType === 'mouse' && !pinned && document.activeElement !== chip) close(); };
+  chip.addEventListener('focus', () => { tooltip.hidden = false; });
+  chip.addEventListener('blur', close);
+  chip.addEventListener('click', () => { if (pinned) close(); else { pinned = true; tooltip.hidden = false; } });
+  runStatusNode.replaceChildren(chip, tooltip);
+  if (keepFocus) chip.focus({ preventScroll: true });
 }
+
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape') dismissStatusTooltip?.();
+});
+document.addEventListener('pointerdown', event => {
+  if (!runStatusNode.contains(event.target)) dismissStatusTooltip?.();
+});
 // @relation(RF-SW-NOC-020, scope=range_end)
 
 // @relation(RF-SW-FLOOR-053, scope=range_start, role=Implementation)
@@ -954,7 +1008,7 @@ function renderHeader({ summary, tips, latest, job, followup: nextFollowup, canR
   // @relation(RF-SW-FLOOR-179, scope=line, role=Implementation)
   showSteer(summary.managed, job);
   // @relation(RF-SW-NOC-020, scope=line, role=Implementation)
-  renderRunStatus(summary, job);
+  renderRunStatus(summary, job, nextFollowup, outcome);
   title.textContent = summary.title;
   document.title = `${summary.title} · refAInery`;
   const metadata = element('div', null, 'transcript-meta');

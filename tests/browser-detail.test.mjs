@@ -595,7 +595,7 @@ test('the timeline offers a managed reply and resends the exact message after an
 // ---- The persistent bottom toolbar ----
 
 /** A detail page for one summary/job/followup shape, with every read scripted. */
-function detailHarness(summary, job, followup = null, storage) {
+function detailHarness(summary, job, followup = null, storage, outcome) {
   const reads = [];
   const harness = loadPage({
     storage,
@@ -603,7 +603,7 @@ function detailHarness(summary, job, followup = null, storage) {
       const target = new URL(url, 'http://noc.test');
       if (target.pathname === `/api/pi-sessions/${key}`) {
         reads.push(target);
-        return { ok: true, json: async () => childPage([entry(1)], { summary, job, followup }) };
+        return { ok: true, json: async () => childPage([entry(1)], { summary, job, followup, outcome }) };
       }
       throw new Error(`unexpected read of ${target.pathname}`);
     },
@@ -630,7 +630,11 @@ test('the toolbar run status names the run outcome, colour-coded, and pulses onl
     [managedRun('cancelled'), { status: 'cancelled', cancelRequested: false }, 'is-cancelled', 'Cancelled'],
     [managedRun('running'), { status: 'running', cancelRequested: true }, 'is-cancelled', 'Cancelling'],
     [managedRun('starting'), { status: 'starting', cancelRequested: true }, 'is-cancelled', 'Cancelling'],
-    [{ title: 'Ordinary chat', cwd: '/tmp' }, null, 'is-muted', 'No run'],
+    [managedRun('staged'), null, 'is-live', 'Staged'],
+    [managedRun('ready'), null, 'is-live', 'Queued'],
+    [managedRun('waiting'), null, 'is-live', 'Waiting'],
+    [managedRun('interrupted'), null, 'is-failure', 'Interrupted'],
+    [{ title: 'Ordinary chat', cwd: '/tmp' }, null, 'is-muted', 'Idle'],
   ];
   for (const [summary, job, outcome, label] of cases) {
     const harness = detailHarness(summary, job);
@@ -643,10 +647,61 @@ test('the toolbar run status names the run outcome, colour-coded, and pulses onl
     assert.equal(chipText(chip), label, `the ${JSON.stringify(job)} run is labelled ${label}`);
     const dot = chip.children.find(child => child.className === 'detail-status-dot');
     assert.ok(dot && dot.attributes['aria-hidden'] === 'true', 'the status dot is decorative');
-    const active = job != null && ['running', 'starting', 'waiting'].includes(job.status) && !job.cancelRequested;
+    const explanation = chip.parent.children[1];
+    assert.ok(explanation.textContent);
+    assert.equal(chip.attributes['aria-describedby'], explanation.id);
+    if (label === 'Waiting') assert.match(explanation.textContent, /subagent/i);
+    const active = ['running', 'starting', 'waiting'].includes(job?.status ?? summary.managed?.status) && !job?.cancelRequested;
     assert.equal(classes.includes('is-pulsing'), active,
       `only an active, non-cancelling run pulses (${JSON.stringify(job)})`);
   }
+});
+
+test('Pi replies show one Failed status with the saved reason, and live replies take priority', async () => {
+  const summary = { title: 'Ordinary chat', cwd: '/tmp' };
+  for (const [followup, outcome, expected, description] of [
+    ['idle', { title: 'Response aborted', reason: 'Operation aborted' }, 'Failed', /Response aborted.*Operation aborted/],
+    ['idle', { title: 'Response limit reached' }, 'Failed', /length limit/],
+    ['failed', { title: 'Response failed', reason: 'Provider unavailable' }, 'Failed', /Provider unavailable/],
+    ['failed', undefined, 'Failed', /did not finish/],
+    ['running', { title: 'Response aborted' }, 'Running', /in progress/],
+  ]) {
+    const harness = detailHarness(summary, null, followup, undefined, outcome);
+    await flush();
+    const chip = runChip(harness);
+    assert.equal(chipText(chip), expected);
+    assert.match(chip.parent.children[1].textContent, description);
+    assert.equal(chipClasses(chip).includes('is-pulsing'), expected === 'Running');
+    if (expected === 'Failed') {
+      harness.page.renderRunStatus(summary, null, 'idle', { title: 'Response failed', reason: 'A newer failure' });
+      assert.match(runChip(harness).parent.children[1].textContent, /A newer failure/);
+    }
+  }
+});
+
+test('the status explanation opens on hover, keyboard focus and tap', async () => {
+  const harness = detailHarness({ title: 'Ordinary chat' }, null, 'idle');
+  await flush();
+  const chip = runChip(harness);
+  const tooltip = chip.parent.children[1];
+  assert.equal(chip.tagName, 'button');
+  assert.equal(tooltip.hidden, true);
+  chip.parent.onpointerenter({ pointerType: 'mouse' });
+  assert.equal(tooltip.hidden, false);
+  chip.parent.onpointerleave({ pointerType: 'mouse' });
+  assert.equal(tooltip.hidden, true);
+  chip.dispatch('focus');
+  assert.equal(tooltip.hidden, false);
+  harness.document.dispatch('keydown', { key: 'Escape' });
+  assert.equal(tooltip.hidden, true);
+  chip.dispatch('blur');
+  chip.dispatch('click');
+  assert.equal(tooltip.hidden, false);
+  chip.dispatch('click');
+  assert.equal(tooltip.hidden, true);
+  chip.dispatch('click');
+  harness.document.dispatch('pointerdown', { target: harness.nodesById.get('session-header') });
+  assert.equal(tooltip.hidden, true);
 });
 
 test('the toolbar run status tracks the live run and stays quiet while unchanged', async () => {
