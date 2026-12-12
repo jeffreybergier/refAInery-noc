@@ -139,15 +139,15 @@ function sessionsHarness(options = {}) {
   intake.querySelector = selector => selector === 'button[type="submit"]' ? submit : null;
   intake.elements = { goal: makeNode('textarea'), root: makeNode('select'),
     priority: makeNode('select'), timeBound: makeNode('select') };
-  // The stub mirrors the markup's defaults: the first option of each select.
+  // The stub mirrors the markup's defaults.
   intake.elements.priority.value = 'user-initiated';
-  intake.elements.timeBound.value = '8h';
-  for (const [id, select, optionText] of [['priority', intake.elements.priority, 'Normal'], ['time-bound', intake.elements.timeBound, '8 hours']]) {
-    const option = makeNode('option');
-    option.textContent = optionText;
-    select.append(option);
-    nodesById.set(id, select);
-  }
+  intake.elements.timeBound.value = 'unbound';
+  nodesById.set('root', intake.elements.root);
+  const normal = makeNode('option');
+  normal.textContent = 'Normal';
+  normal.value = 'user-initiated';
+  intake.elements.priority.append(normal);
+  nodesById.set('priority', intake.elements.priority);
   nodesById.set('intake', intake);
   nodesById.set('agent-levels', makeNode('div'));
   // The stub DOM carries no static HTML; seed the popover's markup defaults so
@@ -364,11 +364,12 @@ test('the toolbar switches between inline controls and independent compact panel
   const get = id => harness.nodesById.get(id);
   const searchPanel = get('search-panel'), sortPanel = get('sort-panel');
   const intakeOptions = get('desk-panel'), advanced = get('advanced-panel');
-  const labels = ['root', 'priority', 'time-bound'].map(id => get(`desk-${id}-label`));
+  const labels = ['root', 'priority'].map(id => get(`desk-${id}-label`));
   assert.ok(labels.every(label => label.classList.classes.has('visually-hidden')));
   assert.equal(searchPanel.hidden, true);
-  assert.equal(get('priority').options[0].attributes.label, 'Priority: Normal');
-  assert.equal(get('time-bound').options[0].attributes.label, 'Limit: 8 hours');
+  assert.equal(get('priority').options[0].label, 'Priority: Normal');
+  assert.equal(get('root').options[0].label, 'Agent: agent-001');
+  assert.equal(get('root').value, 'agent-001');
   assert.equal(sortPanel.hidden, false);
   assert.equal(get('sort-toggle').hidden, true);
   assert.equal(intakeOptions.hidden, false);
@@ -390,10 +391,11 @@ test('the toolbar switches between inline controls and independent compact panel
   get('session-sort').dispatch('change');
   harness.intake.elements.goal.value = 'unsent goal';
   harness.intake.elements.priority.value = 'background';
+  harness.intake.elements.timeBound.value = '2h';
   harness.wideToolbar.resize(false);
   assert.ok(labels.every(label => !label.classList.classes.has('visually-hidden')));
-  assert.equal(get('priority').options[0].attributes.label, undefined);
-  assert.equal(get('time-bound').options[0].attributes.label, undefined);
+  assert.equal(get('priority').options[0].label, 'Normal');
+  assert.equal(get('root').options[0].label, 'agent-001');
   assert.equal(searchPanel.hidden, false, 'resizing preserves the open search');
   assert.equal(intakeOptions.hidden, true);
   assert.equal(sortPanel.hidden, true);
@@ -420,6 +422,7 @@ test('the toolbar switches between inline controls and independent compact panel
   assert.equal(get('session-sort').value, 'updated');
   assert.equal(harness.intake.elements.goal.value, 'unsent goal');
   assert.equal(harness.intake.elements.priority.value, 'background');
+  assert.equal(harness.intake.elements.timeBound.value, '2h');
 });
 
 test('search focuses its field, keeps a closed query active, and clears it from the list summary', async () => {
@@ -628,6 +631,10 @@ test('the intake controls desk.js resolves through the form are form-associated 
       `#${id} is either nested in #intake or names it as its form owner`);
   }
   // And the composer keeps the semantics the form is for.
+  const bound = markup.elements.find(node => node.attributes.id === 'time-bound');
+  assert.ok(bound.ancestors.some(node => node.attributes.id === 'advanced-panel'), 'Time limit is under Advanced');
+  const defaultBound = markup.elements.find(node => node.name === 'option' && node.ancestors.includes(bound) && 'selected' in node.attributes);
+  assert.equal(defaultBound?.attributes.value, 'unbound');
   const goal = markup.elements.find(node => node.attributes.id === 'goal');
   assert.equal(formOwnerOf(goal), 'intake', 'the goal textarea is the form\u2019s own control');
   assert.equal(goal.attributes.required, '', 'the goal stays required');
@@ -704,7 +711,7 @@ test('the composer submits the same override map and keeps the preselected time 
   assert.equal(body.goal, 'Ship the toolbar');
   assert.equal(body.root, 'agent-001');
   assert.equal(body.priority, 'user-initiated', "the select's first option is the default");
-  assert.equal(body.timeBound, '8h', 'the preselected time bound rides the submit');
+  assert.equal(body.timeBound, 'unbound', 'the default is sent explicitly, not omitted');
   assert.equal(body.thinkingLevels, undefined, 'no agent offers levels without a catalog');
   assert.match(text(harness.nodesById.get('receipt')), /accepted: request-1/);
 
@@ -725,6 +732,7 @@ test('the intake disables while a command outcome is unknown and saves the retry
   await flush();
   assert.equal(harness.rowButtons('cancel').length, 1, 'the active run renders its actions');
   harness.intake.elements.goal.value = 'Unconfirmed goal';
+  harness.intake.elements.timeBound.value = '4h';
   harness.intake.dispatch('submit', { preventDefault() {} });
   await flush();
   assert.match(text(harness.nodesById.get('receipt')), /outcome unknown/i);
@@ -737,7 +745,7 @@ test('the intake disables while a command outcome is unknown and saves the retry
   assert.equal(harness.submit.textContent, 'Retry same goal');
   const saved = JSON.parse(harness.sessionStorage.get('refainery.noc.pending.v2'));
   assert.equal(saved.body.goal, 'Unconfirmed goal');
-  assert.equal(saved.body.timeBound, '8h');
+  assert.equal(saved.body.timeBound, '4h');
   assert.equal(harness.rowButtons('cancel')[0].disabled, true, 'the run rows lock with the desk');
   assert.equal(harness.rowButtons('wrap-up')[0].disabled, true);
 });

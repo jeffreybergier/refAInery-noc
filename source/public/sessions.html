@@ -90,7 +90,7 @@
           <div id="desk-panel" class="page-toolbar-panel" role="group" aria-label="Goal intake" hidden>
             <div class="page-toolbar-fields">
               <div class="page-toolbar-field">
-                <label for="root" id="desk-root-label">Root</label>
+                <label for="root" id="desk-root-label">Agent</label>
                 <select id="root" name="root" class="form-select form-select-sm" required><option value="">Waiting for FLOOR…</option></select>
               </div>
               <div class="page-toolbar-field">
@@ -101,20 +101,20 @@
                   <option value="background">Background</option>
                 </select>
               </div>
-              <!-- @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation) -->
-              <div class="page-toolbar-field">
-                <label for="time-bound" id="desk-time-bound-label">Time bound</label>
-                <select id="time-bound" name="timeBound" class="form-select form-select-sm" title="Wall-clock budget of prompted work. Queue and seat waits never count. FLOOR warns at 30 minutes remaining, starts Wrap up at expiry, and cancels unfinished jobs after 15 more wall-clock minutes.">
-                  <option value="2h">2 hours</option>
-                  <option value="4h">4 hours</option>
-                  <option value="8h" selected>8 hours</option>
-                  <option value="unbound">Unbound</option>
-                </select>
-              </div>
-              <!-- @relation(RF-SW-FLOOR-177, scope=range_end) -->
             </div>
             <button id="advanced-toggle" class="page-toolbar-toggle" type="button" aria-expanded="false" aria-controls="advanced-panel" hidden>Advanced</button>
             <div id="advanced-panel" class="page-toolbar-panel" role="group" aria-label="Advanced intake" hidden>
+              <!-- @relation(RF-SW-FLOOR-177, scope=range_start, role=Implementation) -->
+              <div class="page-toolbar-field desk-time-limit">
+                <label for="time-bound">Time limit</label>
+                <select id="time-bound" name="timeBound" class="form-select form-select-sm" title="Wall-clock budget of prompted work. Queue and seat waits never count. FLOOR warns at 30 minutes remaining, starts Wrap up at expiry, and cancels unfinished jobs after 15 more wall-clock minutes.">
+                  <option value="unbound" selected>Unbounded</option>
+                  <option value="2h">2 hours</option>
+                  <option value="4h">4 hours</option>
+                  <option value="8h">8 hours</option>
+                </select>
+              </div>
+              <!-- @relation(RF-SW-FLOOR-177, scope=range_end) -->
               <!-- @relation(RF-SW-NOC-016, RF-SW-FLOOR-182, scope=range_start, role=Implementation) -->
               <div id="agent-levels" class="desk-agents" hidden>
                 <div class="desk-agents-heading">Thinking levels <span>per agent kind, from the root’s spawn tree</span></div>

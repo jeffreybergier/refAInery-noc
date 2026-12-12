@@ -97,10 +97,11 @@
 .page-toolbar[data-layout="wide"] :is(#sort-panel, #desk-panel) {
   position: static; width: auto; max-height: none; padding: 0; overflow: visible; border: 0; background: none; box-shadow: none;
 }
-.page-toolbar[data-layout="wide"] #desk-panel { display: flex; align-items: center; gap: .45rem; flex: 0 1 32rem; min-width: 0; }
+.page-toolbar[data-layout="wide"] #desk-panel { display: flex; align-items: center; gap: .45rem; flex: 0 1 26rem; min-width: 0; }
 .page-toolbar[data-layout="wide"] .page-toolbar-fields { flex: 1; flex-wrap: nowrap; }
+#desk-toolbar[data-layout="wide"] .page-toolbar-field:has(> #root) { flex-basis: 9rem; }
 #desk-toolbar[data-layout="wide"] .page-toolbar-field:has(> #priority) { flex-basis: 10rem; }
-#desk-toolbar[data-layout="wide"] .page-toolbar-field:has(> #time-bound) { flex-basis: 8rem; }
+.desk-time-limit { max-inline-size: 12rem; margin-block-end: .6rem; }
 @media (max-width: 575.98px) {
   .desk-agents .desk-agent-row select { width: 7.5rem; }
   .page-toolbar-row, .page-toolbar-browse, .page-toolbar-input { gap: .3rem; }

@@ -30,9 +30,17 @@ const popovers = {
   advanced: { toggle: advancedToggle, panel: advancedPanel },
 };
 const wideToolbar = sessionToolbarWide();
-const intakeLabels = ['root', 'priority', 'time-bound'].map(id => byId(`desk-${id}-label`));
-const inlineOptionPrefixes = [[byId('priority'), 'Priority'], [byId('time-bound'), 'Limit']];
+const intakeLabels = ['root', 'priority'].map(id => byId(`desk-${id}-label`));
+const rootSelect = byId('root'), prioritySelect = byId('priority');
 let toolbarPopup = null;
+
+function labelOptions(select, prefix, wide) {
+  for (const option of select.options) {
+    option.label = wide && option.value ? `${prefix}: ${option.textContent}` : option.textContent;
+  }
+}
+// Desk refresh rebuilds the live agent choices, then publishes the fetched rows.
+window.addEventListener('refainery-request-rows', () => labelOptions(rootSelect, 'Agent', wideToolbar.matches));
 
 function showToolbar() {
   const wide = wideToolbar.matches;
@@ -40,12 +48,8 @@ function showToolbar() {
   if (toolbar.dataset.layout !== layout) {
     toolbar.dataset.layout = layout;
     for (const label of intakeLabels) label.classList.toggle('visually-hidden', wide);
-    for (const [select, prefix] of inlineOptionPrefixes) {
-      for (const option of select.options) {
-        if (wide) option.setAttribute('label', `${prefix}: ${option.textContent}`);
-        else option.removeAttribute('label');
-      }
-    }
+    labelOptions(rootSelect, 'Agent', wide);
+    labelOptions(prioritySelect, 'Priority', wide);
   }
   sortToggle.hidden = deskToggle.hidden = wide;
   advancedToggle.hidden = !wide;
@@ -78,7 +82,7 @@ wideToolbar.addEventListener('change', () => {
   if (wideToolbar.matches) {
     setToolbarPopup(advancedPanel.contains(focused) ? 'advanced' : null);
     if (focused === sortToggle) sort.focus();
-    if (focused === deskToggle) byId('root').focus();
+    if (focused === deskToggle) rootSelect.focus();
   } else {
     setToolbarPopup(deskPanel.contains(focused) ? 'intake' : sortPanel.contains(focused) ? 'sort' : null);
     if (focused === advancedToggle) deskToggle.focus();
