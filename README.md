@@ -62,6 +62,14 @@ NOC links to FLOOR (`/floor`) and MESS (`/mess`) from `/`. Older `/sessions`
 bookmarks, including session details, still work. MESS requires a valid PAT
 on the protected listener. For live browsing, register the `mess` module's key under
 `moduleKeyFiles.mess` in the private routing config and start the MESS reader.
+Matrix history offers inline image, sticker, video and audio previews on request,
+file downloads, and per-message reply, reaction and thread details. Close and
+reopen an inspector to refresh its results. Synapse-bundled edits and removed
+messages display on fresh history pages; reconnect refresh does not rescan all
+older pages. Media is limited to 8 MiB per file and certain MIME types preview
+inline; other media can only be downloaded. Encrypted attachment bytes are not
+available. Sending remains plain text.
+
 No cross-module grants are required. If the reader is unavailable, the page
 reports that state without falling back to samples. Set
 `REFAINERY_NOC_MESS_PREVIEW=1` only to explicitly show labeled synthetic data

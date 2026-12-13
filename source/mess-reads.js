@@ -3,7 +3,10 @@ import { messPreviewData } from './mess-preview.js';
 const conversationPath = '/api/mess/conversations';
 export const sendPath = '/api/mess/send';
 export const statusPath = '/api/mess/send-status';
-export const messReadQueries = [[conversationPath, ['after']], ['/api/mess/history', ['id', 'from']], [statusPath, ['operationId']]];
+export const mediaPath = '/api/mess/media';
+const richReads = new Map([[mediaPath, 'mess.media'], ['/api/mess/event', 'mess.event'], ['/api/mess/relations', 'mess.relations']]);
+export const messReadQueries = [[conversationPath, ['after']], ['/api/mess/history', ['id', 'from']], [statusPath, ['operationId']],
+  [mediaPath, ['id', 'event', 'download']], ['/api/mess/event', ['id', 'event']], ['/api/mess/relations', ['id', 'event', 'kind', 'from']]];
 const matrixRoom = value => typeof value === 'string' && /^![^\s/]{1,500}$/u.test(value);
 const cursorOK = value => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\x00-\x1f\x7f]/u.test(value);
 const operationOK = value => typeof value === 'string' && /^[0-9]{13}-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(value);
@@ -26,6 +29,15 @@ export async function readMess(hub, preview, path, params) {
   }
   const list = path === conversationPath;
   const id = params.get('id'), after = params.get('after'), from = params.get('from');
+  const rich = richReads.get(path);
+  if (rich) {
+    if (preview) return { status: 404 };
+    const event = params.get('event'), kind = params.get('kind');
+    if (!matrixRoom(id) || !/^\$[^\s/\x00-\x1f\x7f]{1,499}$/u.test(event ?? '') || (from !== null && !cursorOK(from)) ||
+        (rich === 'mess.relations' && !['thread', 'reactions'].includes(kind)) ||
+        (params.has('download') && params.get('download') !== '1')) return { status: 400 };
+    return await hub.callModule?.('mess', rich, { id, event, ...(kind ? { kind } : {}), ...(from ? { from } : {}) }) ?? { status: 503 };
+  }
   if (preview) {
     const rows = messPreviewData.conversations;
     if (list) return { result: { preview: true, next: null, conversations: rows.map(({ id: key, title, service }) =>

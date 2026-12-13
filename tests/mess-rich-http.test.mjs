@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createPatStore } from '../source/pats.js';
+import { listenForWebListeners } from '../source/web.js';
+
+const pat = `rfn_${'9'.repeat(64)}`;
+const headers = { Authorization: `Bearer ${pat}` };
+const query = new URLSearchParams({ id: '!room:matrix.test', event: '$one' });
+
+// @relation(RF-SWT-MESS-014, RF-SWT-MESS-015, scope=range_start, role=Test)
+test('rich Matrix routes use listener authorization and serve only safe inline media', async t => {
+  const calls = [];
+  let mime = 'image/png';
+  const pats = createPatStore(() => [pat]);
+  await pats.refresh();
+  t.after(pats.close);
+  const hub = { async callModule(role, method, args) {
+    calls.push([role, method, args]);
+    return { result: method === 'mess.media' ? { data: 'YWJj', mime, kind: 'image', name: 'name".png' } : { id: args.event } };
+  } };
+  const web = await listenForWebListeners({ hub, pats, port: 0, localPort: 0 });
+  t.after(web.close);
+  const local = `http://127.0.0.1:${web.local.port}`, remote = `http://127.0.0.1:${web.web.port}`;
+  const path = `/api/mess/media?${query}`;
+  assert.equal((await fetch(remote + path)).status, 401);
+  assert.equal((await fetch(local + path, { headers: { Origin: 'https://elsewhere.test' } })).status, 403);
+  assert.equal(calls.length, 0);
+  const image = await fetch(local + path);
+  assert.equal(image.headers.get('content-type'), 'image/png');
+  assert.equal(image.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(await image.text(), 'abc');
+  mime = 'image/svg+xml';
+  const svg = await fetch(remote + path, { headers });
+  assert.equal(svg.headers.get('content-type'), 'application/octet-stream');
+  assert.match(svg.headers.get('content-disposition'), /^attachment;/);
+  assert.equal((await fetch(local + path + '&download=1')).headers.get('content-type'), 'application/octet-stream');
+  assert.deepEqual(await (await fetch(local + `/api/mess/event?${query}`)).json(), { id: '$one' });
+  assert.equal((await fetch(remote + `/api/mess/relations?${query}&kind=thread`)).status, 401);
+  assert.equal((await fetch(remote + `/api/mess/relations?${query}&kind=thread`, { headers })).status, 200);
+  assert.deepEqual(calls.map(call => call[1]), ['mess.media', 'mess.media', 'mess.media', 'mess.event', 'mess.relations']);
+  assert.equal((await fetch(local + '/api/mess/media?id=!room:matrix.test&event=https://elsewhere.test/')).status, 400);
+});
+// @relation(RF-SWT-MESS-014, RF-SWT-MESS-015, scope=range_end)

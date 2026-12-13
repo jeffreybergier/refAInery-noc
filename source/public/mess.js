@@ -11,7 +11,7 @@ const rows = new Map();
 const labels = new Map([['line', 'LINE'], ['imessage', 'iMessage'], ['matrix', 'Matrix']]);
 const label = provider => labels.get(provider) ?? provider;
 let selected, nextChat, nextMessage, historyRequest;
-const seenMessages = new Set();
+const seenMessages = new Map();
 let historyDirty = false, chatPages = 1, listBusy = false, listDirty = false, stream, retry;
 
 function element(tag, text, classes) {
@@ -52,6 +52,13 @@ function renderConversations() {
   }
 }
 
+function fillMessage(item, message, chat) {
+  const time = Number.isFinite(message.timestamp) ? new Date(message.timestamp).toLocaleString() : message.time;
+  item.replaceChildren(element('p', `${message.sender}${time ? ` · ${time}` : ''}`, 'small fw-semibold mb-1'),
+    element('p', message.text, 'mb-0 text-break'));
+  renderMessRich(item, message, chat.id, get);
+}
+
 function selectChat(chat, focus = false) {
   historyRequest?.abort();
   historyRequest = undefined;
@@ -83,14 +90,14 @@ async function loadHistory(from, live = false) {
     const page = live ? await readMessTimeline(fetchPage, seenMessages) : await fetchPage(from);
     if (historyRequest !== controller) return;
     const items = [];
-    for (const message of page.messages) {
-      if (seenMessages.has(message.id)) continue;
-      seenMessages.add(message.id);
-      const item = element('li', '', 'list-group-item');
-      const time = Number.isFinite(message.timestamp) ? new Date(message.timestamp).toLocaleString() : message.time;
-      item.append(element('p', `${message.sender}${time ? ` · ${time}` : ''}`, 'small fw-semibold mb-1'),
-        element('p', message.text, 'mb-0 text-break'));
-      items.push(item);
+    for (const message of [...page.messages, ...(page.updates ?? [])]) {
+      const previous = seenMessages.get(message.id);
+      const version = JSON.stringify(message);
+      if (previous?.version === version) continue;
+      const item = previous?.item ?? element('li', '', 'list-group-item');
+      fillMessage(item, message, chat);
+      seenMessages.set(message.id, { item, version });
+      if (!previous) items.push(item);
     }
     if (live) history.append(...items);
     else history.prepend(...items);

@@ -6,11 +6,12 @@ import { bodyLimit, failure, intake } from './intake.js';
 import { createSessionFeed, cursorPattern, sessionKey } from './session-feed.js';
 import { createMessFeed } from './mess-feed.js';
 import { messPreviewData } from './mess-preview.js';
-import { messReadQueries, readMess, sendMess, sendPath } from './mess-reads.js';
+import { mediaPath, messReadQueries, readMess, sendMess, sendPath } from './mess-reads.js';
+import { messMediaResponse } from './mess-media.js';
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
-const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-actions', 'config-view', 'noc-home', 'mess', 'mess-compose', 'mess-timeline'];
+const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-actions', 'config-view', 'noc-home', 'mess', 'mess-compose', 'mess-timeline', 'mess-rich'];
 const styles = ['refainery', 'sessions', 'session-detail', 'config'];
 const javascript = 'text/javascript; charset=utf-8', css = 'text/css; charset=utf-8';
 const files = [
@@ -197,6 +198,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
               return;
             }
           }
+          if (messPage) res.setHeader('Content-Security-Policy', res.getHeader('Content-Security-Policy') + "; media-src 'self'");
           return send(200, asset.content, asset.mime);
         }
         if (messData) return messPreview ? send(200, messPreviewData) : reject(503);
@@ -211,6 +213,13 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
         if (messReadQueries.some(([route]) => route === path)) {
           const answer = await readMess(hub, messPreview, path, params);
           if (!authenticate()) return reject(401);
+          if (path === mediaPath && answer.result) {
+            const media = messMediaResponse(answer.result, params.has('download'));
+            if (!media) return reject(503);
+            res.setHeader('Content-Disposition', media.disposition);
+            res.setHeader('Content-Length', media.bytes.length);
+            return send(200, media.bytes, media.mime);
+          }
           return answer.result ? send(200, answer.result) : reject(answer.status ?? 503);
         }
         // @relation(RF-SW-NOC-008, scope=range_start, role=Implementation)

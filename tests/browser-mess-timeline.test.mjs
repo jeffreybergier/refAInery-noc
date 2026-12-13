@@ -16,6 +16,8 @@ test('catch-up walks back to the newest known message, in order without duplicat
   assert.deepEqual(cursors, [undefined, 'next']);
   assert.deepEqual(Array.from(result.messages, row => row.id), ['new1', 'new2', 'new3']);
   assert.equal(result.next, 'older');
+  // @relation(RF-SWT-MESS-015, scope=line, role=Test)
+  assert.deepEqual(Array.from(result.updates, row => row.id), ['known']);
 });
 
 test('initial loading fetches just the newest page and repeated cursors terminate', async () => {
