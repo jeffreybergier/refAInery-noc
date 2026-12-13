@@ -4,14 +4,17 @@ import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import { bodyLimit, failure, intake } from './intake.js';
 import { createSessionFeed, cursorPattern, sessionKey } from './session-feed.js';
+import { messPreviewData } from './mess-preview.js';
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
-const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-actions', 'config-view'];
+const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-actions', 'config-view', 'noc-home', 'mess'];
 const styles = ['refainery', 'sessions', 'session-detail', 'config'];
 const javascript = 'text/javascript; charset=utf-8', css = 'text/css; charset=utf-8';
 const files = [
-  ['/sessions', './public/sessions.html', html],
+  ['/', './public/noc-home.html', html],
+  ['/floor', './public/sessions.html', html],
+  ['/mess', './public/mess.html', html],
   // @relation(RF-SW-NOC-029, scope=line, role=Implementation)
   ['/config', './public/config.html', html],
   ['detail', './public/session-detail.html', html],
@@ -23,7 +26,7 @@ const sessionPageRoute = /^\/sessions\/[a-f0-9]{64}$/;
 const sessionRoute = /^\/api\/pi-sessions\/([a-f0-9]{64})(?:\/(statistics(?:\/responses)?|read|prompt|reply))?$/;
 const sessionPageQueryKeys = ['tier', 'order', 'errors', 'usage', 'tip'];
 const queryKeys = new Map([
-  ['/', ['tab']], ['/sessions', ['tab']],
+  ['/', ['tab']], ['/floor', ['tab']], ['/sessions', ['tab']],
   ['/api/config', ['refresh']], ['/api/pi-sessions/events', ['key']], ['/api/sync', ['cursor']],
   ['detail', ['offset', 'tip', 'tier', 'order', 'errors', 'usage', 'after']], ['statistics/responses', ['offset']],
 ]);
@@ -56,14 +59,14 @@ export async function listenForWebListeners({ localPort, ...options }) {
     const web = await listen(options, feed, false);
     listeners.push(web);
     // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-    const local = await listen({ hub: options.hub, port: localPort }, feed, true);
+    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort, messPreview: options.messPreview }, feed, true);
     listeners.push(local);
     return { web, local, close };
   } catch (error) { await close(); throw error; }
 }
 
 // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }, feed, localOnly) {
+async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, messPreview = false }, feed, localOnly) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
   if (host === 'localhost') host = '127.0.0.1';
@@ -119,7 +122,10 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       const [path, query = ''] = (req.url ?? '/').split(/\?(.*)/s, 2);
       if (query.length > 4096) return reject(400);
       const sessionPage = sessionPageRoute.test(path);
-      const browserPage = sessionPage || path === '/' || path === '/sessions' || path === '/goals' || path === '/config';
+      const messPage = path === '/mess';
+      const messData = path === '/api/mess/preview';
+      const privateMess = messPage || path.startsWith('/mess/') || path.startsWith('/api/mess/');
+      const browserPage = sessionPage || messPage || path === '/' || path === '/floor' || path === '/sessions' || path === '/goals' || path === '/config';
       const session = sessionRoute.exec(path);
       const params = new URLSearchParams(query);
       const allowed = sessionPage ? sessionPageQueryKeys : assets.get(path)?.hash ? ['v'] :
@@ -138,12 +144,13 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       const auth = req.headers.authorization;
       const cookie = /(?:^|;\s*)rfn_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
       // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-      const authenticate = () => localOnly || (auth === undefined ? pats.session(cookie) : pats.authenticate(/^Bearer (\S+)$/i.exec(auth)?.[1]));
+      const authenticate = () => (localOnly && !privateMess) ||
+        (auth === undefined ? pats.session(cookie) : pats.authenticate(/^Bearer (\S+)$/i.exec(auth)?.[1]));
       // @relation(RF-SW-NOC-002, scope=range_end)
       // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
       // The sign-in form posts to the current page so no separate redirect target is needed.
       if ((browserPage || path === '/login') && req.method === 'POST') {
-        if (localOnly) return reject(404);
+        if (localOnly && !messPage) return reject(404);
         if (!sameOrigin) return reject(403);
         if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded') return reject(415);
         const fields = new URLSearchParams(await body(1024));
@@ -173,7 +180,8 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       if (readMethod && path === '/goals') { res.writeHead(303, { Location: '/?tab=desk' }).end(); return; }
       if (readMethod) {
         // @relation(RF-SW-NOC-002, RF-SW-NOC-003, scope=range_start, role=Implementation)
-        const asset = assets.get(path === '/' ? '/sessions' : sessionPage ? 'detail' : path);
+        const floorPage = path === '/sessions' || (path === '/' && params.has('tab'));
+        const asset = assets.get(floorPage ? '/floor' : sessionPage ? 'detail' : path);
         // @relation(RF-SW-NOC-002, RF-SW-NOC-003, scope=range_end)
         if (asset && path !== 'detail') {
           if (asset.hash) {
@@ -188,6 +196,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
           }
           return send(200, asset.content, asset.mime);
         }
+        if (messData) return messPreview ? send(200, messPreviewData) : reject(503);
         // @relation(RF-SW-NOC-008, scope=range_start, role=Implementation)
         if (path === '/api/pi-sessions/events' || path === '/api/sync') {
           // @relation(RF-SW-NOC-010, scope=line, role=Implementation)

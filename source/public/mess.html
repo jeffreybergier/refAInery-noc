@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>MESS · refAInery</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/assets/bootstrap.min.css">
+    <link rel="stylesheet" href="/assets/refainery.css">
+    <script src="/assets/mess.js" defer></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to Content</a>
+    <header class="site-header">
+      <div class="navbar container-xl py-3">
+        <a class="navbar-brand d-flex align-items-center gap-3" href="/" aria-label="refAInery Home">
+          <span class="brand-mark" aria-hidden="true">r/</span><span class="wordmark">ref<span>AI</span>nery</span>
+        </a>
+        <a class="btn btn-outline-secondary" href="/floor">FLOOR</a>
+      </div>
+    </header>
+    <main id="main" class="container-xl py-4">
+      <h1 class="display-6 fw-semibold">MESS</h1>
+      <p id="mess-status" class="text-body-secondary" role="status">Loading conversations…</p>
+      <div class="row g-4">
+        <section class="col-md-4" aria-labelledby="mess-conversations-label">
+          <h2 id="mess-conversations-label" class="h5">Conversations</h2>
+          <div id="mess-conversations" class="list-group"></div>
+        </section>
+        <section class="col-md-8" aria-labelledby="mess-history-label">
+          <h2 id="mess-history-label" class="h5">Message history</h2>
+          <ol id="mess-history" class="list-group list-group-flush"></ol>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

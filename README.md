@@ -56,11 +56,28 @@ preview alongside legacy FLOOR, use a separate state and Pi profile; never
 point both coordinators at production state. The assembled test uses offline
 fixtures and demonstrates real web and CLI submissions without a live provider.
 
+### Module pages and local preview
+
+NOC links to FLOOR (`/floor`) and MESS (`/mess`) from `/`. Older `/sessions`
+bookmarks, including session details, still work. MESS requires a valid PAT
+on both listeners and does not display conversations until a source is configured.
+
+To preview with two synthetic conversations and no real FLOOR or MESS data:
+
+```sh
+node scripts/preview-module-pages.mjs "${XDG_RUNTIME_DIR:-/tmp}/noc-ui-preview"
+```
+
+Use a new directory per run. Open `http://127.0.0.1:18080/` and sign in with
+`preview-pat` from that private directory. For remote testing, SSH-forward
+only the PAT-protected port 18080. Stop the script and delete the preview
+directory when finished.
+
 ### Web bind and port
 
-On the NOC host, open `http://127.0.0.1:8000/` for PAT-free local access.
+On the NOC host, open `http://127.0.0.1:8000/` for PAT-free access to FLOOR.
 This HTTP listener is bound only to `127.0.0.1`, trusts local processes rather
-than a specific OS user, and still enforces Host, Origin, and mutation checks.
+than a specific OS user for FLOOR, and still enforces Host, Origin, and mutation checks.
 `REFAINERY_NOC_LOCAL_WEB_PORT` can change its port; do not expose or proxy it
 through SSH forwarding, Tailscale Serve, or a reverse proxy.
 

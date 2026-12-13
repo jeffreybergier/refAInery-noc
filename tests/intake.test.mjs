@@ -168,8 +168,11 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
   const home = await fetch(base, { headers });
   assert.equal(home.status, 200);
   assert.equal(home.headers.get('referrer-policy'), 'same-origin');
-  const homePage = await home.text();
-  assert.match(homePage, /<h1[^>]*>Sessions<\/h1>/);
+  assert.match(await home.text(), /<h1[^>]*>NOC<\/h1>/);
+  const floor = await fetch(base + '/floor', { headers });
+  assert.equal(floor.status, 200);
+  const homePage = await floor.text();
+  assert.match(homePage, /<h1[^>]*>FLOOR<\/h1>/);
   // @relation(RF-SW-NOC-023, scope=range_start, role=Test)
   assert.doesNotMatch(homePage, /data-view="desk"/, 'the desk tab is retired');
   assert.doesNotMatch(homePage, /id="goal-desk"/, 'the Goal Desk full-page view is gone');
