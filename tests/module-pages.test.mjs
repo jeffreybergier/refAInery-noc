@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createPatStore } from '../source/pats.js';
 import { listenForWebListeners } from '../source/web.js';
@@ -109,4 +110,44 @@ test('live MESS reads go only to the MESS hub and never fall back to samples', a
   assert.equal((await fetch(local + '/api/mess/conversations', { headers: bearer })).status, 503);
   await revoke();
   assert.equal((await fetch(remote + history, { headers: bearer })).status, 401);
+});
+
+test('MESS sends require PAT, same origin and explicit intent on both listeners', async t => {
+  const calls = [];
+  const hub = { async callModule(...args) {
+    calls.push(args);
+    return { result: { operationId: args[2].operationId, status: 'matrix-accepted', eventId: '$sent' } };
+  } };
+  const { local, remote, revoke } = await fixture(t, false, hub);
+  const operationId = `${Date.now()}-${randomUUID()}`;
+  const input = { id: '!room:matrix.test', text: ' α\n😉 ', operationId, provider: 'line', account: 'primary' };
+  const statusPath = `/api/mess/send-status?operationId=${operationId}`;
+  for (const base of [local, remote]) {
+    const headers = { ...bearer, Origin: base, 'Content-Type': 'application/json', 'X-RefAInery-Request': 'mess-send' };
+    const send = (overrides, body) => fetch(`${base}/api/mess/send`, { method: 'POST',
+      headers: { ...headers, ...overrides }, body: body ?? JSON.stringify(input) });
+    assert.equal((await send({ Authorization: 'Bearer invalid' })).status, 401);
+    assert.equal((await send({ Origin: 'https://other.test' })).status, 403);
+    assert.equal((await send({ 'X-RefAInery-Request': '' })).status, 403);
+    assert.equal((await send({ 'Content-Type': 'text/plain' })).status, 415);
+    assert.equal((await send({}, '{')).status, 400);
+    assert.equal((await send({}, JSON.stringify({ ...input, text: 'x'.repeat(20000) }))).status, 413);
+    assert.equal((await fetch(base + statusPath)).status, 401);
+    assert.equal((await send()).status, 200);
+    const status = await fetch(base + statusPath, { headers: bearer });
+    assert.equal(status.status, 200);
+    assert.equal((await status.json()).status, 'matrix-accepted');
+  }
+  assert.deepEqual(calls, [...Array(2)].flatMap(() => [['mess', 'mess.send', input], ['mess', 'mess.sendStatus', { operationId }]]));
+  await revoke();
+  assert.equal((await fetch(local + statusPath, { headers: bearer })).status, 401);
+});
+
+test('synthetic preview never dispatches a MESS send', async t => {
+  const { local } = await fixture(t, true, { callModule() { assert.fail('preview must not contact a module'); } });
+  const response = await fetch(local + '/api/mess/send', { method: 'POST', headers: { ...bearer, Origin: local,
+    'X-RefAInery-Request': 'mess-send', 'Content-Type': 'application/json' }, body: JSON.stringify({
+    id: '!room:matrix.test', text: 'test', operationId: `${Date.now()}-${randomUUID()}`,
+  }) });
+  assert.equal(response.status, 403);
 });

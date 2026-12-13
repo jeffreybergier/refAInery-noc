@@ -1,11 +1,29 @@
 import { messPreviewData } from './mess-preview.js';
 
 const conversationPath = '/api/mess/conversations';
-export const messReadQueries = [[conversationPath, ['after']], ['/api/mess/history', ['id', 'from']]];
+export const sendPath = '/api/mess/send';
+export const statusPath = '/api/mess/send-status';
+export const messReadQueries = [[conversationPath, ['after']], ['/api/mess/history', ['id', 'from']], [statusPath, ['operationId']]];
 const matrixRoom = value => typeof value === 'string' && /^![^\s/]{1,500}$/u.test(value);
 const cursorOK = value => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\x00-\x1f\x7f]/u.test(value);
+const operationOK = value => typeof value === 'string' && /^[0-9]{13}-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(value);
+
+export async function sendMess(hub, preview, message) {
+  if (preview) return { status: 403 };
+  const { id, text, operationId, provider, account } = message ?? {};
+  if (!matrixRoom(id) || !operationOK(operationId) || typeof text !== 'string' || !text.trim() ||
+      !text.isWellFormed() || Buffer.byteLength(text) > 3000 ||
+      ![provider, account].every(key => typeof key === 'string' && key.length > 0 && key.length <= 256)) return { status: 400 };
+  return await hub.callModule?.('mess', 'mess.send', { id, text, operationId, provider, account }) ?? { status: 503 };
+}
 
 export async function readMess(hub, preview, path, params) {
+  if (path === statusPath) {
+    if (preview) return { status: 403 };
+    const operationId = params.get('operationId');
+    if (!operationOK(operationId)) return { status: 400 };
+    return await hub.callModule?.('mess', 'mess.sendStatus', { operationId }) ?? { status: 503 };
+  }
   const list = path === conversationPath;
   const id = params.get('id'), after = params.get('after'), from = params.get('from');
   if (preview) {

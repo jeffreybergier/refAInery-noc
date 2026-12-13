@@ -45,6 +45,7 @@ function renderConversations() {
 function selectChat(chat, focus = false) {
   historyRequest?.abort();
   selected = chat;
+  messComposer.select(chat);
   title.textContent = chat?.title ?? 'Message history';
   nextMessage = null;
   history.replaceChildren();
@@ -112,4 +113,11 @@ async function loadConversations(after) {
 service.addEventListener('change', renderConversations);
 more.addEventListener('click', () => void loadConversations(nextChat));
 older.addEventListener('click', () => void loadHistory(nextMessage));
+byId('compose').addEventListener('mess-accepted', () => {
+  if (!selected) return;
+  historyRequest?.abort();
+  seenMessages.clear();
+  history.replaceChildren();
+  void loadHistory();
+});
 void loadConversations();

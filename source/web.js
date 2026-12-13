@@ -5,11 +5,11 @@ import { createServer as createSecureServer } from 'node:https';
 import { bodyLimit, failure, intake } from './intake.js';
 import { createSessionFeed, cursorPattern, sessionKey } from './session-feed.js';
 import { messPreviewData } from './mess-preview.js';
-import { messReadQueries, readMess } from './mess-reads.js';
+import { messReadQueries, readMess, sendMess, sendPath } from './mess-reads.js';
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
-const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-actions', 'config-view', 'noc-home', 'mess'];
+const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-actions', 'config-view', 'noc-home', 'mess', 'mess-compose'];
 const styles = ['refainery', 'sessions', 'session-detail', 'config'];
 const javascript = 'text/javascript; charset=utf-8', css = 'text/css; charset=utf-8';
 const files = [
@@ -227,6 +227,17 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
             'NOC could not load session data from FLOOR. Retrying…' });
         // @relation(RF-SW-NOC-002, RF-SW-NOC-008, scope=range_end)
         }
+      }
+      if (path === sendPath && req.method === 'POST') {
+        if (!sameOrigin || req.headers['x-refainery-request'] !== 'mess-send') return reject(403);
+        if (req.headers['content-type'] !== 'application/json') return reject(415);
+        let message;
+        try { message = JSON.parse(await body(16384)); }
+        catch (error) { return reject(error.status ?? 400); }
+        if (!authenticate()) return reject(401);
+        const answer = await sendMess(hub, messPreview, message);
+        if (!authenticate()) return reject(401);
+        return answer.result ? send(200, answer.result) : reject(answer.status ?? 503);
       }
       const readReceipt = path === '/api/pi-sessions/read' || session?.[2] === 'read';
       // @relation(RF-SW-NOC-025, scope=line, role=Implementation)

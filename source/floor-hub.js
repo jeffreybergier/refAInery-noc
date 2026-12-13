@@ -168,7 +168,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
     const { promise, resolve } = Promise.withResolvers();
     const session = role === 'floor' && ['floor.sessionSnapshot', 'floor.sessionOperation'].includes(method);
     const timeout = setTimeout(() => disconnect(peer), session ? (params?.op === 'config' ? 40000 : 15000) :
-      role === 'mess' && method === 'mess.history' ? 6000 : 2000);
+      role === 'mess' && ['mess.history', 'mess.send'].includes(method) ? 6000 : 2000);
     const finish = value => { clearTimeout(timeout); peer.pending.delete(id); resolve(value); };
     // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
     const sessionOperation = role === 'floor' && method === 'floor.sessionOperation';
