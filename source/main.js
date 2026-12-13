@@ -63,7 +63,8 @@ try {
   close.push(hub.close);
   // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
   const listeners = await listenForWebListeners({ hub, pats, port: webPort, localPort, host, tls,
-    publicOrigin: process.env.REFAINERY_NOC_PUBLIC_ORIGIN });
+    publicOrigin: process.env.REFAINERY_NOC_PUBLIC_ORIGIN,
+    messPreview: process.env.REFAINERY_NOC_MESS_PREVIEW === '1' });
   close.push(listeners.close);
   // @relation(RF-SW-NOC-004, RF-SW-NOC-005, scope=line, role=Implementation)
   const control = await listenForControl({ path: socket, hub, pats });
