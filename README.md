@@ -60,7 +60,7 @@ fixtures and demonstrates real web and CLI submissions without a live provider.
 
 NOC links to FLOOR (`/floor`) and MESS (`/mess`) from `/`. Older `/sessions`
 bookmarks, including session details, still work. MESS requires a valid PAT
-on both listeners. For live browsing, register the `mess` module's key under
+on the protected listener. For live browsing, register the `mess` module's key under
 `moduleKeyFiles.mess` in the private routing config and start the MESS reader.
 No cross-module grants are required. If the reader is unavailable, the page
 reports that state without falling back to samples. Set
@@ -80,7 +80,7 @@ directory when finished.
 
 ### Web bind and port
 
-On the NOC host, open `http://127.0.0.1:8000/` for PAT-free access to FLOOR.
+On the NOC host, open `http://127.0.0.1:8000/` for PAT-free access to FLOOR and MESS. The same-origin and explicit send-intent checks still apply on the local listener.
 This HTTP listener is bound only to `127.0.0.1`, trusts local processes rather
 than a specific OS user for FLOOR, and still enforces Host, Origin, and mutation checks.
 `REFAINERY_NOC_LOCAL_WEB_PORT` can change its port; do not expose or proxy it

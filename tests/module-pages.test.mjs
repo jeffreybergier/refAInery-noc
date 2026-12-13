@@ -43,9 +43,11 @@ test('NOC home links to modules; FLOOR preserves list, settings and detail bookm
   assert.equal((await fetch(remote + '/floor')).status, 401);
 });
 
-test('MESS preview requires a valid PAT on both listeners including local browser login', async t => {
+test('MESS pages and preview are PAT-free only on the dedicated local listener', async t => {
   const { local, remote, revoke } = await fixture(t, true);
-  for (const base of [local, remote]) {
+  assert.match(await (await fetch(`${local}/mess`)).text(), /id="mess-history"/);
+  assert.equal((await fetch(`${local}/api/mess/preview`)).status, 200);
+  for (const base of [remote]) {
     for (const headers of [{}, bad]) {
       const page = await fetch(`${base}/mess`, { headers });
       assert.equal(page.status, 401);
@@ -71,7 +73,8 @@ test('MESS preview requires a valid PAT on both listeners including local browse
     assert.equal((await fetch(`${base}/api/mess/preview`, { method: 'POST', headers: bearer })).status, 404);
   }
   await revoke();
-  assert.equal((await fetch(`${local}/api/mess/preview`, { headers: bearer })).status, 401);
+  assert.equal((await fetch(`${remote}/api/mess/preview`, { headers: bearer })).status, 401);
+  assert.equal((await fetch(`${local}/api/mess/preview`)).status, 200);
 });
 
 test('MESS preview data is opt-in and never falls back to demonstration messages', async t => {
@@ -93,13 +96,11 @@ test('live MESS reads go only to the MESS hub and never fall back to samples', a
   } };
   const { local, remote, revoke } = await fixture(t, false, hub);
   const history = '/api/mess/history?id=!a%3Amatrix.test&from=opaque';
-  for (const base of [local, remote]) {
-    for (const url of ['/api/mess/conversations', history]) {
-      for (const headers of [{}, bad]) assert.equal((await fetch(base + url, { headers })).status, 401);
-    }
+  for (const url of ['/api/mess/conversations', history]) {
+    for (const headers of [{}, bad]) assert.equal((await fetch(remote + url, { headers })).status, 401);
   }
   assert.deepEqual(calls, []);
-  const list = await fetch(local + '/api/mess/conversations', { headers: bearer });
+  const list = await fetch(local + '/api/mess/conversations');
   assert.equal(list.status, 200);
   assert.equal(list.headers.get('cache-control'), 'no-store');
   assert.deepEqual((await list.json()).conversations.map(chat => chat.provider), ['line', 'imessage']);
@@ -112,7 +113,7 @@ test('live MESS reads go only to the MESS hub and never fall back to samples', a
   assert.equal((await fetch(remote + history, { headers: bearer })).status, 401);
 });
 
-test('MESS sends require PAT, same origin and explicit intent on both listeners', async t => {
+test('MESS sends require same-origin intent on both listeners and PAT on the protected listener', async t => {
   const calls = [];
   const hub = { async callModule(...args) {
     calls.push(args);
@@ -123,34 +124,35 @@ test('MESS sends require PAT, same origin and explicit intent on both listeners'
   const input = { id: '!room:matrix.test', text: ' α\n😉 ', operationId, provider: 'line', account: 'primary' };
   const statusPath = `/api/mess/send-status?operationId=${operationId}`;
   for (const base of [local, remote]) {
-    const headers = { ...bearer, Origin: base, 'Content-Type': 'application/json', 'X-RefAInery-Request': 'mess-send' };
+    const credentials = base === remote ? bearer : {};
+    const headers = { ...credentials, Origin: base, 'Content-Type': 'application/json', 'X-RefAInery-Request': 'mess-send' };
     const send = (overrides, body) => fetch(`${base}/api/mess/send`, { method: 'POST',
       headers: { ...headers, ...overrides }, body: body ?? JSON.stringify(input) });
-    assert.equal((await send({ Authorization: 'Bearer invalid' })).status, 401);
+    if (base === remote) assert.equal((await send({ Authorization: 'Bearer invalid' })).status, 401);
     assert.equal((await send({ Origin: 'https://other.test' })).status, 403);
     assert.equal((await send({ 'X-RefAInery-Request': '' })).status, 403);
     assert.equal((await send({ 'Content-Type': 'text/plain' })).status, 415);
     assert.equal((await send({}, '{')).status, 400);
     assert.equal((await send({}, JSON.stringify({ ...input, text: 'x'.repeat(20000) }))).status, 413);
-    assert.equal((await fetch(base + statusPath)).status, 401);
+    if (base === remote) assert.equal((await fetch(base + statusPath)).status, 401);
     assert.equal((await send()).status, 200);
-    const status = await fetch(base + statusPath, { headers: bearer });
+    const status = await fetch(base + statusPath, { headers: credentials });
     assert.equal(status.status, 200);
     assert.equal((await status.json()).status, 'matrix-accepted');
   }
   assert.deepEqual(calls, [...Array(2)].flatMap(() => [['mess', 'mess.send', input], ['mess', 'mess.sendStatus', { operationId }]]));
   await revoke();
-  assert.equal((await fetch(local + statusPath, { headers: bearer })).status, 401);
+  assert.equal((await fetch(remote + statusPath, { headers: bearer })).status, 401);
 });
 
-test('MESS event streams require PATs on both listeners and close on revocation', { timeout: 3000 }, async t => {
+test('MESS streams are PAT-free locally; protected streams close on PAT revocation', { timeout: 3000 }, async t => {
   const listeners = new Set();
   const hub = { onMessChange(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
   const { local, remote, revoke } = await fixture(t, false, hub);
   const streams = [];
   for (const base of [local, remote]) {
-    assert.equal((await fetch(base + '/api/mess/events')).status, 401);
-    const response = await fetch(base + '/api/mess/events', { headers: bearer });
+    if (base === remote) assert.equal((await fetch(base + '/api/mess/events')).status, 401);
+    const response = await fetch(base + '/api/mess/events', { headers: base === remote ? bearer : {} });
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     assert.match((await reader.read()).value, /event: changed\ndata: \{\}/);
     streams.push(reader);
@@ -158,7 +160,9 @@ test('MESS event streams require PATs on both listeners and close on revocation'
   for (const listener of listeners) listener({ id: '!room:matrix.test' });
   for (const reader of streams) assert.match((await reader.read()).value, /!room:matrix.test/);
   await revoke();
-  for (const reader of streams) await assert.rejects(reader.read());
+  await assert.rejects(streams[1].read());
+  for (const listener of listeners) listener({ id: '!still-local:matrix.test' });
+  assert.match((await streams[0].read()).value, /!still-local:matrix.test/);
 });
 
 test('synthetic preview never dispatches a MESS send', async t => {

@@ -128,7 +128,6 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       const sessionPage = sessionPageRoute.test(path);
       const messPage = path === '/mess';
       const messData = path === '/api/mess/preview';
-      const privateMess = messPage || path.startsWith('/mess/') || path.startsWith('/api/mess/');
       const browserPage = sessionPage || messPage || path === '/' || path === '/floor' || path === '/sessions' || path === '/goals' || path === '/config';
       const session = sessionRoute.exec(path);
       const params = new URLSearchParams(query);
@@ -148,13 +147,13 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       const auth = req.headers.authorization;
       const cookie = /(?:^|;\s*)rfn_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
       // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-      const authenticate = () => (localOnly && !privateMess) ||
+      const authenticate = () => localOnly ||
         (auth === undefined ? pats.session(cookie) : pats.authenticate(/^Bearer (\S+)$/i.exec(auth)?.[1]));
       // @relation(RF-SW-NOC-002, scope=range_end)
       // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
       // The sign-in form posts to the current page so no separate redirect target is needed.
       if ((browserPage || path === '/login') && req.method === 'POST') {
-        if (localOnly && !messPage) return reject(404);
+        if (localOnly) return reject(404);
         if (!sameOrigin) return reject(403);
         if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded') return reject(415);
         const fields = new URLSearchParams(await body(1024));
