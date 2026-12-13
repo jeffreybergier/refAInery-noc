@@ -61,6 +61,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
     peers.delete(peer.role);
     for (const request of peer.pending.values()) request.fail();
     if (peer.registered && peer.role === 'floor') events.emit('floorChanged', 'disconnect');
+    if (peer.registered && peer.role === 'mess') events.emit('messChanged', {});
     peer.ws.terminate();
   // @relation(RF-SW-NOC-007, RF-SW-NOC-009, scope=range_end)
   }
@@ -121,11 +122,16 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
           peer.registered = true;
           clearTimeout(registration);
           if (role === 'floor') events.emit('floorChanged', 'connect');
+          if (role === 'mess') events.emit('messChanged', {});
         // @relation(RF-SW-NOC-013, scope=range_end)
         } else if (typeof method === 'string') {
           if (raw.length > 512 * 1024) return disconnect(peer);
           if (!Object.hasOwn(message, 'id')) {
             if (method === 'floor.sessionsChanged' && role === 'floor' && !Object.hasOwn(message, 'params')) events.emit('floorChanged', 'invalidate');
+            else if (method === 'mess.changed' && role === 'mess' && params && typeof params === 'object' && !Array.isArray(params)) {
+              if (!Object.keys(params).length) events.emit('messChanged', {});
+              else if (matches(/^![^\s/]{1,500}$/u, params.id)) events.emit('messChanged', { id: params.id });
+            }
             // @relation(RF-SW-NOC-014, scope=line, role=Implementation)
             else if (method === 'noc.publish' && matches(rolePattern, params?.to) && matches(namePattern, params?.name) &&
                 allowed(role, params.to, 'events', params.name)) notify(params.to, params.name, params.data, role);
@@ -205,6 +211,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
     floorConnected: () => !!peers.get('floor')?.registered,
     setSessionMonitoring(active) { return call('floor.sessionMonitor', active); },
     onFloorChange(handler) { events.on('floorChanged', handler); return () => events.off('floorChanged', handler); },
+    onMessChange(handler) { events.on('messChanged', handler); return () => events.off('messChanged', handler); },
     status() {
       return statusRequest ??= call('floor.status').then(({ result }) => result ? { available: true,
         enabled: result.enabled, busy: result.busy, halted: result.halted } : unavailable())

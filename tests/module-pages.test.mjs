@@ -143,6 +143,24 @@ test('MESS sends require PAT, same origin and explicit intent on both listeners'
   assert.equal((await fetch(local + statusPath, { headers: bearer })).status, 401);
 });
 
+test('MESS event streams require PATs on both listeners and close on revocation', { timeout: 3000 }, async t => {
+  const listeners = new Set();
+  const hub = { onMessChange(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
+  const { local, remote, revoke } = await fixture(t, false, hub);
+  const streams = [];
+  for (const base of [local, remote]) {
+    assert.equal((await fetch(base + '/api/mess/events')).status, 401);
+    const response = await fetch(base + '/api/mess/events', { headers: bearer });
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    assert.match((await reader.read()).value, /event: changed\ndata: \{\}/);
+    streams.push(reader);
+  }
+  for (const listener of listeners) listener({ id: '!room:matrix.test' });
+  for (const reader of streams) assert.match((await reader.read()).value, /!room:matrix.test/);
+  await revoke();
+  for (const reader of streams) await assert.rejects(reader.read());
+});
+
 test('synthetic preview never dispatches a MESS send', async t => {
   const { local } = await fixture(t, true, { callModule() { assert.fail('preview must not contact a module'); } });
   const response = await fetch(local + '/api/mess/send', { method: 'POST', headers: { ...bearer, Origin: local,

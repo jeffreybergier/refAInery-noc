@@ -4,12 +4,13 @@ import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import { bodyLimit, failure, intake } from './intake.js';
 import { createSessionFeed, cursorPattern, sessionKey } from './session-feed.js';
+import { createMessFeed } from './mess-feed.js';
 import { messPreviewData } from './mess-preview.js';
 import { messReadQueries, readMess, sendMess, sendPath } from './mess-reads.js';
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
-const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-actions', 'config-view', 'noc-home', 'mess', 'mess-compose'];
+const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-actions', 'config-view', 'noc-home', 'mess', 'mess-compose', 'mess-timeline'];
 const styles = ['refainery', 'sessions', 'session-detail', 'config'];
 const javascript = 'text/javascript; charset=utf-8', css = 'text/css; charset=utf-8';
 const files = [
@@ -89,6 +90,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
   const loginStyle = `${assets.get('/assets/refainery.css').content}\n${loginCss}`;
   const loginHash = createHash('sha256').update(loginStyle).digest('base64');
   const login = loginTemplate.replace('<!--LOGIN_STYLES-->', () => loginStyle);
+  let messFeed;
   const server = (tls ? createSecureServer : createServer)({ ...tls, requestTimeout: 10000, headersTimeout: 5000,
     maxHeaderSize: 8192 }, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -199,6 +201,14 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
           return send(200, asset.content, asset.mime);
         }
         if (messData) return messPreview ? send(200, messPreviewData) : reject(503);
+        if (path === '/api/mess/events') {
+          if (messPreview || !hub.onMessChange) return reject(404);
+          if (req.method === 'HEAD') return send(200, '', 'text/event-stream; charset=utf-8');
+          messFeed ??= createMessFeed(hub, pats);
+          const unavailable = messFeed.connect(res, authenticate);
+          if (unavailable) return reject(unavailable);
+          return;
+        }
         if (messReadQueries.some(([route]) => route === path)) {
           const answer = await readMess(hub, messPreview, path, params);
           if (!authenticate()) return reject(401);
@@ -336,6 +346,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
   server.setTimeout(20000, socket => socket.destroy());
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
   return { host, port: server.address().port, close: () => new Promise(resolve => {
+    messFeed?.close();
     server.close(resolve); server.closeAllConnections();
   }) };
 }
