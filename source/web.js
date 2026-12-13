@@ -5,6 +5,7 @@ import { createServer as createSecureServer } from 'node:https';
 import { bodyLimit, failure, intake } from './intake.js';
 import { createSessionFeed, cursorPattern, sessionKey } from './session-feed.js';
 import { messPreviewData } from './mess-preview.js';
+import { messReadQueries, readMess } from './mess-reads.js';
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
@@ -27,6 +28,7 @@ const sessionRoute = /^\/api\/pi-sessions\/([a-f0-9]{64})(?:\/(statistics(?:\/re
 const sessionPageQueryKeys = ['tier', 'order', 'errors', 'usage', 'tip'];
 const queryKeys = new Map([
   ['/', ['tab']], ['/floor', ['tab']], ['/sessions', ['tab']],
+  ...messReadQueries,
   ['/api/config', ['refresh']], ['/api/pi-sessions/events', ['key']], ['/api/sync', ['cursor']],
   ['detail', ['offset', 'tip', 'tier', 'order', 'errors', 'usage', 'after']], ['statistics/responses', ['offset']],
 ]);
@@ -197,6 +199,11 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
           return send(200, asset.content, asset.mime);
         }
         if (messData) return messPreview ? send(200, messPreviewData) : reject(503);
+        if (messReadQueries.some(([route]) => route === path)) {
+          const answer = await readMess(hub, messPreview, path, params);
+          if (!authenticate()) return reject(401);
+          return answer.result ? send(200, answer.result) : reject(answer.status ?? 503);
+        }
         // @relation(RF-SW-NOC-008, scope=range_start, role=Implementation)
         if (path === '/api/pi-sessions/events' || path === '/api/sync') {
           // @relation(RF-SW-NOC-010, scope=line, role=Implementation)

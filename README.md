@@ -60,9 +60,12 @@ fixtures and demonstrates real web and CLI submissions without a live provider.
 
 NOC links to FLOOR (`/floor`) and MESS (`/mess`) from `/`. Older `/sessions`
 bookmarks, including session details, still work. MESS requires a valid PAT
-on both listeners. Set `REFAINERY_NOC_MESS_PREVIEW=1` in `noc-web.env` to show
-labeled synthetic conversations through the deployed NOC. This never attaches
-a real provider; leave it unset to show the disconnected state.
+on both listeners. For live browsing, register the `mess` module's key under
+`moduleKeyFiles.mess` in the private routing config and start the MESS reader.
+No cross-module grants are required. If the reader is unavailable, the page
+reports that state without falling back to samples. Set
+`REFAINERY_NOC_MESS_PREVIEW=1` only to explicitly show labeled synthetic data
+instead of connecting the page to MESS.
 
 To preview with two synthetic conversations and no real FLOOR or MESS data:
 

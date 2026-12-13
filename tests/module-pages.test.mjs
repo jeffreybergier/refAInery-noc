@@ -7,12 +7,12 @@ const pat = `rfn_${'f'.repeat(64)}`;
 const bearer = { Authorization: `Bearer ${pat}` };
 const bad = { Authorization: 'Bearer invalid' };
 
-async function fixture(t, messPreview) {
+async function fixture(t, messPreview, hub = {}) {
   let tokens = [pat];
   const pats = createPatStore(() => tokens);
   await pats.refresh();
   t.after(pats.close);
-  const opened = await listenForWebListeners({ hub: {}, pats, port: 0, localPort: 0, messPreview });
+  const opened = await listenForWebListeners({ hub, pats, port: 0, localPort: 0, messPreview });
   t.after(opened.close);
   return {
     local: `http://127.0.0.1:${opened.local.port}`,
@@ -76,4 +76,37 @@ test('MESS preview requires a valid PAT on both listeners including local browse
 test('MESS preview data is opt-in and never falls back to demonstration messages', async t => {
   const { local } = await fixture(t);
   assert.equal((await fetch(`${local}/api/mess/preview`, { headers: bearer })).status, 503);
+});
+
+test('live MESS reads go only to the MESS hub and never fall back to samples', async t => {
+  const calls = [];
+  let connected = true;
+  const hub = { async callModule(...args) {
+    calls.push(args);
+    if (!connected) return { status: 503 };
+    if (args[1] === 'mess.conversations') return { result: { conversations: [
+      { id: '!a:matrix.test', title: 'Same', provider: 'line', account: 'primary' },
+      { id: '!b:matrix.test', title: 'Same', provider: 'imessage', account: 'primary' },
+    ], next: null } };
+    return { result: { messages: [{ id: '$1', text: '<img src=x>' }], next: 'opaque', coverage: 'partial' } };
+  } };
+  const { local, remote, revoke } = await fixture(t, false, hub);
+  const history = '/api/mess/history?id=!a%3Amatrix.test&from=opaque';
+  for (const base of [local, remote]) {
+    for (const url of ['/api/mess/conversations', history]) {
+      for (const headers of [{}, bad]) assert.equal((await fetch(base + url, { headers })).status, 401);
+    }
+  }
+  assert.deepEqual(calls, []);
+  const list = await fetch(local + '/api/mess/conversations', { headers: bearer });
+  assert.equal(list.status, 200);
+  assert.equal(list.headers.get('cache-control'), 'no-store');
+  assert.deepEqual((await list.json()).conversations.map(chat => chat.provider), ['line', 'imessage']);
+  assert.deepEqual((await (await fetch(remote + history, { headers: bearer })).json()).messages.map(x => x.text), ['<img src=x>']);
+  assert.deepEqual(calls, [['mess', 'mess.conversations', {}], ['mess', 'mess.history', { id: '!a:matrix.test', from: 'opaque' }]]);
+  assert.equal((await fetch(local + '/api/mess/history?id=not-a-room', { headers: bearer })).status, 400);
+  connected = false;
+  assert.equal((await fetch(local + '/api/mess/conversations', { headers: bearer })).status, 503);
+  await revoke();
+  assert.equal((await fetch(remote + history, { headers: bearer })).status, 401);
 });

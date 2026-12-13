@@ -26,10 +26,15 @@
       <div class="row g-4">
         <section class="col-md-4" aria-labelledby="mess-conversations-label">
           <h2 id="mess-conversations-label" class="h5">Conversations</h2>
+          <label for="mess-service" class="form-label">Service</label>
+          <select id="mess-service" class="form-select mb-3"><option value="">All services</option></select>
           <div id="mess-conversations" class="list-group"></div>
+          <button id="mess-more" type="button" class="btn btn-outline-secondary mt-2" hidden>More conversations</button>
         </section>
         <section class="col-md-8" aria-labelledby="mess-history-label">
           <h2 id="mess-history-label" class="h5">Message history</h2>
+          <p id="mess-history-status" class="text-body-secondary" role="status"></p>
+          <button id="mess-older" type="button" class="btn btn-outline-secondary mb-2" hidden>Load older messages</button>
           <ol id="mess-history" class="list-group list-group-flush"></ol>
         </section>
       </div>
