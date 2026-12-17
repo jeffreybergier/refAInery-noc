@@ -30,7 +30,16 @@
       <section class="col-md-4" aria-labelledby="mail-list-label">
         <h2 id="mail-list-label" class="h5">Mailboxes</h2>
         <label for="mail-account" class="form-label">Account</label>
-        <select id="mail-account" class="form-select mb-3" disabled></select>
+        <select id="mail-account" class="form-select mb-2" disabled></select>
+        <span id="mail-account-badge" class="badge text-bg-secondary mb-3" hidden>Read-only account</span>
+        <!-- @relation(RF-SW-MAIL-009, scope=line, role=Implementation) -->
+        <div id="mail-outbox" class="mt-1" aria-label="Outbox">
+          <h2 class="h6">Outbox</h2>
+          <p id="mail-outbox-status" class="small text-body-secondary"></p>
+          <ul id="mail-outbox-list" class="list-unstyled small"></ul>
+          <button id="mail-outbox-refresh" type="button" class="btn btn-outline-secondary btn-sm">Refresh outbox</button>
+          <!-- @relation(RF-SW-MAIL-007, scope=line, role=Implementation) -->
+        </div>
         <label for="mail-mailbox" class="form-label">Mailbox</label>
         <select id="mail-mailbox" class="form-select mb-3" disabled></select>
         <div class="d-flex flex-wrap gap-2 mb-3">
@@ -85,6 +94,7 @@
           </div>
           <div class="d-flex gap-2">
             <button id="mail-reply" type="button" class="btn btn-outline-primary">Reply</button>
+            <button id="mail-forward" type="button" class="btn btn-outline-primary">Forward</button>
             <button id="mail-thread" type="button" class="btn btn-outline-secondary">Show thread</button>
           </div>
           <p id="mail-thread-status" role="status" class="text-body-secondary mt-2"></p>
@@ -98,6 +108,9 @@
             <label class="form-check-label" for="mail-all">Reply all</label>
           </div>
           <fieldset id="mail-fields">
+            <label for="mail-attachment-input" class="form-label">Attachments (up to 3 files, 2 MiB each)</label>
+            <input id="mail-attachment-input" type="file" multiple class="form-control mb-2">
+            <ul id="mail-attachment-files" class="list-unstyled small text-break mb-2"></ul>
             <label for="mail-to" class="form-label">To</label>
             <input id="mail-to" type="email" multiple required maxlength="1500" class="form-control mb-2" autocomplete="off">
             <label for="mail-cc" class="form-label">Cc</label>

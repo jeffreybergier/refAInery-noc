@@ -5,8 +5,10 @@
   const [compose, fields, replyAll, review, preview, queue, composeStatus] =
     ['compose', 'fields', 'all', 'review', 'preview', 'queue', 'compose-status'].map(el);
   const names = { to: 'to', cc: 'cc', bcc: 'bcc', subject: 'subject-input', body: 'body' };
+  const [accountBadge, outbox, outboxStatus, outboxList, outboxRefresh, forwardButton, attachmentsInput, attachmentList] =
+    ['account-badge', 'outbox', 'outbox-status', 'outbox-list', 'outbox-refresh', 'forward', 'attachment-input', 'attachment-files'].map(el);
   let accounts = [], foldersInAccount = [], next, query, listing = 0, reading = 0, discovery = 0, selection, opened;
-  let draft, token, busy = false, viewMode = 'auto', htmlToken = 0;
+  let draft, token, busy = false, viewMode = 'auto', htmlToken = 0, pendingAttachments = [], draftSaveTimer;
   const originals = new Map();
   const active = () => accounts.find(row => row.name === account.value);
   const writable = name => accounts.some(row => row.name === name && row.local === true);
@@ -28,6 +30,76 @@
     if (!res.ok) throw Object.assign(new Error('Mail request failed'), { status: res.status });
     return res.json();
   };
+  // @relation(RF-SW-MAIL-008, scope=line, role=Implementation)
+  // Resumable drafts: edits persist in this browser only — never to a mailbox.
+  const draftKey = () => {
+    const context = draft?.forward ? `forward:${draft.forward.mailbox}:${draft.forward.id}` :
+      draft?.reply ? `reply:${draft.reply.mailbox}:${draft.reply.id}` : 'compose';
+    return `mess-mail:draft:v1:${account.value}:${mailbox.value}:${context}`;
+  };
+  const readDraft = () => { try { const value = JSON.parse(localStorage.getItem(draftKey()) ?? 'null'); return value && typeof value === 'object' ? value : null; } catch { return null; } };
+  const writeDraft = () => {
+    if (!draft) return;
+    clearTimeout(draftSaveTimer);
+    draftSaveTimer = setTimeout(() => {
+      try {
+        localStorage.setItem(draftKey(), JSON.stringify({
+          to: el('to').value, cc: el('cc').value, bcc: el('bcc').value, subject: el('subject-input').value, body: el('body').value,
+          attachments: pendingAttachments.map(row => row.name),
+        }));
+      } catch {}
+    }, 250);
+  };
+  const clearDraft = () => {
+    clearTimeout(draftSaveTimer);
+    try { localStorage.removeItem(draftKey()); } catch {}
+    pendingAttachments = [];
+    attachmentList.replaceChildren();
+  };
+  const paintAttachments = (note) => {
+    attachmentList.replaceChildren(...pendingAttachments.map((row, index) => {
+      const li = document.createElement('li');
+      const size = row.size ? `${row.size.toLocaleString()} bytes` : '';
+      li.textContent = `${row.name}${size ? ` · ${size}` : ''}`;
+      const remove = document.createElement('button');
+      remove.type = 'button'; remove.className = 'btn btn-link btn-sm text-danger'; remove.textContent = 'Remove';
+      remove.addEventListener('click', () => { pendingAttachments.splice(index, 1); paintAttachments(); writeDraft(); });
+      li.append(' ', remove);
+      return li;
+    }));
+    attachmentList.classList.toggle('text-body-secondary', pendingAttachments.length === 0);
+    if (note) attachmentList.append(note);
+  };
+  // @relation(RF-SW-MAIL-008, scope=line, role=Implementation)
+  const attachmentsChanged = async () => {
+    const files = [...(attachmentsInput.files ?? [])];
+    attachmentsInput.value = ''; // Allow the same file to be picked again.
+    if (files.length) {
+      if (pendingAttachments.length + files.length > 3) {
+        composeStatus.textContent = `You can attach at most 3 files.`;
+        return;
+      }
+      for (const file of files) {
+        if (file.size > 2 * 1024 * 1024) {
+          composeStatus.textContent = `${file.name} is too large (2 MiB max).`;
+          continue;
+        }
+        if (file.name.includes('/') || file.name.includes('\\')) {
+          composeStatus.textContent = `${file.name} is not a valid attachment name.`;
+          continue;
+        }
+        pendingAttachments.push({ name: file.name, mime: file.type || null, size: file.size, file });
+      }
+    }
+    paintAttachments(pendingAttachments.length ? `${pendingAttachments.length} file${pendingAttachments.length === 1 ? '' : 's'} will be attached.` : null);
+    writeDraft();
+  };
+  const fileToBase64 = file => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).slice(reader.result.indexOf(',') + 1));
+    reader.onerror = () => reject(new Error('Could not read attachment'));
+    reader.readAsDataURL(file);
+  });
   function options(select, rows, value, label, selected) {
     select.replaceChildren(...rows.map(row => {
       const option = document.createElement('option');
@@ -51,6 +123,39 @@
   function paintRow(item, row) {
     item.classList.toggle('fw-semibold', !row.seen);
     item.textContent = [row.flagged && '★', row.subject || '(No subject)', emails(row.from), date(row.date)].filter(Boolean).join(' · ');
+  }
+  // @relation(RF-SW-MAIL-009, scope=line, role=Implementation)
+  function paintReadOnly() {
+    const target = account.value;
+    const local = writable(target);
+    accountBadge.hidden = !target || local;
+    accountBadge.textContent = target && !local ? `Read-only account: ${target}` : '';
+    outbox.hidden = !local;
+  }
+  // @relation(RF-SW-MAIL-007, scope=line, role=Implementation)
+  async function refreshOutbox() {
+    if (!writable(account.value)) return;
+    outboxStatus.textContent = 'Loading outbox…';
+    try {
+      const data = await api('outbox', { account: account.value });
+      const lines = data.rows.map(row => {
+        const when = row.queuedAt ? ` · queued ${new Date(row.queuedAt).toLocaleTimeString()}` : '';
+        const err = row.error ? ` · ${row.error}` : '';
+        const label = row.subject || row.itemId || row.linkId || row.collection || 'send';
+        return `${row.kind} · ${label} — ${row.state}${when}${err}`;
+      });
+      const refusalNote = data.refused?.length ? ` · ${data.refused.length} refusal${data.refused.length === 1 ? '' : 's'} standing` : '';
+      const errorNote = data.errorCount ? ` · ${data.errorCount} mailbox${data.errorCount === 1 ? '' : 'es'} unreadable` : '';
+      outboxStatus.textContent = data.rows.length ?
+        `${data.rows.length} row${data.rows.length === 1 ? '' : 's'} pending${refusalNote}${errorNote}` :
+        `No pending sends.${refusalNote}${errorNote}`;
+      outboxList.replaceChildren(...lines.map(text => {
+        const li = document.createElement('li');
+        li.className = 'border-bottom py-1';
+        li.textContent = text;
+        return li;
+      }));
+    } catch (error) { outboxStatus.textContent = showError(error); }
   }
   function resetMessage() {
     reading++;
@@ -124,6 +229,7 @@
       if (request !== listing) return;
       foldersInAccount = data.mailboxes;
       options(mailbox, foldersInAccount, 'id', 'name', preferred || foldersInAccount.find(row => row.role === 'inbox')?.id);
+      paintReadOnly(); void refreshOutbox();
       if (mailbox.value) await page();
       else status.textContent = 'No mailboxes in this account.';
     } catch (error) { if (request === listing) status.textContent = showError(error); }
@@ -155,7 +261,7 @@
       el('load-text').disabled = false;
       showAttachments(row.attachments ?? [], target);
       message.hidden = false; messageStatus.textContent = '';
-      el('reply').hidden = thread.hidden = !writable(target.account); thread.disabled = false;
+      el('reply').hidden = thread.hidden = forwardButton.hidden = !writable(target.account); thread.disabled = false;
       showActions();
       applyView();
       if (writable(target.account) && !row.seen) void setFlag('seen', true, true);
@@ -317,23 +423,37 @@
     fields.disabled = value || Boolean(token);
   }
   function editing() { token = undefined; preview.hidden = true; el('preview-text').textContent = ''; review.hidden = false; setBusy(false); }
-  function close() { editing(); draft = undefined; compose.hidden = true; }
-  async function start(target) {
+  function close() { editing(); draft = undefined; clearDraft(); compose.hidden = true; }
+  async function start(target, mode = 'compose') {
     if (busy || draft || !sending()) {
       if (draft) composeStatus.textContent = 'Finish or cancel the open draft first.';
       return;
     }
-    draft = { account: target?.account ?? account.value, ...(target && { reply: { mailbox: target.mailbox, id: target.id } }) };
+    const source = target ? (mode === 'forward' ? { forward: { mailbox: target.mailbox, id: target.id } } : { reply: { mailbox: target.mailbox, id: target.id } }) : {};
+    draft = { account: target?.account ?? account.value, ...source };
     composeStatus.textContent = 'Loading draft…';
     setBusy(true);
     try {
       const template = await api('draft', draft, true);
-      el('compose-title').textContent = `${target ? 'Reply' : 'New email'} · ${draft.account}`;
+      el('compose-title').textContent = `${mode === 'forward' ? 'Forward' : target ? 'Reply' : 'New email'} · ${draft.account}`;
       el('from').textContent = `From: ${emails(template.from)}`;
       for (const [name, id] of Object.entries(names)) el(id).value = ['to', 'cc', 'bcc'].includes(name) ? emails(template[name]) : template[name];
       replyAll.checked = false;
-      el('reply-options').hidden = !target;
-      compose.hidden = false; composeStatus.textContent = '';
+      el('reply-options').hidden = mode !== 'reply';
+      pendingAttachments = [];
+      attachmentList.replaceChildren();
+      // Resume the saved draft for this exact context; it was never sent to a mailbox.
+      const saved = readDraft();
+      if (saved) {
+        for (const [key, id] of Object.entries(names)) {
+          const value = key === 'subject' ? saved.subject : saved[key];
+          if (typeof value === 'string') el(id).value = value;
+        }
+        const savedAttachments = Array.isArray(saved.attachments) ? saved.attachments : [];
+        composeStatus.textContent = savedAttachments.length ? `Draft restored from this device. Re-attach: ${savedAttachments.join(', ')}` : 'Draft restored from this device.';
+      }
+      compose.hidden = false;
+      if (!saved) composeStatus.textContent = '';
     } catch (error) { close(); composeStatus.textContent = showError(error); }
     finally { setBusy(false); if (draft) el(target ? 'body' : 'to').focus(); }
   }
@@ -374,6 +494,8 @@
   more.addEventListener('click', () => void page(true));
   el('new').addEventListener('click', () => void start());
   el('reply').addEventListener('click', () => { if (selection) void start(selection); });
+  forwardButton.addEventListener('click', () => { if (selection) void start(selection, 'forward'); });
+  outboxRefresh.addEventListener('click', () => void refreshOutbox());
   thread.addEventListener('click', async () => {
     if (!selection) return;
     const { account, id } = selection, request = reading;
@@ -387,6 +509,8 @@
     } catch (error) { if (request === reading) threadStatus.textContent = showError(error); }
     finally { if (request === reading) thread.disabled = false; }
   });
+  for (const id of ['to', 'cc', 'bcc', 'subject-input', 'body']) el(id).addEventListener('input', () => writeDraft());
+  el('attachment-input').addEventListener('change', () => void attachmentsChanged());
   replyAll.addEventListener('change', async () => {
     if (!draft?.reply || busy || token) return;
     setBusy(true);
@@ -402,10 +526,18 @@
     const input = { ...draft, ...Object.fromEntries(Object.entries(names).map(([key, id]) => [key, el(id).value])) };
     setBusy(true);
     try {
+      if (pendingAttachments.length) {
+        input.attachments = await Promise.all(pendingAttachments.map(async row => ({
+          name: row.name, mime: row.mime, data: await fileToBase64(row.file),
+        })));
+      }
       const { token: saved, preview: data } = await api('review', input, true);
       token = saved;
+      // The template already carries the source's attachments (forwards) and the
+      // new files; nothing else is forwarded.
+      const attachmentLines = (data.attachments ?? []).map(part => `Attachment: ${part.name}${part.mime ? ` (${part.mime})` : ''}${part.size != null ? ` — ${part.size.toLocaleString()} bytes` : ''}`);
       el('preview-text').textContent = [`From: ${emails(data.from)}`, `To: ${emails(data.to)}`, `Cc: ${emails(data.cc)}`,
-        `Bcc: ${emails(data.bcc)}`, `Subject: ${data.subject}`, '', data.body].join('\n');
+        `Bcc: ${emails(data.bcc)}`, `Subject: ${data.subject}`, '', ...(attachmentLines.length ? [...attachmentLines, ''] : []), data.body].join('\n');
       preview.hidden = false; review.hidden = true; composeStatus.textContent = '';
     } catch (error) { composeStatus.textContent = showError(error); }
     finally { setBusy(false); if (token) queue.focus(); }
@@ -416,8 +548,11 @@
     try {
       const result = await api('queue', { token }, true);
       close();
-      composeStatus.textContent = result.status === 'queued' ? 'Queued for Neverest to send. Delivery is not confirmed.' :
-        'Queue outcome unknown. Check Himalaya’s queue or Sent before composing again.';
+      if (result.status === 'queued') {
+        const row = result.queue;
+        composeStatus.textContent = `Queued for delivery${row ? ` — outbox row ${row.id} (${row.state})` : ''}. Delivery is not confirmed. Check the outbox for status.`;
+        void refreshOutbox();
+      } else composeStatus.textContent = 'Queue outcome unknown. Check Himalaya’s queue or Sent before composing again.';
     } catch (error) {
       if (error.status === 404) {
         close();

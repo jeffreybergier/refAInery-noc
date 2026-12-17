@@ -35,6 +35,7 @@ const mailReads = new Map([
   ['read', ['account', 'mailbox', 'id']], ['thread', ['account', 'id']],
   ['search', ['account', 'mailbox', 'field', 'query', 'page']],
   ['content', ['account', 'mailbox', 'id', 'format', 'offset']], ['attachment', ['account', 'mailbox', 'id', 'part']],
+  ['outbox', ['account']],
 ].map(([action, fields]) => [`${mailPath}/${action}`, fields]));
 const queryKeys = new Map([
   ['/', ['tab']], ['/floor', ['tab']], ['/sessions', ['tab']],
@@ -123,12 +124,15 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
     }
     async function body(limit) {
       let size = 0;
+      const overLimit = { value: false };
       const chunks = [];
       for await (const chunk of req.iterator({ destroyOnReturn: false })) {
         size += chunk.length;
-        if (size > limit) { req.resume(); throw Object.assign(new Error(), { status: 413 }); }
+        if (size > limit) { overLimit.value = true; continue; }
         chunks.push(chunk);
       }
+      // Drain the request before rejecting so a large upload does not reset the socket.
+      if (overLimit.value) throw Object.assign(new Error(), { status: 413 });
       return Buffer.concat(chunks).toString('utf8');
     }
     async function handle() {
@@ -262,7 +266,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
           if (!sameOrigin || req.headers['x-refainery-request'] !== 'mess-mail') return reject(403);
           if (req.headers['content-type'] !== 'application/json') return reject(415);
           try {
-            const data = JSON.parse(await body(12 * 1024));
+            const data = JSON.parse(await body(16 * 1024 * 1024));
             if (!data || Array.isArray(data) || !['draft', 'review', 'queue', 'flag', 'move'].includes(data.action)) return reject(400);
             ({ action, ...input } = data);
           } catch (error) { return reject(error.status ?? 400); }
