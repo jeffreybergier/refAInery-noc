@@ -12,6 +12,7 @@
   --furnace: #ff9a55;
   color-scheme: dark;
 }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 body {
   min-height: 100vh;
   background:
