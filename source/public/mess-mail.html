@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mail · MESS · refAInery</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/bootstrap.min.css">
+  <link rel="stylesheet" href="/assets/refainery.css">
+  <script src="/assets/mess-mail.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to Content</a>
+  <header class="site-header">
+    <div class="navbar container-xl py-3">
+      <a class="navbar-brand d-flex align-items-center gap-3" href="/" aria-label="refAInery Home">
+        <span class="brand-mark" aria-hidden="true">r/</span><span class="wordmark">ref<span>AI</span>nery</span>
+      </a>
+      <a class="btn btn-outline-secondary" href="/floor">FLOOR</a>
+    </div>
+  </header>
+  <main id="main" class="container-xl py-4">
+    <h1 class="display-6 fw-semibold">MESS</h1>
+    <nav class="nav nav-pills mb-3" aria-label="MESS views">
+      <a class="nav-link" href="/mess">Conversations</a>
+      <a class="nav-link active" href="/mess/mail" aria-current="page">Mail</a>
+    </nav>
+    <p id="mail-status" role="status" class="text-body-secondary">Loading email accounts…</p>
+    <div class="row g-4">
+      <section class="col-md-4" aria-labelledby="mail-list-label">
+        <h2 id="mail-list-label" class="h5">Mailboxes</h2>
+        <label for="mail-account" class="form-label">Account</label>
+        <select id="mail-account" class="form-select mb-3" disabled></select>
+        <label for="mail-mailbox" class="form-label">Mailbox</label>
+        <select id="mail-mailbox" class="form-select mb-3" disabled></select>
+        <div class="d-flex flex-wrap gap-2 mb-3">
+          <button id="mail-new" class="btn btn-primary" type="button" disabled>New email</button>
+          <button id="mail-refresh" class="btn btn-outline-secondary" type="button">Refresh view</button>
+        </div>
+        <div id="mail-list" class="list-group"></div>
+        <button id="mail-more" class="btn btn-outline-secondary mt-2" type="button" hidden>Load older emails</button>
+      </section>
+      <section class="col-md-8" aria-labelledby="mail-message-label">
+        <h2 id="mail-message-label" class="h5">Email</h2>
+        <p id="mail-message-status" role="status" class="text-body-secondary">Select an email to read it.</p>
+        <article id="mail-message" hidden>
+          <h3 id="mail-subject" class="h5 text-break"></h3>
+          <pre id="mail-headers" class="text-body-secondary text-wrap text-break"></pre>
+          <pre id="mail-text" class="text-wrap text-break"></pre>
+          <div class="d-flex gap-2">
+            <button id="mail-reply" type="button" class="btn btn-outline-primary">Reply</button>
+            <button id="mail-thread" type="button" class="btn btn-outline-secondary">Show thread</button>
+          </div>
+          <p id="mail-thread-status" role="status" class="text-body-secondary mt-2"></p>
+          <div id="mail-thread-list" class="list-group mb-3"></div>
+        </article>
+        <form id="mail-compose" class="border rounded p-3 mt-3" hidden>
+          <h3 id="mail-compose-title" class="h5">New email</h3>
+          <p id="mail-from" class="text-break"></p>
+          <div id="mail-reply-options" class="form-check mb-2" hidden>
+            <input id="mail-all" class="form-check-input" type="checkbox">
+            <label class="form-check-label" for="mail-all">Reply all</label>
+          </div>
+          <fieldset id="mail-fields">
+            <label for="mail-to" class="form-label">To</label>
+            <input id="mail-to" type="email" multiple required maxlength="1500" class="form-control mb-2" autocomplete="off">
+            <label for="mail-cc" class="form-label">Cc</label>
+            <input id="mail-cc" type="email" multiple maxlength="1500" class="form-control mb-2" autocomplete="off">
+            <label for="mail-bcc" class="form-label">Bcc</label>
+            <input id="mail-bcc" type="email" multiple maxlength="1500" class="form-control mb-2" autocomplete="off">
+            <label for="mail-subject-input" class="form-label">Subject</label>
+            <input id="mail-subject-input" maxlength="500" class="form-control mb-2" autocomplete="off">
+            <label for="mail-body" class="form-label">Message</label>
+            <textarea id="mail-body" class="form-control" rows="9" required></textarea>
+          </fieldset>
+          <button id="mail-review" class="btn btn-primary mt-2" type="submit">Review email</button>
+          <button id="mail-cancel" class="btn btn-outline-secondary mt-2" type="button">Cancel</button>
+          <section id="mail-preview" class="mt-3" aria-label="Review email" hidden>
+            <h4 class="h6">Review before queueing</h4>
+            <pre id="mail-preview-text" class="text-wrap text-break"></pre>
+            <button id="mail-queue" type="button" class="btn btn-primary">Queue email</button>
+            <button id="mail-edit" type="button" class="btn btn-outline-secondary">Back to editing</button>
+          </section>
+        </form>
+        <p id="mail-compose-status" class="mt-2" role="status"></p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

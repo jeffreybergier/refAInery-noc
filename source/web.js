@@ -11,13 +11,14 @@ import { messMediaResponse } from './mess-media.js';
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
-const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-actions', 'config-view', 'noc-home', 'mess', 'mess-compose', 'mess-timeline', 'mess-rich'];
+const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-actions', 'config-view', 'noc-home', 'mess', 'mess-compose', 'mess-timeline', 'mess-rich', 'mess-mail'];
 const styles = ['refainery', 'sessions', 'session-detail', 'config'];
 const javascript = 'text/javascript; charset=utf-8', css = 'text/css; charset=utf-8';
 const files = [
   ['/', './public/noc-home.html', html],
   ['/floor', './public/sessions.html', html],
   ['/mess', './public/mess.html', html],
+  ['/mess/mail', './public/mess-mail.html', html],
   // @relation(RF-SW-NOC-029, scope=line, role=Implementation)
   ['/config', './public/config.html', html],
   ['detail', './public/session-detail.html', html],
@@ -28,9 +29,14 @@ const files = [
 const sessionPageRoute = /^\/sessions\/[a-f0-9]{64}$/;
 const sessionRoute = /^\/api\/pi-sessions\/([a-f0-9]{64})(?:\/(statistics(?:\/responses)?|read|prompt|reply))?$/;
 const sessionPageQueryKeys = ['tier', 'order', 'errors', 'usage', 'tip'];
+const mailPath = '/api/mess/mail';
+const mailReads = new Map([
+  ['accounts', []], ['mailboxes', ['account']], ['list', ['account', 'mailbox', 'page']],
+  ['read', ['account', 'mailbox', 'id']], ['thread', ['account', 'id']],
+].map(([action, fields]) => [`${mailPath}/${action}`, fields]));
 const queryKeys = new Map([
   ['/', ['tab']], ['/floor', ['tab']], ['/sessions', ['tab']],
-  ...messReadQueries,
+  ...messReadQueries, ...mailReads,
   ['/api/config', ['refresh']], ['/api/pi-sessions/events', ['key']], ['/api/sync', ['cursor']],
   ['detail', ['offset', 'tip', 'tier', 'order', 'errors', 'usage', 'after']], ['statistics/responses', ['offset']],
 ]);
@@ -127,7 +133,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       const [path, query = ''] = (req.url ?? '/').split(/\?(.*)/s, 2);
       if (query.length > 4096) return reject(400);
       const sessionPage = sessionPageRoute.test(path);
-      const messPage = path === '/mess';
+      const messPage = path === '/mess' || path === '/mess/mail';
       const messData = path === '/api/mess/preview';
       const browserPage = sessionPage || messPage || path === '/' || path === '/floor' || path === '/sessions' || path === '/goals' || path === '/config';
       const session = sessionRoute.exec(path);
@@ -245,6 +251,24 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
             'NOC could not load session data from FLOOR. Retrying…' });
         // @relation(RF-SW-NOC-002, RF-SW-NOC-008, scope=range_end)
         }
+      }
+      // @relation(RF-SW-MAIL-003, scope=line, role=Implementation)
+      if ((readMethod && mailReads.has(path)) || (path === mailPath && req.method === 'POST')) {
+        if (messPreview) return reject(403);
+        let action = path.slice(mailPath.length + 1), input = Object.fromEntries(params);
+        if (!readMethod) {
+          if (!sameOrigin || req.headers['x-refainery-request'] !== 'mess-mail') return reject(403);
+          if (req.headers['content-type'] !== 'application/json') return reject(415);
+          try {
+            const data = JSON.parse(await body(12 * 1024));
+            if (!data || Array.isArray(data) || !['draft', 'review', 'queue'].includes(data.action)) return reject(400);
+            ({ action, ...input } = data);
+          } catch (error) { return reject(error.status ?? 400); }
+        }
+        if (!authenticate()) return reject(401);
+        const answer = await hub.callModule?.('mess', 'mess.mail', { action, input });
+        if (!authenticate()) return reject(401);
+        return answer?.result ? send(200, answer.result) : reject(answer?.status ?? 503);
       }
       if (path === sendPath && req.method === 'POST') {
         if (!sameOrigin || req.headers['x-refainery-request'] !== 'mess-send') return reject(403);
