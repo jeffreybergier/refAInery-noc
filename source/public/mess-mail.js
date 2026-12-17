@@ -5,18 +5,23 @@
   const [compose, fields, replyAll, review, preview, queue, composeStatus] =
     ['compose', 'fields', 'all', 'review', 'preview', 'queue', 'compose-status'].map(el);
   const names = { to: 'to', cc: 'cc', bcc: 'bcc', subject: 'subject-input', body: 'body' };
-  let accounts = [], next, listing = 0, reading = 0, discovery = 0, selection, draft, token, busy = false;
+  let accounts = [], foldersInAccount = [], next, query, listing = 0, reading = 0, discovery = 0, selection, opened;
+  let draft, token, busy = false;
+  const originals = new Map();
   const active = () => accounts.find(row => row.name === account.value);
-  const sending = () => active()?.local === true;
+  const writable = name => accounts.some(row => row.name === name && row.local === true);
+  const sending = () => writable(account.value);
+  const actions = ['seen', 'flagged', 'archive', 'trash', 'move', 'destination'].map(el);
   const emails = value => (Array.isArray(value) ? value : value ? [value] : []).map(x => x.email).join(', ');
   const date = value => value ? new Date(value).toLocaleString() : '';
   const showError = error => error.status === 409 ? 'Mail data is not ready or a unique Sent mailbox could not be found.' :
     error.status === 400 ? 'Check the email fields and size. Enter comma-separated email addresses.' :
     error.status === 404 ? 'This email or review is no longer available. Refresh the view or review it again.' :
     'Mail is unavailable. Check the MESS mail configuration and try again.';
+  const path = '/api/mess/mail';
+  const mailURL = (action, params) => `${path}/${action}?${new URLSearchParams(params)}`;
   const api = async (action, params = {}, write = false) => {
-    const path = '/api/mess/mail';
-    const res = await fetch(write ? path : `${path}/${action}?${new URLSearchParams(params)}`, write ? {
+    const res = await fetch(write ? path : mailURL(action, params), write ? {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-refAInery-Request': 'mess-mail' },
       body: JSON.stringify({ action, ...params }),
     } : undefined);
@@ -35,47 +40,88 @@
   function button(row, target) {
     const item = document.createElement('button');
     item.type = 'button'; item.className = 'list-group-item list-group-item-action text-break';
-    if (!row.seen) item.classList.add('fw-semibold');
-    item.textContent = [row.subject || '(No subject)', emails(row.from), date(row.date)].filter(Boolean).join(' · ');
+    item.dataset.mailKey = itemKey({ ...target, id: row.id });
+    paintRow(item, row);
     item.disabled = !target.mailbox;
     item.addEventListener('click', () => void read({ ...target, id: row.id }));
     return item;
   }
+  const itemKey = ({ account, mailbox, id }) => JSON.stringify([account, mailbox, id]);
+  const moveKey = ({ account, id }) => JSON.stringify([account, id]);
+  function paintRow(item, row) {
+    item.classList.toggle('fw-semibold', !row.seen);
+    item.textContent = [row.flagged && '★', row.subject || '(No subject)', emails(row.from), date(row.date)].filter(Boolean).join(' · ');
+  }
   function resetMessage() {
     reading++;
-    selection = undefined; message.hidden = true; messageStatus.textContent = 'Select an email to read it.';
+    selection = opened = undefined; message.hidden = true; messageStatus.textContent = 'Select an email to read it.';
+    el('html-frame').removeAttribute('srcdoc'); el('html-frame').hidden = true;
+    el('text').hidden = false; el('content-status').textContent = ''; el('triage-status').textContent = '';
+    el('destination').replaceChildren();
     threadList.replaceChildren(); threadStatus.textContent = '';
   }
+  function coverageText(data, searching) {
+    if (!data) return 'History coverage is unknown; older or unsynced mail may not be included.';
+    const details = [data.since && `from ${date(data.since)}`, data.until && `before ${date(data.until)}`].filter(Boolean);
+    if (searching && !data.complete) {
+      if (data.historyUnknown) details.push('mailbox history coverage unknown');
+      if (data.filling) details.push('sync in progress');
+      if (data.bodiless) details.push(`${data.bodiless} bodies not downloaded`);
+      if (data.unreadable) details.push(`${data.unreadable} bodies unavailable to the index`);
+      if (data.behind || data.unindexed) details.push('search index is behind');
+      return `Search coverage is incomplete${details.length ? `: ${details.join(' · ')}` : ''}.`;
+    }
+    if (searching) return 'Search coverage is complete for this mailbox.';
+    return details.length ? `Synced history: ${details.join(' · ')}.` : 'Sync reports no date limit for this mailbox.';
+  }
+  function clearSearch() {
+    query = undefined; el('search-query').value = ''; el('search-clear').hidden = true;
+  }
+  // @relation(RF-SW-MAIL-004, scope=line, role=Implementation)
   async function page(append = false) {
     const request = ++listing;
     const scope = { account: account.value, mailbox: mailbox.value };
     if (!append) { list.replaceChildren(); resetMessage(); next = undefined; }
     more.hidden = true;
+    const folder = foldersInAccount.find(row => row.id === scope.mailbox);
+    el('search-submit').disabled = !scope.mailbox;
     if (!scope.mailbox) return;
-    status.textContent = 'Loading emails…';
+    const listingCoverage = coverageText(folder?.coverage, false) + (folder?.syncing ? ' Sync is in progress.' : '');
+    el('coverage').textContent = listingCoverage;
+    status.textContent = query ? 'Searching emails…' : 'Loading emails…';
     try {
-      const data = await api('list', next ? { ...scope, page: next } : scope);
+      const data = await api(query ? 'search' : 'list', { ...scope, ...query, ...(next ? { page: next } : {}) });
       if (request !== listing) return;
+      if (query) el('coverage').textContent = coverageText(data.coverage, true) +
+        (sending() ? ' Recent changes may not appear in the index yet.' : '');
       list.append(...data.messages.map(row => button(row, scope)));
       next = data.nextPage; more.hidden = !next;
-      status.textContent = (list.childElementCount ? `${list.childElementCount} emails shown.` : 'No emails in this mailbox.') +
+      more.textContent = query ? 'Load more results' : 'Load older emails';
+      status.textContent = (list.childElementCount ? `${list.childElementCount} ${query ? 'matches' : 'emails'} shown.` :
+        data.errorCount ? 'No emails could be listed on this page.' : next ? 'No emails on this page.' : query ?
+          (data.coverage?.complete ? 'No matching emails.' : 'No matches in the available mail.') :
+          folder?.coverage && !folder.coverage.since && !folder.coverage.until && !folder.syncing ? 'No emails in this mailbox.' : 'No emails in available history.') +
         (data.errorCount ? ` ${data.errorCount} could not be listed on this page.` : '');
     } catch (error) {
       if (request !== listing) return;
-      status.textContent = showError(error); more.hidden = !next;
+      status.textContent = error.status === 422 && query ? 'This account does not support that search field.' :
+        error.status === 400 && query ? 'Enter search text without double quotes or backslashes.' : showError(error);
+      more.hidden = !next;
     }
   }
   async function folders(preferred) {
     const request = ++listing;
     const target = account.value;
     options(mailbox, [], 'id', 'name'); list.replaceChildren(); more.hidden = true; resetMessage();
+    foldersInAccount = []; clearSearch(); el('coverage').textContent = ''; el('search-submit').disabled = true;
     el('new').disabled = !sending();
     if (!target) { status.textContent = 'No email accounts configured in Himalaya.'; return; }
     status.textContent = 'Loading mailboxes…';
     try {
       const data = await api('mailboxes', { account: target });
       if (request !== listing) return;
-      options(mailbox, data.mailboxes, 'id', 'name', preferred || data.mailboxes.find(row => row.role === 'inbox')?.id);
+      foldersInAccount = data.mailboxes;
+      options(mailbox, foldersInAccount, 'id', 'name', preferred || foldersInAccount.find(row => row.role === 'inbox')?.id);
       if (mailbox.value) await page();
       else status.textContent = 'No mailboxes in this account.';
     } catch (error) { if (request === listing) status.textContent = showError(error); }
@@ -101,11 +147,144 @@
       selection = target;
       el('subject').textContent = row.subject || '(No subject)';
       el('headers').textContent = [`From: ${emails(row.from)}`, `To: ${emails(row.to)}`, row.cc.length && `Cc: ${emails(row.cc)}`, date(row.date)].filter(Boolean).join('\n');
-      el('text').textContent = row.text || (row.htmlOnly ? 'This email has no plain-text part. Open it in your mail client to view the HTML.' : '(No text)');
-      if (row.truncated) el('text').textContent += '\n\n[Preview truncated]';
+      opened = { ...row, changing: false };
+      el('text').textContent = row.text || (row.htmlOnly ? 'This email has no plain-text part.' : '(No text)');
+      el('load-text').hidden = row.nextOffset == null;
+      el('load-text').disabled = el('toggle-html').disabled = false;
+      el('toggle-html').hidden = !row.hasHtml; el('toggle-html').textContent = 'View HTML';
+      showAttachments(row.attachments ?? [], target);
       message.hidden = false; messageStatus.textContent = '';
-      el('reply').hidden = thread.hidden = !sending(); thread.disabled = false;
+      el('reply').hidden = thread.hidden = !writable(target.account); thread.disabled = false;
+      showActions();
+      if (row.htmlOnly) void loadHtml();
+      if (writable(target.account) && !row.seen) void setFlag('seen', true, true);
     } catch (error) { if (request === reading) messageStatus.textContent = showError(error); }
+  }
+  function showAttachments(parts, target) {
+    const items = parts.map(part => {
+      const li = document.createElement('li');
+      const size = part.size == null ? '' : `${part.size.toLocaleString()} bytes`;
+      const detail = [part.mime, size].filter(Boolean).map(value => ` · ${value}`).join('');
+      if (part.tooLarge) li.textContent = `${part.name}${detail} · Too large to download in MESS`;
+      else {
+        const link = document.createElement('a');
+        link.textContent = part.name;
+        link.href = mailURL('attachment', { ...target, part: part.id });
+        link.download = '';
+        li.append(link, detail);
+      }
+      return li;
+    });
+    el('attachment-list').replaceChildren(...items);
+    el('attachments').hidden = items.length === 0;
+  }
+  // Parse inside a template (inert owner document). Rebuild only passive HTML
+  // with no attributes, URLs, IDs, or foreign-namespace elements. The rebuilt
+  // content lives in a sandboxed, opaque-origin frame with its own CSP.
+  // @relation(RF-SW-MAIL-005, scope=line, role=Implementation)
+  function safeHtml(html) {
+    const allowed = new Set('abbr b blockquote br code dd del div dl dt em h1 h2 h3 h4 h5 h6 hr i li ol p pre s small span strong sub sup table tbody td th thead tfoot tr u ul'.split(' '));
+    const drop = new Set('script style template noscript iframe object embed form head textarea'.split(' '));
+    const template = document.createElement('template');
+    template.innerHTML = html;
+    const clean = document.createElement('div');
+    let nodes = 0;
+    function copy(source, target, depth) {
+      for (const node of source.childNodes) {
+        if (++nodes > 50000 || depth > 96) throw new Error('HTML too complex');
+        if (node.nodeType === 3) target.append(node.textContent);
+        else if (node.nodeType === 1 && node.namespaceURI === 'http://www.w3.org/1999/xhtml' && !drop.has(node.localName)) {
+          if (allowed.has(node.localName)) {
+            const passive = document.createElement(node.localName);
+            copy(node, passive, depth + 1); target.append(passive);
+          } else if (node.localName === 'img' && node.getAttribute('alt')) target.append(`[Image: ${node.getAttribute('alt')}]`);
+          else copy(node, target, depth + 1);
+        }
+      }
+    }
+    copy(template.content, clean, 0);
+    return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">${clean.innerHTML}`;
+  }
+  async function loadHtml() {
+    if (!opened?.hasHtml) return;
+    const frame = el('html-frame'), button = el('toggle-html'), request = reading;
+    if (!frame.hidden) {
+      frame.hidden = true; el('text').hidden = false; button.textContent = 'View HTML';
+      el('load-text').hidden = opened.nextOffset == null; el('content-status').textContent = '';
+      return;
+    }
+    button.disabled = true;
+    try {
+      const data = await api('content', { ...selection, format: 'html' });
+      if (request !== reading) return;
+      frame.srcdoc = safeHtml(data.html);
+      frame.hidden = false; el('text').hidden = true; el('load-text').hidden = true;
+      button.textContent = 'View plain text'; el('content-status').textContent = 'Remote content is blocked.';
+    } catch (error) {
+      if (request === reading) el('content-status').textContent = error.status === 413 ?
+        'The HTML version is too large for MESS.' : 'The HTML version could not be displayed.';
+    } finally { if (request === reading) button.disabled = false; }
+  }
+  function roleFolder(role) {
+    const matches = foldersInAccount.filter(row => row.role === role);
+    return matches.length === 1 ? matches[0].id : undefined;
+  }
+  function inTrash() { return foldersInAccount.some(row => row.id === selection.mailbox && row.role === 'trash'); }
+  function showActions() {
+    el('triage').hidden = !writable(selection.account);
+    el('seen').textContent = opened.seen ? 'Mark unread' : 'Mark read';
+    el('flagged').textContent = opened.flagged ? 'Unflag' : 'Flag';
+    el('archive').hidden = !roleFolder('archive') || roleFolder('archive') === selection.mailbox;
+    el('trash').hidden = !roleFolder('trash') || inTrash();
+    el('move').textContent = inTrash() ? 'Restore' : 'Move';
+    const destination = el('destination');
+    const choices = foldersInAccount.filter(row => row.id !== selection.mailbox);
+    const original = inTrash() ? originals.get(moveKey(selection)) : undefined;
+    options(destination, [{ id: '', name: 'Choose a mailbox' }, ...choices], 'id', 'name', destination.value || original);
+    for (const button of actions) button.disabled = opened.changing;
+    destination.disabled ||= choices.length === 0;
+    el('move').disabled ||= !destination.value;
+  }
+  // @relation(RF-SW-MAIL-006, scope=line, role=Implementation)
+  async function setFlag(flag, value, automatic = false) {
+    if (!opened || opened.changing) return;
+    const request = reading, target = selection;
+    opened.changing = true; showActions();
+    try {
+      const result = await api('flag', { ...target, flag, value }, true);
+      if (request !== reading) return;
+      opened[flag] = value;
+      for (const item of list.children) if (item.dataset.mailKey === itemKey(target)) paintRow(item, opened);
+      el('triage-status').textContent = result.status === 'queued' ? 'Flag change queued for sync.' : 'Flag updated.';
+    } catch {
+      if (request === reading) el('triage-status').textContent = automatic ? 'Could not confirm marking this email read.' :
+        'Could not confirm the flag change. Refresh before trying again.';
+    } finally { if (request === reading) { opened.changing = false; showActions(); } }
+  }
+  async function moveMessage(role) {
+    if (!opened || opened.changing) return;
+    const request = reading, target = selection, destination = role ? roleFolder(role) : el('destination').value;
+    if (!destination || destination === target.mailbox) return;
+    const fromTrash = inTrash();
+    const toTrash = foldersInAccount.some(row => row.id === destination && row.role === 'trash');
+    opened.changing = true; showActions();
+    try {
+      const result = await api('move', { ...target, ...(role ? { role } : { destination }) }, true);
+      if (toTrash && !fromTrash) {
+        if (originals.size >= 100) originals.delete(originals.keys().next().value);
+        originals.set(moveKey(target), target.mailbox);
+      } else if (fromTrash) originals.delete(moveKey(target));
+      if (request !== reading) return;
+      const refreshRequest = listing + 1, wasSearching = Boolean(query);
+      // Staged moves appear in the mailbox listing before the index folds them in.
+      if (wasSearching) clearSearch();
+      await page();
+      if (listing === refreshRequest && !selection) el('triage-status').textContent =
+        (result.status === 'queued' ? 'Move queued for sync.' : 'Email moved.') +
+        (wasSearching ? ' Showing the mailbox because search results may lag behind the move.' : '');
+    } catch {
+      if (request === reading) el('triage-status').textContent = 'Could not confirm the move. Refresh and check both mailboxes before trying again.';
+    } finally { if (request === reading) { opened.changing = false; showActions(); } }
   }
   function setBusy(value) {
     busy = value; review.disabled = value; queue.disabled = value;
@@ -134,7 +313,38 @@
     finally { setBusy(false); if (draft) el(target ? 'body' : 'to').focus(); }
   }
   account.addEventListener('change', () => void folders());
-  mailbox.addEventListener('change', () => void page());
+  mailbox.addEventListener('change', () => { clearSearch(); void page(); });
+  el('search').addEventListener('submit', event => {
+    event.preventDefault();
+    if (!mailbox.value || !el('search-query').value.trim()) return;
+    query = { field: el('search-field').value, query: el('search-query').value.trim() };
+    el('search-clear').hidden = false; void page();
+  });
+  el('search-clear').addEventListener('click', () => { clearSearch(); void page(); });
+  el('toggle-html').addEventListener('click', () => void loadHtml());
+  el('load-text').addEventListener('click', async () => {
+    if (opened?.nextOffset == null) return;
+    const button = el('load-text'), request = reading;
+    button.disabled = true;
+    try {
+      while (opened.nextOffset != null) {
+        const offset = opened.nextOffset;
+        const data = await api('content', { ...selection, format: 'text', offset });
+        if (request !== reading) return;
+        if (data.nextOffset != null && (!Number.isSafeInteger(data.nextOffset) || data.nextOffset <= offset)) throw new Error('Invalid text cursor');
+        el('text').append(data.text); opened.nextOffset = data.nextOffset;
+      }
+      button.hidden = true;
+      el('content-status').textContent = el('html-frame').hidden ? '' : 'Remote content is blocked.';
+    } catch (error) { if (request === reading) el('content-status').textContent = showError(error); }
+    finally { if (request === reading) button.disabled = false; }
+  });
+  el('seen').addEventListener('click', () => { if (opened) void setFlag('seen', !opened.seen); });
+  el('flagged').addEventListener('click', () => { if (opened) void setFlag('flagged', !opened.flagged); });
+  el('archive').addEventListener('click', () => void moveMessage('archive'));
+  el('trash').addEventListener('click', () => void moveMessage('trash'));
+  el('move').addEventListener('click', () => void moveMessage());
+  el('destination').addEventListener('change', () => { el('move').disabled = !el('destination').value || opened?.changing; });
   el('refresh').addEventListener('click', () => void refresh());
   more.addEventListener('click', () => void page(true));
   el('new').addEventListener('click', () => void start());

@@ -37,6 +37,16 @@
           <button id="mail-new" class="btn btn-primary" type="button" disabled>New email</button>
           <button id="mail-refresh" class="btn btn-outline-secondary" type="button">Refresh view</button>
         </div>
+        <form id="mail-search" class="mb-3" role="search" aria-label="Search selected mailbox">
+          <label for="mail-search-field" class="form-label">Search selected mailbox</label>
+          <select id="mail-search-field" class="form-select mb-2" aria-label="Search field">
+            <option value="from">Sender</option><option value="subject">Subject</option><option value="body">Body</option>
+          </select>
+          <input id="mail-search-query" type="search" class="form-control mb-2" aria-label="Search words" maxlength="512" required>
+          <button id="mail-search-submit" class="btn btn-outline-primary" disabled>Search</button>
+          <button id="mail-search-clear" class="btn btn-outline-secondary" type="button" hidden>Clear search</button>
+        </form>
+        <p id="mail-coverage" role="status" class="small text-body-secondary"></p>
         <div id="mail-list" class="list-group"></div>
         <button id="mail-more" class="btn btn-outline-secondary mt-2" type="button" hidden>Load older emails</button>
       </section>
@@ -47,6 +57,28 @@
           <h3 id="mail-subject" class="h5 text-break"></h3>
           <pre id="mail-headers" class="text-body-secondary text-wrap text-break"></pre>
           <pre id="mail-text" class="text-wrap text-break"></pre>
+          <iframe id="mail-html-frame" title="Email HTML (remote content blocked)" sandbox="" referrerpolicy="no-referrer" class="w-100 bg-white border rounded" height="420" hidden></iframe>
+          <p id="mail-content-status" role="status" class="small text-body-secondary"></p>
+          <div class="d-flex flex-wrap gap-2 mb-3">
+            <button id="mail-load-text" type="button" class="btn btn-outline-secondary" hidden>Load full text</button>
+            <button id="mail-toggle-html" type="button" class="btn btn-outline-secondary" hidden>View HTML</button>
+          </div>
+          <section id="mail-attachments" aria-label="Attachments" class="mb-3" hidden>
+            <h4 class="h6">Attachments</h4>
+            <ul id="mail-attachment-list" class="text-break"></ul>
+          </section>
+          <div id="mail-triage" class="mb-3" hidden>
+            <div class="d-flex flex-wrap gap-2 mb-2">
+              <button id="mail-seen" type="button" class="btn btn-outline-secondary"></button>
+              <button id="mail-flagged" type="button" class="btn btn-outline-secondary"></button>
+              <button id="mail-archive" type="button" class="btn btn-outline-secondary">Archive</button>
+              <button id="mail-trash" type="button" class="btn btn-outline-secondary">Move to Trash</button>
+            </div>
+            <div class="d-flex flex-wrap gap-2">
+              <select id="mail-destination" class="form-select w-auto mw-100" aria-label="Destination mailbox"></select>
+              <button id="mail-move" type="button" class="btn btn-outline-secondary">Move</button>
+            </div>
+          </div>
           <div class="d-flex gap-2">
             <button id="mail-reply" type="button" class="btn btn-outline-primary">Reply</button>
             <button id="mail-thread" type="button" class="btn btn-outline-secondary">Show thread</button>
@@ -82,6 +114,7 @@
             <button id="mail-edit" type="button" class="btn btn-outline-secondary">Back to editing</button>
           </section>
         </form>
+        <p id="mail-triage-status" role="status" class="mt-2"></p>
         <p id="mail-compose-status" class="mt-2" role="status"></p>
       </section>
     </div>

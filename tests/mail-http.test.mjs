@@ -41,3 +41,32 @@ test('mail has its own authenticated page and bounded reads and mutations', asyn
   assert.equal((await fetch(`http://127.0.0.1:${preview.local.port}${path}/accounts`)).status, 403);
   assert.equal(calls.length, 2);
 });
+
+// @relation(RF-SW-MAIL-005, RF-SW-MAIL-006, scope=line, role=Test)
+test('mail attachments are authorized binary downloads and triage requires same-origin intent', async t => {
+  const calls = [];
+  const pats = createPatStore(() => []);
+  await pats.refresh();
+  t.after(pats.close);
+  const hub = { async callModule(role, method, args) {
+    calls.push(args);
+    return { result: args.action === 'attachment' ? { name: 'unsafe.html\r\nInjected: yes', data: 'AAEC' } : { status: 'queued' } };
+  } };
+  const app = await listenForWebListeners({ hub, pats, port: 0, localPort: 0 });
+  t.after(app.close);
+  const origin = `http://127.0.0.1:${app.local.port}`, remote = `http://127.0.0.1:${app.web.port}`;
+  const path = '/api/mess/mail', download = `${path}/attachment?account=a&mailbox=m&id=i&part=2`;
+  assert.equal((await fetch(remote + download)).status, 401);
+  const write = value => fetch(origin + path, { method: 'POST', headers: { Origin: value,
+    'Content-Type': 'application/json', 'X-refAInery-request': 'mess-mail' }, body: JSON.stringify({ action: 'flag' }) });
+  assert.equal((await write('https://other.test')).status, 403);
+  assert.equal(calls.length, 0);
+  const res = await fetch(origin + download);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'application/octet-stream');
+  assert.match(res.headers.get('content-disposition'), /^attachment; filename=/);
+  assert.equal(res.headers.get('injected'), null);
+  assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [0, 1, 2]);
+  assert.deepEqual(calls[0], { action: 'attachment', input: { account: 'a', mailbox: 'm', id: 'i', part: '2' } });
+  assert.equal((await write(origin)).status, 200);
+});

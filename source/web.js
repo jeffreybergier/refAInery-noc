@@ -33,6 +33,8 @@ const mailPath = '/api/mess/mail';
 const mailReads = new Map([
   ['accounts', []], ['mailboxes', ['account']], ['list', ['account', 'mailbox', 'page']],
   ['read', ['account', 'mailbox', 'id']], ['thread', ['account', 'id']],
+  ['search', ['account', 'mailbox', 'field', 'query', 'page']],
+  ['content', ['account', 'mailbox', 'id', 'format', 'offset']], ['attachment', ['account', 'mailbox', 'id', 'part']],
 ].map(([action, fields]) => [`${mailPath}/${action}`, fields]));
 const queryKeys = new Map([
   ['/', ['tab']], ['/floor', ['tab']], ['/sessions', ['tab']],
@@ -261,14 +263,30 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
           if (req.headers['content-type'] !== 'application/json') return reject(415);
           try {
             const data = JSON.parse(await body(12 * 1024));
-            if (!data || Array.isArray(data) || !['draft', 'review', 'queue'].includes(data.action)) return reject(400);
+            if (!data || Array.isArray(data) || !['draft', 'review', 'queue', 'flag', 'move'].includes(data.action)) return reject(400);
             ({ action, ...input } = data);
           } catch (error) { return reject(error.status ?? 400); }
         }
         if (!authenticate()) return reject(401);
         const answer = await hub.callModule?.('mess', 'mess.mail', { action, input });
         if (!authenticate()) return reject(401);
-        return answer?.result ? send(200, answer.result) : reject(answer?.status ?? 503);
+        if (!answer?.result) return reject(answer?.status ?? 503);
+        // @relation(RF-SW-MAIL-005, scope=line, role=Implementation)
+        if (action === 'attachment') {
+          const { name, data } = answer.result;
+          const limit = 4 * 1024 * 1024;
+          if (typeof data !== 'string' || data.length > Math.ceil(limit / 3) * 4) return reject(502);
+          const bytes = Buffer.from(data, 'base64');
+          if (bytes.length > limit || bytes.toString('base64') !== data) return reject(502);
+          const filename = (typeof name === 'string' ? name : '').toWellFormed()
+            .replace(/[\x00-\x1f\x7f/\\]/gu, '_').slice(0, 180).toWellFormed() || 'Attachment';
+          const fallback = filename.replace(/[^\w. -]/gu, '_');
+          const encoded = encodeURIComponent(filename).replace(/['()*]/gu, c => `%${c.charCodeAt(0).toString(16)}`);
+          res.setHeader('Content-Disposition', `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`);
+          res.setHeader('Content-Length', bytes.length);
+          return send(200, bytes, 'application/octet-stream');
+        }
+        return send(200, answer.result);
       }
       if (path === sendPath && req.method === 'POST') {
         if (!sameOrigin || req.headers['x-refainery-request'] !== 'mess-send') return reject(403);

@@ -22,6 +22,7 @@ const error = (code, message, status) => ({ error: { code, message, ...(status &
 const rolePattern = /^[a-z][a-z0-9-]{0,31}$/;
 const namePattern = /^[a-zA-Z][a-zA-Z0-9.:-]{0,127}$/;
 const statuses = [400, 403, 404, 409, 503, 504];
+const mailStatuses = [...statuses, 413, 422];
 const matches = (pattern, value) => typeof value === 'string' && pattern.test(value);
 const validReplyReceipt = result => result?.replyAccepted === true &&
   matches(/^request-[\w-]+$/, result.requestId) && matches(/^run-[\w-]+$/, result.runId);
@@ -194,7 +195,8 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
         if (failure === undefined && check && !check(result, params)) { disconnect(peer); return; }
         const status = failure?.data?.status;
         const detail = method === 'floor.sessionOperation' && typeof failure?.data?.detail === 'string' ? failure.data.detail.slice(0, 256) : undefined;
-        finish(failure === undefined ? { result } : { status: statuses.includes(status) ? status : mutation ? 504 : 502, ...(detail && { detail }) });
+        const allowedStatuses = role === 'mess' && method === 'mess.mail' ? mailStatuses : statuses;
+        finish(failure === undefined ? { result } : { status: allowedStatuses.includes(status) ? status : mutation ? 504 : 502, ...(detail && { detail }) });
       },
     // @relation(RF-SW-NOC-007, scope=range_end)
     });
