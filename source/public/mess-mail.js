@@ -6,7 +6,7 @@
     ['compose', 'fields', 'all', 'review', 'preview', 'queue', 'compose-status'].map(el);
   const names = { to: 'to', cc: 'cc', bcc: 'bcc', subject: 'subject-input', body: 'body' };
   let accounts = [], foldersInAccount = [], next, query, listing = 0, reading = 0, discovery = 0, selection, opened;
-  let draft, token, busy = false;
+  let draft, token, busy = false, viewMode = 'auto', htmlToken = 0;
   const originals = new Map();
   const active = () => accounts.find(row => row.name === account.value);
   const writable = name => accounts.some(row => row.name === name && row.local === true);
@@ -54,9 +54,11 @@
   }
   function resetMessage() {
     reading++;
+    htmlToken++;
     selection = opened = undefined; message.hidden = true; messageStatus.textContent = 'Select an email to read it.';
     el('html-frame').removeAttribute('srcdoc'); el('html-frame').hidden = true;
     el('text').hidden = false; el('content-status').textContent = ''; el('triage-status').textContent = '';
+    paintViewControl();
     el('destination').replaceChildren();
     threadList.replaceChildren(); threadStatus.textContent = '';
   }
@@ -150,13 +152,12 @@
       opened = { ...row, changing: false };
       el('text').textContent = row.text || (row.htmlOnly ? 'This email has no plain-text part.' : '(No text)');
       el('load-text').hidden = row.nextOffset == null;
-      el('load-text').disabled = el('toggle-html').disabled = false;
-      el('toggle-html').hidden = !row.hasHtml; el('toggle-html').textContent = 'View HTML';
+      el('load-text').disabled = false;
       showAttachments(row.attachments ?? [], target);
       message.hidden = false; messageStatus.textContent = '';
       el('reply').hidden = thread.hidden = !writable(target.account); thread.disabled = false;
       showActions();
-      if (row.htmlOnly) void loadHtml();
+      applyView();
       if (writable(target.account) && !row.seen) void setFlag('seen', true, true);
     } catch (error) { if (request === reading) messageStatus.textContent = showError(error); }
   }
@@ -205,25 +206,49 @@
     copy(template.content, clean, 0);
     return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">${clean.innerHTML}`;
   }
-  async function loadHtml() {
-    if (!opened?.hasHtml) return;
-    const frame = el('html-frame'), button = el('toggle-html'), request = reading;
-    if (!frame.hidden) {
-      frame.hidden = true; el('text').hidden = false; button.textContent = 'View HTML';
-      el('load-text').hidden = opened.nextOffset == null; el('content-status').textContent = '';
-      return;
+  const viewSegments = { auto: el('view-auto'), html: el('view-html'), plain: el('view-plain') };
+  function paintViewControl() {
+    viewSegments.html.disabled = !opened?.hasHtml;
+    for (const [mode, button] of Object.entries(viewSegments)) {
+      const active = viewMode === mode && !button.disabled;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
     }
-    button.disabled = true;
+  }
+  function showPlainView(note = '') {
+    htmlToken++;
+    const frame = el('html-frame');
+    frame.removeAttribute('srcdoc'); frame.hidden = true;
+    el('text').hidden = false;
+    el('load-text').hidden = opened?.nextOffset == null;
+    el('content-status').textContent = note;
+  }
+  // @relation(RF-SW-MAIL-005, scope=line, role=Implementation)
+  async function showHtmlView() {
+    if (!opened?.hasHtml) return;
+    const frame = el('html-frame');
+    if (!frame.hidden) return;
+    const token = ++htmlToken, request = reading;
     try {
       const data = await api('content', { ...selection, format: 'html' });
-      if (request !== reading) return;
+      if (token !== htmlToken || request !== reading) return;
       frame.srcdoc = safeHtml(data.html);
       frame.hidden = false; el('text').hidden = true; el('load-text').hidden = true;
-      button.textContent = 'View plain text'; el('content-status').textContent = 'Remote content is blocked.';
+      el('content-status').textContent = 'Remote content is blocked.';
     } catch (error) {
-      if (request === reading) el('content-status').textContent = error.status === 413 ?
+      if (token === htmlToken && request === reading) el('content-status').textContent = error.status === 413 ?
         'The HTML version is too large for MESS.' : 'The HTML version could not be displayed.';
-    } finally { if (request === reading) button.disabled = false; }
+    }
+  }
+  // Auto follows the content type (plain text when present, HTML for HTML-only);
+  // the explicit choice holds until the user switches it.
+  function applyView() {
+    paintViewControl();
+    if (!opened) return;
+    const showHtml = viewMode === 'html' ? opened.hasHtml :
+      viewMode === 'auto' ? (opened.htmlOnly && opened.hasHtml) : false;
+    if (showHtml) void showHtmlView();
+    else showPlainView(viewMode === 'html' && !opened.hasHtml ? 'This email has no HTML part.' : '');
   }
   function roleFolder(role) {
     const matches = foldersInAccount.filter(row => row.role === role);
@@ -321,7 +346,7 @@
     el('search-clear').hidden = false; void page();
   });
   el('search-clear').addEventListener('click', () => { clearSearch(); void page(); });
-  el('toggle-html').addEventListener('click', () => void loadHtml());
+  for (const [mode, button] of Object.entries(viewSegments)) button.addEventListener('click', () => { viewMode = mode; applyView(); });
   el('load-text').addEventListener('click', async () => {
     if (opened?.nextOffset == null) return;
     const button = el('load-text'), request = reading;
