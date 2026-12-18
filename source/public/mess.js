@@ -55,7 +55,7 @@ function renderConversations() {
 function fillMessage(item, message, chat) {
   const time = Number.isFinite(message.timestamp) ? new Date(message.timestamp).toLocaleString() : message.time;
   item.replaceChildren(element('p', `${message.sender}${time ? ` · ${time}` : ''}`, 'small fw-semibold mb-1'),
-    element('p', message.text, 'mb-0 text-break'));
+    renderMessBody(message, chat.id));
   renderMessRich(item, message, chat.id, get);
 }
 

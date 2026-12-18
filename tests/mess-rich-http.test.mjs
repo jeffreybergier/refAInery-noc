@@ -39,5 +39,11 @@ test('rich Matrix routes use listener authorization and serve only safe inline m
   assert.equal((await fetch(remote + `/api/mess/relations?${query}&kind=thread`, { headers })).status, 200);
   assert.deepEqual(calls.map(call => call[1]), ['mess.media', 'mess.media', 'mess.media', 'mess.event', 'mess.relations']);
   assert.equal((await fetch(local + '/api/mess/media?id=!room:matrix.test&event=https://elsewhere.test/')).status, 400);
+  assert.equal((await fetch(remote + path + '&part=1')).status, 401);
+  assert.equal((await fetch(local + path + '&part=64')).status, 400);
+  assert.equal((await fetch(local + path + '&part=01')).status, 400);
+  mime = 'image/png';
+  assert.equal((await fetch(remote + path + '&part=1', { headers })).headers.get('content-type'), 'image/png');
+  assert.deepEqual(calls.at(-1), ['mess', 'mess.media', { id: '!room:matrix.test', event: '$one', part: 1 }]);
 });
 // @relation(RF-SWT-MESS-014, RF-SWT-MESS-015, scope=range_end)

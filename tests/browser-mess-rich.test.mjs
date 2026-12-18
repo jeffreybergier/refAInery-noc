@@ -8,7 +8,7 @@ function element(tag, text) {
   return { tag, textContent: text, children: [], listeners: {}, append(...nodes) { this.children.push(...nodes); },
     replaceChildren(...nodes) { this.children = nodes; }, addEventListener(event, fn) { this.listeners[event] = fn; } };
 }
-const build = runInNewContext(`${script}\nrenderMessRich`, { element, URLSearchParams });
+const { build, renderBody } = runInNewContext(`${script}\n({ build: renderMessRich, renderBody: renderMessBody })`, { element, URLSearchParams });
 const room = '!room:matrix.test';
 
 // @relation(RF-SWT-MESS-016, scope=range_start, role=Test)
@@ -21,13 +21,25 @@ test('renders media on demand and safe same-origin downloads; shows load failure
     const link = box.children[1];
     assert.equal(link.href, '/api/mess/media?id=%21room%3Amatrix.test&event=%24%3F%21&download=1');
     if (!tag) { assert.equal(box.children.length, 2); continue; }
-    box.children[2].listeners.click();
-    const preview = box.children[3];
+    if (kind !== 'sticker') box.children[2].listeners.click();
+    const preview = box.children[kind === 'sticker' ? 2 : 3];
     assert.equal(preview.tag, tag);
     assert.equal(preview.src, '/api/mess/media?id=%21room%3Amatrix.test&event=%24%3F%21');
     preview.listeners.error();
-    assert.match(box.children[4].textContent, /unavailable/i);
+    assert.match(box.children.at(-1).textContent, /unavailable/i);
   }
+});
+
+test('renders inline emoji in order with an event-scoped URL and literal fallback', () => {
+  const body = renderBody({ id: '$abc', text: 'fallback', parts: [
+    { text: 'before ' }, { emoji: '<bear>', available: true }, { text: ' after ' }, { emoji: ':missing:' },
+  ] }, room);
+  assert.equal(body.children[0].textContent, 'before ');
+  assert.equal(body.children[1].tag, 'img');
+  assert.equal(body.children[1].src, '/api/mess/media?id=%21room%3Amatrix.test&event=%24abc&part=1');
+  assert.equal(body.children[1].alt, '<bear>');
+  assert.equal(body.children[2].textContent, ' after ');
+  assert.equal(body.children[3].textContent, ':missing:');
 });
 
 test('previews exact reply and thread targets; deduplicates reaction pages', async () => {

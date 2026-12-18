@@ -1,3 +1,25 @@
+function renderMessBody(message, room, prefix = '') {
+  if (!Array.isArray(message.parts) || !message.id?.startsWith('$')) {
+    return element('p', `${prefix}${message.text}`, 'mb-0 text-break');
+  }
+  const body = element('p', prefix, 'mb-0 text-break');
+  body.style && (body.style.whiteSpace = 'pre-wrap');
+  message.parts.forEach((part, index) => {
+    if (typeof part.text === 'string') body.append(element('span', part.text));
+    else if (part.available) {
+      const image = element('img');
+      image.alt = part.emoji;
+      image.title = part.emoji;
+      image.height = 24;
+      image.loading = 'lazy';
+      image.addEventListener('error', () => image.replaceWith(element('span', part.emoji)));
+      image.src = `/api/mess/media?${new URLSearchParams({ id: room, event: message.id, part: index })}`;
+      body.append(image);
+    } else body.append(element('span', part.emoji));
+  });
+  return body;
+}
+
 // @relation(RF-SW-MESS-016, scope=range_start, role=Implementation)
 function renderMessRich(row, message, room, get, inThread = false) {
   if (message.redacted) return;
@@ -17,19 +39,24 @@ function renderMessRich(row, message, room, get, inThread = false) {
       if (tag) {
         const button = element('button', 'Show media', 'btn btn-sm btn-outline-secondary');
         button.type = 'button';
-        box.append(button);
-        button.addEventListener('click', () => {
+        const show = () => {
           if (button.disabled) return;
           button.disabled = true;
           const preview = element(tag, '', 'd-block mw-100 my-1');
-          if (tag === 'img') preview.alt = name;
+          if (tag === 'img') {
+            preview.alt = name;
+            preview.loading = 'lazy';
+            if (kind === 'sticker') preview.width = 160;
+          }
           else { preview.controls = true; preview.preload = 'metadata'; }
           const status = element('small', '', 'text-body-secondary');
           status.setAttribute?.('role', 'status');
           preview.addEventListener('error', () => { status.textContent = 'Preview unavailable. The download may still work.'; });
           box.append(preview, status);
           preview.src = url;
-        });
+        };
+        if (kind === 'sticker') show();
+        else { box.append(button); button.addEventListener('click', show); }
       }
     } else box.append(element('small', 'Media unavailable.', 'text-body-secondary'));
     row.append(box);
@@ -39,7 +66,7 @@ function renderMessRich(row, message, room, get, inThread = false) {
   if (message.replyTo) {
     row.append(messDetails('View reply target', async body => {
       const target = await get('event', { id: room, event: message.replyTo });
-      body.replaceChildren(element('p', `${target.sender}: ${target.text}`, 'mb-0 text-break'));
+      body.replaceChildren(renderMessBody(target, room, `${target.sender}: `));
     }));
   }
   row.append(messRelations('Reactions', 'reactions', room, message.id, get));
@@ -83,7 +110,7 @@ function messRelations(label, kind, room, event, get) {
       } else {
         rows = [...items.values()].sort((a, b) => a.timestamp - b.timestamp).map(item => {
           const line = element('div', '', 'border-bottom py-1');
-          line.append(element('p', `${item.sender}: ${item.text}`, 'mb-0 text-break'));
+          line.append(renderMessBody(item, room, `${item.sender}: `));
           // A thread item can contain media without nesting another thread inspector.
           renderMessRich(line, item, room, get, true);
           return line;
