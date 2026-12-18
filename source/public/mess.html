@@ -8,6 +8,7 @@
     <link rel="icon" href="data:,">
     <link rel="stylesheet" href="/assets/bootstrap.min.css">
     <link rel="stylesheet" href="/assets/refainery.css">
+    <script src="/assets/mess-packs.js" defer></script>
     <script src="/assets/mess-compose.js" defer></script>
     <script src="/assets/mess-timeline.js" defer></script>
     <script src="/assets/mess-rich.js" defer></script>
@@ -48,10 +49,25 @@
             <textarea id="mess-draft" class="form-control" rows="3" maxlength="3000" required></textarea>
             <div class="d-flex flex-wrap gap-2 mt-2">
               <button id="mess-send" type="submit" class="btn btn-primary">Send</button>
+              <button id="mess-packs-open" type="button" class="btn btn-outline-secondary" hidden>LINE stickers &amp; emoji</button>
+              <button id="mess-sticker-remove" type="button" class="btn btn-outline-secondary" hidden>Remove sticker</button>
               <button id="mess-check-send" type="button" class="btn btn-outline-secondary" hidden>Check send status</button>
               <button id="mess-clear-send" type="button" class="btn btn-outline-secondary" hidden>Start a new message</button>
             </div>
+            <p id="mess-sticker-choice" class="mb-0" role="status"></p>
             <p id="mess-send-status" class="mt-2 mb-0" role="status"></p>
+            <section id="mess-packs" class="border rounded p-3 mt-2" aria-labelledby="mess-pack-label" hidden>
+              <div class="d-flex justify-content-between align-items-center">
+                <h3 id="mess-pack-label" class="h6">Owned LINE packs</h3>
+                <button id="mess-packs-close" type="button" class="btn btn-sm btn-outline-secondary">Close picker</button>
+              </div>
+              <label class="form-label" for="mess-pack-list">Pack</label>
+              <select id="mess-pack-list" class="form-select"></select>
+              <button id="mess-pack-import" type="button" class="btn btn-outline-primary mt-2" hidden>Import pack</button>
+              <p id="mess-pack-status" class="mt-2 mb-1" role="status"></p>
+              <div id="mess-pack-assets" class="d-flex flex-wrap gap-2"></div>
+              <button id="mess-pack-more" type="button" class="btn btn-sm btn-outline-secondary mt-2" hidden>Show more</button>
+            </section>
           </form>
         </section>
       </div>

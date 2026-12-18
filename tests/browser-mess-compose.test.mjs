@@ -51,6 +51,24 @@ test('switching conversations during a send preserves both drafts and the exact 
   assert.match(ui.field('send-status').textContent, /Accepted by Matrix.*not confirmed/);
 });
 
+test('picker inserts custom emoji at the cursor and sends a sticker separately on explicit submit', async () => {
+  const writes = [];
+  const ui = run(async (url, request) => { writes.push(JSON.parse(request.body)); return Response.json({ status: 'matrix-accepted' }); });
+  ui.composer.select({ ...line, sendArtwork: true });
+  ui.draft('🐻 hello');
+  ui.field('draft').selectionStart = ui.field('draft').selectionEnd = 2;
+  ui.composer.pick({ id: 'emoji-a', kind: 'emoji' }, { id: 'bear', name: 'Bear' });
+  assert.equal(writes.length, 0);
+  ui.submit(); await tick();
+  assert.equal(writes[0].text, '🐻 hello');
+  assert.deepEqual(writes[0].artwork, [{ pack: 'emoji-a', asset: 'bear', at: 2 }]);
+  ui.composer.pick({ id: 'sticker-1', kind: 'sticker' }, { id: 'bear', name: 'Bear' });
+  assert.equal(writes.length, 1);
+  ui.submit(); await tick();
+  assert.equal(writes[1].text, '');
+  assert.deepEqual(writes[1].artwork, [{ pack: 'sticker-1', asset: 'bear' }]);
+});
+
 test('an unknown send blocks a second dispatch even after the page reloads', async () => {
   let attempts = 0;
   const api = async (url) => {

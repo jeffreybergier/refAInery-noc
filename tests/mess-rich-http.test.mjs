@@ -45,5 +45,17 @@ test('rich Matrix routes use listener authorization and serve only safe inline m
   mime = 'image/png';
   assert.equal((await fetch(remote + path + '&part=1', { headers })).headers.get('content-type'), 'image/png');
   assert.deepEqual(calls.at(-1), ['mess', 'mess.media', { id: '!room:matrix.test', event: '$one', part: 1 }]);
+
+  const packs = '/api/mess/line-packs', id = '!room:matrix.test', pack = 'sticker-123';
+  assert.equal((await fetch(remote + `${packs}?id=${encodeURIComponent(id)}`)).status, 401);
+  const post = { method: 'POST', body: JSON.stringify({ id, pack }), headers: { ...headers, 'Content-Type': 'application/json' } };
+  const before = calls.length;
+  assert.equal((await fetch(remote + packs, post)).status, 403);
+  assert.equal((await fetch(remote + `${packs}?id=${encodeURIComponent(id)}&pack=https%3A%2F%2Felsewhere.test`, { headers })).status, 400);
+  assert.equal(calls.length, before);
+  post.headers.Origin = remote;
+  post.headers['X-RefAInery-Request'] = 'mess-packs';
+  assert.equal((await fetch(remote + packs, post)).status, 200);
+  assert.deepEqual(calls.at(-1), ['mess', 'mess.packs', { action: 'import', id, pack, asset: undefined }]);
 });
 // @relation(RF-SWT-MESS-014, RF-SWT-MESS-015, scope=range_end)

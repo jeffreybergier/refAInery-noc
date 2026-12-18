@@ -6,12 +6,12 @@ import { bodyLimit, failure, intake } from './intake.js';
 import { createSessionFeed, cursorPattern, sessionKey } from './session-feed.js';
 import { createMessFeed } from './mess-feed.js';
 import { messPreviewData } from './mess-preview.js';
-import { mediaPath, messReadQueries, readMess, sendMess, sendPath } from './mess-reads.js';
+import { mediaPath, messReadQueries, packMediaPath, packMess, packsPath, readMess, sendMess, sendPath } from './mess-reads.js';
 import { messMediaResponse } from './mess-media.js';
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
-const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-actions', 'config-view', 'noc-home', 'mess', 'mess-compose', 'mess-timeline', 'mess-rich', 'mess-mail'];
+const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-actions', 'config-view', 'noc-home', 'mess', 'mess-packs', 'mess-compose', 'mess-timeline', 'mess-rich', 'mess-mail'];
 const styles = ['refainery', 'sessions', 'session-detail', 'config'];
 const javascript = 'text/javascript; charset=utf-8', css = 'text/css; charset=utf-8';
 const files = [
@@ -223,9 +223,10 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
           return;
         }
         if (messReadQueries.some(([route]) => route === path)) {
+          if (path === packsPath) res.setTimeout(78000);
           const answer = await readMess(hub, messPreview, path, params);
           if (!authenticate()) return reject(401);
-          if (path === mediaPath && answer.result) {
+          if ((path === mediaPath || path === packMediaPath) && answer.result) {
             const media = messMediaResponse(answer.result, params.has('download'));
             if (!media) return reject(503);
             res.setHeader('Content-Disposition', media.disposition);
@@ -291,6 +292,19 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
           return send(200, bytes, 'application/octet-stream');
         }
         return send(200, answer.result);
+      }
+      if (path === packsPath && req.method === 'POST') {
+        if (!sameOrigin || req.headers['x-refainery-request'] !== 'mess-packs') return reject(403);
+        if (req.headers['content-type'] !== 'application/json') return reject(415);
+        let message;
+        try { message = JSON.parse(await body(4096)); }
+        catch (error) { return reject(error.status ?? 400); }
+        if (!message || Array.isArray(message) || Object.keys(message).length !== 2) return reject(400);
+        if (!authenticate()) return reject(401);
+        res.setTimeout(78000);
+        const answer = await packMess(hub, messPreview, 'import', message);
+        if (!authenticate()) return reject(401);
+        return answer.result ? send(200, answer.result) : reject(answer.status ?? 503);
       }
       if (path === sendPath && req.method === 'POST') {
         if (!sameOrigin || req.headers['x-refainery-request'] !== 'mess-send') return reject(403);

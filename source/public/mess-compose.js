@@ -3,7 +3,9 @@ const messComposer = (() => {
   const form = byId('compose'), draft = byId('draft'), send = byId('send');
   const check = byId('check-send'), clear = byId('clear-send'), status = byId('send-status');
   const storageKey = 'refainery-mess-outbound';
-  const drafts = new Map(), busy = new Set();
+  const picker = byId('packs-open'), chosen = byId('sticker-choice'), remove = byId('sticker-remove');
+  const drafts = new Map(), busy = new Set(), stickers = new Map(), emoji = new Map();
+  const packs = typeof createMessPackPicker === 'function' ? createMessPackPicker((pack, asset) => pick(pack, asset)) : null;
   let operations = {};
   try { operations = JSON.parse(sessionStorage.getItem(storageKey)) ?? {}; } catch { /* No earlier sends visible. */ }
   let chat;
@@ -17,6 +19,50 @@ const messComposer = (() => {
   const unresolved = operation => ['pending', 'unknown'].includes(operation?.status);
   function save() { sessionStorage.setItem(storageKey, JSON.stringify(operations)); }
 
+  const blocked = id => unresolved(operations[id]) || busy.has(id);
+  function parseDraft(id, value) {
+    const sticker = stickers.get(id);
+    if (sticker) return { text: '', artwork: [{ pack: sticker.pack, asset: sticker.asset }] };
+    const tokens = emoji.get(id);
+    if (!tokens?.size) return { text: value };
+    let text = '', pos = 0;
+    const artwork = [];
+    for (const match of value.matchAll(/\[LINE emoji \d+\]/gu)) {
+      const choice = tokens.get(match[0]);
+      if (!choice) continue;
+      text += value.slice(pos, match.index);
+      artwork.push({ ...choice, at: text.length });
+      pos = match.index + match[0].length;
+    }
+    return { text: text + value.slice(pos), ...(artwork.length && { artwork }) };
+  }
+  function discard(id) {
+    drafts.delete(id); stickers.delete(id); emoji.delete(id);
+    if (chat?.id === id) draft.value = '';
+  }
+  function pick(pack, asset) {
+    if (!chat?.sendArtwork || blocked(chat.id)) return false;
+    const choice = { pack: pack.id, asset: asset.id };
+    if (pack.kind === 'sticker') stickers.set(chat.id, { ...choice, name: asset.name });
+    else {
+      const tokens = emoji.get(chat.id) ?? new Map();
+      if (tokens.size >= 16 || stickers.has(chat.id)) return false;
+      let index = 1, token;
+      do { token = `[LINE emoji ${index++}]`; } while (tokens.has(token) || draft.value.includes(token));
+      const start = draft.selectionStart ?? draft.value.length, end = draft.selectionEnd ?? start;
+      draft.value = draft.value.slice(0, start) + token + draft.value.slice(end);
+      draft.setSelectionRange?.(start + token.length, start + token.length);
+      draft.focus?.();
+      tokens.set(token, choice);
+      emoji.set(chat.id, tokens);
+      drafts.set(chat.id, draft.value);
+    }
+    render();
+    return true;
+  }
+  picker.addEventListener('click', () => { if (chat?.sendArtwork && !blocked(chat.id)) packs?.open(chat.id); });
+  remove.addEventListener('click', () => { if (chat && !blocked(chat.id)) { stickers.delete(chat.id); render(); } });
+
   function render() {
     form.hidden = !chat?.sendText && !operations[chat?.id];
     if (form.hidden) return;
@@ -24,8 +70,15 @@ const messComposer = (() => {
     check.hidden = !record || !['pending', 'unknown', 'matrix-accepted'].includes(record.status);
     clear.hidden = !unresolved(record) || busy.has(chat.id);
     check.disabled = busy.has(chat.id);
-    draft.disabled = !chat.sendText || unresolved(record) || busy.has(chat.id);
-    send.disabled = draft.disabled || !draft.value.trim();
+    const sticker = stickers.get(chat.id);
+    const inputDisabled = !chat.sendText || blocked(chat.id);
+    picker.hidden = !chat.sendArtwork;
+    picker.disabled = inputDisabled;
+    remove.hidden = !sticker;
+    remove.disabled = inputDisabled;
+    chosen.textContent = sticker ? `Selected sticker: ${sticker.name}. Your text draft is kept for later.` : '';
+    draft.disabled = inputDisabled || !!sticker;
+    send.disabled = inputDisabled || (sticker ? !chat.sendArtwork : !draft.value.trim());
     status.textContent = descriptions[record?.status] ?? (!chat.sendText ? 'Sending is unavailable for this conversation.' : '');
   }
 
@@ -53,8 +106,10 @@ const messComposer = (() => {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     const { id, provider, account } = chat ?? {};
-    const text = draft.value;
-    if (!id || !chat.sendText || !text.trim() || busy.has(id) || unresolved(operations[id])) return;
+    const { text, artwork } = parseDraft(id, draft.value);
+    const sentSticker = stickers.has(id);
+    if (!id || !chat.sendText || (!text.trim() && !artwork) || blocked(id) || (artwork && !chat.sendArtwork)) return;
+    if (artwork?.length > 16) { status.textContent = 'At most 16 custom emoji can be sent in a message.'; return; }
     if (new TextEncoder().encode(text).length > 3000) { status.textContent = 'This message is over the text size limit.'; return; }
     const operationId = `${Date.now()}-${crypto.randomUUID()}`;
     const previous = operations[id];
@@ -69,18 +124,18 @@ const messComposer = (() => {
     try {
       const response = await fetch('/api/mess/send', { method: 'POST', headers: {
         'Content-Type': 'application/json', 'X-RefAInery-Request': 'mess-send',
-      }, body: JSON.stringify({ id, text, operationId, provider, account }) });
+      }, body: JSON.stringify({ id, text, operationId, provider, account, ...(artwork && { artwork }) }) });
       if (response.status === 401) { location.reload(); return; }
       const result = response.ok ? await response.json() : { status: [400, 403, 404, 409, 413, 415].includes(response.status) ? 'failed' : 'unknown' };
       if (['matrix-accepted', 'provider-accepted', 'unknown'].includes(result.status)) {
-        drafts.delete(id);
-        if (chat?.id === id) draft.value = '';
+        if (sentSticker) stickers.delete(id);
+        else discard(id);
       }
       update(id, operationId, result);
       if (chat?.id === id && result.eventId) form.dispatchEvent(new Event('mess-accepted'));
     } catch {
-      drafts.delete(id);
-      if (chat?.id === id) draft.value = '';
+      if (sentSticker) stickers.delete(id);
+      else discard(id);
       update(id, operationId, { status: 'unknown' });
     } finally {
       busy.delete(id);
@@ -96,12 +151,13 @@ const messComposer = (() => {
     const previous = operations[chat.id];
     delete operations[chat.id];
     try { save(); } catch { operations[chat.id] = previous; return; }
-    drafts.delete(chat.id);
-    draft.value = '';
+    discard(chat.id);
     render();
   });
   return {
+    pick,
     select(next) {
+      if (chat?.id !== next?.id || !next?.sendArtwork) packs?.close();
       chat = next;
       draft.value = drafts.get(chat?.id) ?? '';
       render();
