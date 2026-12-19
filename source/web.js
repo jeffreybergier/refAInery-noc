@@ -8,6 +8,7 @@ import { createMessFeed } from './mess-feed.js';
 import { messPreviewData } from './mess-preview.js';
 import { mediaPath, messReadQueries, packMediaPath, packMess, packsPath, readMess, sendMess, sendPath } from './mess-reads.js';
 import { messMediaResponse } from './mess-media.js';
+import { foundryHeaders, loadFoundry } from './foundry-preview.js';
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
@@ -79,12 +80,14 @@ export async function listenForWebListeners({ localPort, ...options }) {
 }
 
 // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, messPreview = false }, feed, localOnly) {
+async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, messPreview = false,
+  foundryDirectory }, feed, localOnly) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
   if (host === 'localhost') host = '127.0.0.1';
   if (!['127.0.0.1', '0.0.0.0'].includes(host)) throw new Error('Invalid NOC web bind address.');
   if (host === '0.0.0.0' && (!tls || !origin)) throw new Error('Network bind requires TLS and an HTTPS public origin.');
+  const foundry = await loadFoundry(localOnly ? undefined : foundryDirectory);
   const assets = new Map(await Promise.all(files.map(async ([route, file, mime]) => {
     const content = await readFile(new URL(file, import.meta.url));
     const hash = route.startsWith('/assets/') ? createHash('sha256').update(content).digest('hex') : undefined;
@@ -141,7 +144,8 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       const sessionPage = sessionPageRoute.test(path);
       const messPage = path === '/mess' || path === '/mess/mail';
       const messData = path === '/api/mess/preview';
-      const browserPage = sessionPage || messPage || path === '/' || path === '/floor' || path === '/sessions' || path === '/goals' || path === '/config';
+      const foundryPage = path === '/foundry/' && foundry.has(path);
+      const browserPage = sessionPage || messPage || foundryPage || path === '/' || path === '/floor' || path === '/sessions' || path === '/goals' || path === '/config';
       const session = sessionRoute.exec(path);
       const params = new URLSearchParams(query);
       const allowed = sessionPage ? sessionPageQueryKeys : assets.get(path)?.hash ? ['v'] :
@@ -195,6 +199,11 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       // page with the toolbar's settings popover already open.
       if (readMethod && path === '/goals') { res.writeHead(303, { Location: '/?tab=desk' }).end(); return; }
       if (readMethod) {
+        const preview = foundry.get(path);
+        if (preview) {
+          foundryHeaders(res);
+          return send(200, preview.content, preview.mime);
+        }
         // @relation(RF-SW-NOC-002, RF-SW-NOC-003, scope=range_start, role=Implementation)
         const floorPage = path === '/sessions' || (path === '/' && params.has('tab'));
         const asset = assets.get(floorPage ? '/floor' : sessionPage ? 'detail' : path);

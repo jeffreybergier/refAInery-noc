@@ -86,6 +86,16 @@ Use a new directory per run. Open `http://127.0.0.1:18080/` and sign in with
 only the PAT-protected port 18080. Stop the script and delete the preview
 directory when finished.
 
+### Foundry SDL2 preview
+
+Set `REFAINERY_NOC_FOUNDRY_DIR` to the absolute path of a built Foundry WASM
+preview to enable `/foundry/` on the PAT-protected listener. An unset variable
+leaves the route disabled. The trusted-local listener does not serve it.
+NOC reads the named HTML, CSS, JavaScript and WASM assets at startup; it rejects
+an incomplete bundle and never serves arbitrary files from the directory.
+The preview has its own isolation headers and does not change the legacy UI.
+The current preview uses synthetic data and does not dispatch NOC operations.
+
 ### Web bind and port
 
 On the NOC host, open `http://127.0.0.1:8000/` for PAT-free access to FLOOR and MESS. The same-origin and explicit send-intent checks still apply on the local listener.
