@@ -41,8 +41,8 @@ const mailReads = new Map([
 const queryKeys = new Map([
   ['/', ['tab']], ['/floor', ['tab']], ['/sessions', ['tab']],
   ...messReadQueries, ...mailReads,
-  ['/api/config', ['refresh']], ['/api/pi-sessions/events', ['key']], ['/api/sync', ['cursor']],
-  ['detail', ['offset', 'tip', 'tier', 'order', 'errors', 'usage', 'after']], ['statistics/responses', ['offset']],
+  ['/api/config', ['refresh']], ['/api/pi-sessions/events', ['key']], ['/api/sync', ['cursor', 'ready']],
+  ['detail', ['offset', 'tip', 'tier', 'order', 'errors', 'usage', 'after', 'format']], ['statistics/responses', ['offset']],
 ]);
 
 export async function listenForWeb(options) {
@@ -199,6 +199,14 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       // page with the toolbar's settings popover already open.
       if (readMethod && path === '/goals') { res.writeHead(303, { Location: '/?tab=desk' }).end(); return; }
       if (readMethod) {
+        if (path === '/foundry/context' && foundry.has('/foundry/')) {
+          // An opaque cache namespace, not a credential. Stable across browser
+          // sign-in and service restart; separate from the PAT lookup digest.
+          const credential = authenticate();
+          if (!credential) return reject(401);
+          const cacheScope = createHash('sha256').update('refainery-foundry-cache-v1:').update(credential).digest('hex');
+          return send(200, { cacheScope });
+        }
         const preview = foundry.get(path);
         if (preview) {
           foundryHeaders(res);
@@ -247,13 +255,14 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
         // @relation(RF-SW-NOC-008, scope=range_start, role=Implementation)
         if (path === '/api/pi-sessions/events' || path === '/api/sync') {
           // @relation(RF-SW-NOC-010, scope=line, role=Implementation)
-          const key = params.get('key'), saved = params.get('cursor');
-          if ((key !== null && !sessionKey.test(key)) || (saved !== null && !cursorPattern.test(saved))) return reject(400);
+          const key = params.get('key'), saved = params.get('cursor'), ready = params.get('ready');
+          if ((key !== null && !sessionKey.test(key)) || (saved !== null && !cursorPattern.test(saved)) ||
+              (ready !== null && ready !== '1')) return reject(400);
           // @relation(RF-SW-NOC-008, scope=line, role=Implementation)
           if (req.method === 'HEAD') return hub.floorConnected?.() ? send(200, '', 'text/event-stream; charset=utf-8') : reject(503);
           // @relation(RF-SW-NOC-008, scope=range_end)
           // @relation(RF-SW-NOC-011, scope=line, role=Implementation)
-          const status = await feed.connect(res, authenticate, { kind: path === '/api/sync' ? 'sync' : 'browser', key, saved });
+          const status = await feed.connect(res, authenticate, { kind: path === '/api/sync' ? 'sync' : 'browser', key, saved, ready: ready === '1' });
           // @relation(RF-SW-NOC-008, scope=line, role=Implementation)
           if (status) return reject(status);
           return;

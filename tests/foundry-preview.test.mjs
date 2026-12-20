@@ -13,7 +13,8 @@ async function fixture(t, foundryDirectory) {
   const pats = createPatStore(() => [pat]);
   await pats.refresh();
   t.after(pats.close);
-  const opened = await listenForWebListeners({ hub: {}, pats, port: 0, localPort: 0, foundryDirectory });
+  const hub = { floorConnected: () => true, call: async () => ({ result: { rows: [], requests: [] } }) };
+  const opened = await listenForWebListeners({ hub, pats, port: 0, localPort: 0, foundryDirectory });
   t.after(opened.close);
   return { local: `http://127.0.0.1:${opened.local.port}`,
     protected: `http://127.0.0.1:${opened.web.port}` };
@@ -22,7 +23,7 @@ async function fixture(t, foundryDirectory) {
 async function bundle(t) {
   const dir = await mkdtemp(join(tmpdir(), 'refainery-foundry-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  for (const name of ['index.html', 'boot.js', 'foundry.css', 'foundry.js', 'foundry.wasm', 'private.txt']) {
+  for (const name of ['index.html', 'boot.js', 'foundry.css', 'foundry.js', 'foundry.wasm', 'noc-worker.mjs', 'noc-protocol.mjs', 'private.txt']) {
     await writeFile(join(dir, name), `fixture:${name}`);
   }
   return dir;
@@ -49,6 +50,19 @@ test('Foundry is opt-in and keeps the shell and WASM within the protected surfac
   assert.equal(page.headers.get('cross-origin-embedder-policy'), 'require-corp');
   assert.match(page.headers.get('content-security-policy'), /'wasm-unsafe-eval'/);
   assert.doesNotMatch(page.headers.get('content-security-policy'), /'unsafe-eval'|'unsafe-inline'/);
+  const context = `${live.protected}/foundry/context`;
+  assert.equal((await fetch(context)).status, 401);
+  assert.equal((await fetch(`${live.local}/foundry/context`)).status, 404);
+  const scope = (await (await fetch(context, { headers })).json()).cacheScope;
+  assert.match(scope, /^[\da-f]{64}$/);
+  assert.equal((await (await fetch(context, { headers: bearer })).json()).cacheScope, scope);
+  const worker = await fetch(`${live.protected}/foundry/noc-worker.mjs`, { headers });
+  assert.match(worker.headers.get('content-type'), /^text\/javascript/);
+  const stream = await fetch(`${live.protected}/api/sync?ready=1`, { headers });
+  const reader = stream.body.getReader();
+  try {
+    assert.match(new TextDecoder().decode((await reader.read()).value), /event: snapshot\n.*\n\nevent: ready\n/s);
+  } finally { await reader.cancel(); }
   const wasm = await fetch(`${live.protected}/foundry/foundry.wasm`, { headers });
   assert.equal(wasm.status, 200);
   assert.equal(wasm.headers.get('content-type'), 'application/wasm');

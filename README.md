@@ -93,8 +93,14 @@ preview to enable `/foundry/` on the PAT-protected listener. An unset variable
 leaves the route disabled. The trusted-local listener does not serve it.
 NOC reads the named HTML, CSS, JavaScript and WASM assets at startup; it rejects
 an incomplete bundle and never serves arbitrary files from the directory.
-The preview has its own isolation headers and does not change the legacy UI.
-The current preview uses synthetic data and does not dispatch NOC operations.
+The bundle has its own isolation headers and does not change the legacy UI.
+Use it with an isolated fixture during development. The connected browser
+preview reads FLOOR without dispatching mutations. Its protected
+`/foundry/context` provides an opaque cache namespace, not a credential.
+For the browser client, `/api/sync?ready=1` emits a `ready` event with the
+current cursor after the initial snapshot or replay; existing sync callers
+need not opt in. The FLOOR transcript read accepts `format=text` for clients
+that render saved content as inert text.
 
 ### Web bind and port
 

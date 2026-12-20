@@ -8,6 +8,8 @@ const files = new Map([
   [`${page}boot.js`, ['boot.js', 'text/javascript; charset=utf-8']],
   [`${page}foundry.css`, ['foundry.css', 'text/css; charset=utf-8']],
   [`${page}foundry.wasm`, ['foundry.wasm', 'application/wasm']],
+  [`${page}noc-worker.mjs`, ['noc-worker.mjs', 'text/javascript; charset=utf-8']],
+  [`${page}noc-protocol.mjs`, ['noc-protocol.mjs', 'text/javascript; charset=utf-8']],
 ]);
 const maxAsset = 16 * 1024 * 1024;
 

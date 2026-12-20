@@ -130,8 +130,8 @@ test('the read-only session operations relay their operation, key and query to F
   assert.deepEqual(first.body, detail, 'the transcript page is relayed unchanged');
   assert.deepEqual(calls.at(-1), ['floor.sessionOperation', { op: 'detail', key: sessionKey, query: '', prompt: undefined }]);
 
-  assert.equal((await read(`/api/pi-sessions/${sessionKey}?tier=activity&after=12`)).status, 200);
-  assert.deepEqual(calls.at(-1)[1], { op: 'detail', key: sessionKey, query: 'tier=activity&after=12', prompt: undefined },
+  assert.equal((await read(`/api/pi-sessions/${sessionKey}?tier=activity&after=12&format=text`)).status, 200);
+  assert.deepEqual(calls.at(-1)[1], { op: 'detail', key: sessionKey, query: 'tier=activity&after=12&format=text', prompt: undefined },
     'the transcript view parameters reach FLOOR unchanged, so NOC cannot widen a tier by accident');
 
   assert.equal((await read(`/api/pi-sessions/${sessionKey}/statistics`)).status, 200);
