@@ -81,7 +81,7 @@ export async function listenForWebListeners({ localPort, ...options }) {
 
 // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
 async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, messPreview = false,
-  foundryDirectory }, feed, localOnly) {
+  foundryDirectory, foundryWrites = false }, feed, localOnly) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
   if (host === 'localhost') host = '127.0.0.1';
@@ -185,7 +185,8 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       // @relation(RF-SW-NOC-003, scope=range_end)
       }
       // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
-      if (!authenticate()) {
+      const credential = authenticate();
+      if (!credential) {
         return expected && browserPage && req.method === 'GET' ? signIn() : reject(401);
       // @relation(RF-SW-NOC-002, scope=range_end)
       }
@@ -194,6 +195,14 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
           // @relation(RF-SW-NOC-003, scope=range_end)
           ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site'])) return reject(403);
       const readMethod = req.method === 'GET' || req.method === 'HEAD';
+      // Correlate the browser worker's persistent state with the credential
+      // on this request, including when another tab has changed the cookie.
+      const cacheScope = () => createHash('sha256').update('refainery-foundry-cache-v1:').update(credential).digest('hex');
+      const expectedScope = req.headers['x-refainery-cache-scope'];
+      if (expectedScope !== undefined && path.startsWith('/api/')) {
+        if (!foundry.has('/foundry/') || localOnly || expectedScope !== cacheScope()) return reject(401);
+        if (!readMethod && !foundryWrites) return reject(403);
+      }
       // @relation(RF-SW-NOC-023, scope=line, role=Implementation)
       // The Goal Desk tab is retired: a bookmarked /goals lands on the sessions
       // page with the toolbar's settings popover already open.
@@ -202,10 +211,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
         if (path === '/foundry/context' && foundry.has('/foundry/')) {
           // An opaque cache namespace, not a credential. Stable across browser
           // sign-in and service restart; separate from the PAT lookup digest.
-          const credential = authenticate();
-          if (!credential) return reject(401);
-          const cacheScope = createHash('sha256').update('refainery-foundry-cache-v1:').update(credential).digest('hex');
-          return send(200, { cacheScope });
+          return send(200, { cacheScope: cacheScope(), writes: foundryWrites === true });
         }
         const preview = foundry.get(path);
         if (preview) {

@@ -95,8 +95,11 @@ NOC reads the named HTML, CSS, JavaScript and WASM assets at startup; it rejects
 an incomplete bundle and never serves arbitrary files from the directory.
 The bundle has its own isolation headers and does not change the legacy UI.
 Use it with an isolated fixture during development. The connected browser
-preview reads FLOOR without dispatching mutations. Its protected
-`/foundry/context` provides an opaque cache namespace, not a credential.
+workspace is read-only unless `REFAINERY_NOC_FOUNDRY_WRITES=1` is set. Its
+protected `/foundry/context` provides an opaque cache namespace, not a
+credential. Requests carrying `X-RefAInery-Cache-Scope` must match the
+credential on that request; scoped mutations also require the preview write
+opt-in. Existing clients without that header retain their API behavior.
 For the browser client, `/api/sync?ready=1` emits a `ready` event with the
 current cursor after the initial snapshot or replay; existing sync callers
 need not opt in. The FLOOR transcript read accepts `format=text` for clients

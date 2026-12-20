@@ -9,12 +9,12 @@ import { listenForWebListeners } from '../source/web.js';
 const pat = `rfn_${'f'.repeat(64)}`;
 const bearer = { Authorization: `Bearer ${pat}` };
 
-async function fixture(t, foundryDirectory) {
+async function fixture(t, foundryDirectory, foundryWrites = false) {
   const pats = createPatStore(() => [pat]);
   await pats.refresh();
   t.after(pats.close);
   const hub = { floorConnected: () => true, call: async () => ({ result: { rows: [], requests: [] } }) };
-  const opened = await listenForWebListeners({ hub, pats, port: 0, localPort: 0, foundryDirectory });
+  const opened = await listenForWebListeners({ hub, pats, port: 0, localPort: 0, foundryDirectory, foundryWrites });
   t.after(opened.close);
   return { local: `http://127.0.0.1:${opened.local.port}`,
     protected: `http://127.0.0.1:${opened.web.port}` };
@@ -23,7 +23,7 @@ async function fixture(t, foundryDirectory) {
 async function bundle(t) {
   const dir = await mkdtemp(join(tmpdir(), 'refainery-foundry-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  for (const name of ['index.html', 'boot.js', 'foundry.css', 'foundry.js', 'foundry.wasm', 'noc-worker.mjs', 'noc-protocol.mjs', 'private.txt']) {
+  for (const name of ['index.html', 'boot.js', 'foundry.css', 'foundry.js', 'foundry.wasm', 'noc-worker.mjs', 'noc-protocol.mjs', 'noc-actions.mjs', 'workspace.mjs', 'workspace-model.mjs', 'workspace-ui.mjs', 'floor-workspace.mjs', 'mess-workspace.mjs', 'mail-workspace.mjs', 'private.txt']) {
     await writeFile(join(dir, name), `fixture:${name}`);
   }
   return dir;
@@ -53,12 +53,18 @@ test('Foundry is opt-in and keeps the shell and WASM within the protected surfac
   const context = `${live.protected}/foundry/context`;
   assert.equal((await fetch(context)).status, 401);
   assert.equal((await fetch(`${live.local}/foundry/context`)).status, 404);
-  const scope = (await (await fetch(context, { headers })).json()).cacheScope;
+  const settings = await (await fetch(context, { headers })).json();
+  assert.equal(settings.writes, false);
+  const scope = settings.cacheScope;
   assert.match(scope, /^[\da-f]{64}$/);
   assert.equal((await (await fetch(context, { headers: bearer })).json()).cacheScope, scope);
+  const api = `${live.protected}/api/sync?ready=1`;
+  assert.equal((await fetch(api, { headers: { ...headers, 'X-RefAInery-Cache-Scope': 'a'.repeat(64) } })).status, 401);
+  assert.equal((await fetch(`${live.protected}/api/requests`, { method: 'POST',
+    headers: { ...headers, 'X-RefAInery-Cache-Scope': scope, Origin: live.protected, 'Content-Type': 'application/json' }, body: '{}' })).status, 403);
   const worker = await fetch(`${live.protected}/foundry/noc-worker.mjs`, { headers });
   assert.match(worker.headers.get('content-type'), /^text\/javascript/);
-  const stream = await fetch(`${live.protected}/api/sync?ready=1`, { headers });
+  const stream = await fetch(api, { headers: { ...headers, 'X-RefAInery-Cache-Scope': scope } });
   const reader = stream.body.getReader();
   try {
     assert.match(new TextDecoder().decode((await reader.read()).value), /event: snapshot\n.*\n\nevent: ready\n/s);
@@ -72,6 +78,12 @@ test('Foundry is opt-in and keeps the shell and WASM within the protected surfac
   assert.equal((await fetch(`${live.protected}/foundry/foundry.wasm`, {
     headers: { ...headers, Origin: 'https://example.test' },
   })).status, 403);
+});
+
+test('HELM advertises browser writes only on explicit opt-in', async t => {
+  const live = await fixture(t, await bundle(t), true);
+  const answer = await fetch(`${live.protected}/foundry/context`, { headers: bearer });
+  assert.equal((await answer.json()).writes, true);
 });
 
 test('an explicitly configured but incomplete Foundry bundle prevents startup', async t => {

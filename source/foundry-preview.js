@@ -8,8 +8,9 @@ const files = new Map([
   [`${page}boot.js`, ['boot.js', 'text/javascript; charset=utf-8']],
   [`${page}foundry.css`, ['foundry.css', 'text/css; charset=utf-8']],
   [`${page}foundry.wasm`, ['foundry.wasm', 'application/wasm']],
-  [`${page}noc-worker.mjs`, ['noc-worker.mjs', 'text/javascript; charset=utf-8']],
-  [`${page}noc-protocol.mjs`, ['noc-protocol.mjs', 'text/javascript; charset=utf-8']],
+  ...['noc-worker', 'noc-protocol', 'noc-actions', 'workspace', 'workspace-model', 'workspace-ui',
+    'floor-workspace', 'mess-workspace', 'mail-workspace'].map(name =>
+    [`${page}${name}.mjs`, [`${name}.mjs`, 'text/javascript; charset=utf-8']]),
 ]);
 const maxAsset = 16 * 1024 * 1024;
 
@@ -34,5 +35,5 @@ export async function loadFoundry(directory) {
 export function foundryHeaders(res) {
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
-  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'");
+  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; base-uri 'none'");
 }
