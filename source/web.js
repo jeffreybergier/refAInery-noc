@@ -81,13 +81,13 @@ export async function listenForWebListeners({ localPort, ...options }) {
 
 // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
 async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, messPreview = false,
-  foundryDirectory }, feed, localOnly) {
+  helmDirectory }, feed, localOnly) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
   if (host === 'localhost') host = '127.0.0.1';
   if (!['127.0.0.1', '0.0.0.0'].includes(host)) throw new Error('Invalid NOC web bind address.');
   if (host === '0.0.0.0' && (!tls || !origin)) throw new Error('Network bind requires TLS and an HTTPS public origin.');
-  const foundry = await loadFoundry(localOnly ? undefined : foundryDirectory);
+  const foundry = await loadFoundry(localOnly ? undefined : helmDirectory);
   const assets = new Map(await Promise.all(files.map(async ([route, file, mime]) => {
     const content = await readFile(new URL(file, import.meta.url));
     const hash = route.startsWith('/assets/') ? createHash('sha256').update(content).digest('hex') : undefined;
@@ -144,7 +144,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       const sessionPage = sessionPageRoute.test(path);
       const messPage = path === '/mess' || path === '/mess/mail';
       const messData = path === '/api/mess/preview';
-      const foundryPage = path === '/foundry/' && foundry.has(path);
+      const foundryPage = path === '/helm/' && foundry.has(path);
       const browserPage = sessionPage || messPage || foundryPage || path === '/' || path === '/floor' || path === '/sessions' || path === '/goals' || path === '/config';
       const session = sessionRoute.exec(path);
       const params = new URLSearchParams(query);
@@ -161,6 +161,12 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
         // @relation(RF-SW-NOC-003, scope=range_end)
         (!req.headers['sec-fetch-site'] || req.headers['sec-fetch-site'] === 'same-origin');
       // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
+      const readMethod = req.method === 'GET' || req.method === 'HEAD';
+      if (path === '/helm' && readMethod && foundry.has('/helm/')) {
+        if (!expected || (req.headers.origin && !sameOrigin)) return reject(403);
+        res.writeHead(308, { Location: '/helm/' }).end();
+        return;
+      }
       const auth = req.headers.authorization;
       const cookie = /(?:^|;\s*)rfn_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
       // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
@@ -193,13 +199,12 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       if (!expected || (req.headers.origin && req.headers.origin !== expected) ||
           // @relation(RF-SW-NOC-003, scope=range_end)
           ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site'])) return reject(403);
-      const readMethod = req.method === 'GET' || req.method === 'HEAD';
       // @relation(RF-SW-NOC-023, scope=line, role=Implementation)
       // The Goal Desk tab is retired: a bookmarked /goals lands on the sessions
       // page with the toolbar's settings popover already open.
       if (readMethod && path === '/goals') { res.writeHead(303, { Location: '/?tab=desk' }).end(); return; }
       if (readMethod) {
-        if (path === '/foundry/context' && foundry.has('/foundry/')) {
+        if (path === '/helm/context' && foundry.has('/helm/')) {
           // An opaque cache namespace, not a credential. Stable across browser
           // sign-in and service restart; separate from the PAT lookup digest.
           const credential = authenticate();

@@ -1,7 +1,7 @@
 import { open } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 
-const page = '/foundry/';
+const page = '/helm/';
 const files = new Map([
   [page, ['index.html', 'text/html; charset=utf-8']],
   [`${page}foundry.js`, ['foundry.js', 'text/javascript; charset=utf-8']],

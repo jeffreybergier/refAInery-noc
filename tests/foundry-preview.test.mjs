@@ -9,12 +9,12 @@ import { listenForWebListeners } from '../source/web.js';
 const pat = `rfn_${'f'.repeat(64)}`;
 const bearer = { Authorization: `Bearer ${pat}` };
 
-async function fixture(t, foundryDirectory) {
+async function fixture(t, helmDirectory) {
   const pats = createPatStore(() => [pat]);
   await pats.refresh();
   t.after(pats.close);
   const hub = { floorConnected: () => true, call: async () => ({ result: { rows: [], requests: [] } }) };
-  const opened = await listenForWebListeners({ hub, pats, port: 0, localPort: 0, foundryDirectory });
+  const opened = await listenForWebListeners({ hub, pats, port: 0, localPort: 0, helmDirectory });
   t.after(opened.close);
   return { local: `http://127.0.0.1:${opened.local.port}`,
     protected: `http://127.0.0.1:${opened.web.port}` };
@@ -31,45 +31,45 @@ async function bundle(t) {
 
 test('Foundry is opt-in and keeps the shell and WASM within the protected surface', async t => {
   const absent = await fixture(t);
-  assert.equal((await fetch(`${absent.protected}/foundry/`, { headers: bearer })).status, 404);
+  assert.equal((await fetch(`${absent.protected}/helm/`, { headers: bearer })).status, 404);
   const live = await fixture(t, await bundle(t));
   for (const route of ['/', '/foundry.wasm', '/boot.js']) {
-    assert.equal((await fetch(`${live.protected}/foundry${route}`)).status, 401);
-    assert.equal((await fetch(`${live.local}/foundry${route}`)).status, 404);
+    assert.equal((await fetch(`${live.protected}/helm${route}`)).status, 401);
+    assert.equal((await fetch(`${live.local}/helm${route}`)).status, 404);
   }
-  const auth = await fetch(`${live.protected}/foundry/`, { method: 'POST', redirect: 'manual',
+  const auth = await fetch(`${live.protected}/helm/`, { method: 'POST', redirect: 'manual',
     headers: { Origin: live.protected, 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ pat }) });
   assert.equal(auth.status, 303);
-  assert.equal(auth.headers.get('location'), '/foundry/');
+  assert.equal(auth.headers.get('location'), '/helm/');
   const headers = { Cookie: auth.headers.get('set-cookie').split(';')[0] };
-  const page = await fetch(`${live.protected}/foundry/`, { headers });
+  const page = await fetch(`${live.protected}/helm/`, { headers });
   assert.equal(page.status, 200);
   assert.equal(await page.text(), 'fixture:index.html');
   assert.equal(page.headers.get('cross-origin-opener-policy'), 'same-origin');
   assert.equal(page.headers.get('cross-origin-embedder-policy'), 'require-corp');
   assert.match(page.headers.get('content-security-policy'), /'wasm-unsafe-eval'/);
   assert.doesNotMatch(page.headers.get('content-security-policy'), /'unsafe-eval'|'unsafe-inline'/);
-  const context = `${live.protected}/foundry/context`;
+  const context = `${live.protected}/helm/context`;
   assert.equal((await fetch(context)).status, 401);
-  assert.equal((await fetch(`${live.local}/foundry/context`)).status, 404);
+  assert.equal((await fetch(`${live.local}/helm/context`)).status, 404);
   const scope = (await (await fetch(context, { headers })).json()).cacheScope;
   assert.match(scope, /^[\da-f]{64}$/);
   assert.equal((await (await fetch(context, { headers: bearer })).json()).cacheScope, scope);
-  const worker = await fetch(`${live.protected}/foundry/noc-worker.mjs`, { headers });
+  const worker = await fetch(`${live.protected}/helm/noc-worker.mjs`, { headers });
   assert.match(worker.headers.get('content-type'), /^text\/javascript/);
   const stream = await fetch(`${live.protected}/api/sync?ready=1`, { headers });
   const reader = stream.body.getReader();
   try {
     assert.match(new TextDecoder().decode((await reader.read()).value), /event: snapshot\n.*\n\nevent: ready\n/s);
   } finally { await reader.cancel(); }
-  const wasm = await fetch(`${live.protected}/foundry/foundry.wasm`, { headers });
+  const wasm = await fetch(`${live.protected}/helm/foundry.wasm`, { headers });
   assert.equal(wasm.status, 200);
   assert.equal(wasm.headers.get('content-type'), 'application/wasm');
   assert.equal(wasm.headers.get('cache-control'), 'no-store');
   assert.equal(await wasm.text(), 'fixture:foundry.wasm');
-  assert.equal((await fetch(`${live.protected}/foundry/private.txt`, { headers })).status, 404);
-  assert.equal((await fetch(`${live.protected}/foundry/foundry.wasm`, {
+  assert.equal((await fetch(`${live.protected}/helm/private.txt`, { headers })).status, 404);
+  assert.equal((await fetch(`${live.protected}/helm/foundry.wasm`, {
     headers: { ...headers, Origin: 'https://example.test' },
   })).status, 403);
 });

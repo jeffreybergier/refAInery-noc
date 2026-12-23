@@ -1,6 +1,7 @@
 import { constants } from 'node:fs';
-import { open, readFile } from 'node:fs/promises';
+import { open, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { listenForFloor } from './floor-hub.js';
 import { listenForControl } from './control.js';
 import { createPatStore, readVaultPats } from './pats.js';
@@ -61,11 +62,17 @@ try {
     .map(async ([role, file]) => [role, await loadKey(file)])));
   const hub = await listenForFloor({ port, key: await loadKey(path), modules, routes: routing.routes });
   close.push(hub.close);
+  // Builds for the normal NOC listener are installed alongside the Helm checkout.
+  const bundle = fileURLToPath(new URL('../../refAInery-helm/build/noc-helm/', import.meta.url));
+  const helmDirectory = await stat(bundle).then(info => info.isDirectory() ? bundle : undefined, error => {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
   // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
   const listeners = await listenForWebListeners({ hub, pats, port: webPort, localPort, host, tls,
     publicOrigin: process.env.REFAINERY_NOC_PUBLIC_ORIGIN,
     messPreview: process.env.REFAINERY_NOC_MESS_PREVIEW === '1',
-    foundryDirectory: process.env.REFAINERY_NOC_FOUNDRY_DIR });
+    helmDirectory });
   close.push(listeners.close);
   // @relation(RF-SW-NOC-004, RF-SW-NOC-005, scope=line, role=Implementation)
   const control = await listenForControl({ path: socket, hub, pats });

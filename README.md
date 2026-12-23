@@ -86,17 +86,18 @@ Use a new directory per run. Open `http://127.0.0.1:18080/` and sign in with
 only the PAT-protected port 18080. Stop the script and delete the preview
 directory when finished.
 
-### Foundry SDL2 preview
+### HELM (SDL2)
 
-Set `REFAINERY_NOC_FOUNDRY_DIR` to the absolute path of a built Foundry WASM
-preview to enable `/foundry/` on the PAT-protected listener. An unset variable
-leaves the route disabled. The trusted-local listener does not serve it.
-NOC reads the named HTML, CSS, JavaScript and WASM assets at startup; it rejects
-an incomplete bundle and never serves arbitrary files from the directory.
-The bundle has its own isolation headers and does not change the legacy UI.
-Use it with an isolated fixture during development. The connected browser
-preview reads FLOOR without dispatching mutations. Its protected
-`/foundry/context` provides an opaque cache namespace, not a credential.
+Open `/helm` on the regular PAT-protected NOC origin. It redirects to `/helm/`
+and uses the normal NOC sign-in. The trusted-local listener does not serve it,
+and NOC’s existing homepage and routes are unchanged.
+
+At startup NOC loads the WASM bundle from the sibling checkout’s
+`refAInery-helm/build/noc-helm/` directory. If it is absent the route is disabled.
+See HELM’s README for build and installation commands. NOC serves only named
+assets with the cross-origin isolation headers required by WASM. HELM uses the
+shared SDL interface, reads live FLOOR sessions and transcripts, and does not
+send mutations. `/helm/context` supplies an opaque cache namespace, not a credential.
 For the browser client, `/api/sync?ready=1` emits a `ready` event with the
 current cursor after the initial snapshot or replay; existing sync callers
 need not opt in. The FLOOR transcript read accepts `format=text` for clients
