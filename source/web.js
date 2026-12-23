@@ -48,7 +48,7 @@ const queryKeys = new Map([
 export async function listenForWeb(options) {
   const feed = createSessionFeed(options.hub, options.pats, options.feedOptions);
   try {
-    const web = await listen(options, feed, false);
+    const web = await listen(options, feed, false, await loadFoundry(options.helmDirectory));
     return { ...web, close: () => { feed.close(); return web.close(); } };
   } catch (error) { feed.close(); throw error; }
 }
@@ -69,25 +69,24 @@ export async function listenForWebListeners({ localPort, ...options }) {
     await Promise.all(listeners.map(listener => listener.close()));
   };
   try {
+    const foundry = await loadFoundry(options.helmDirectory);
     // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-    const web = await listen(options, feed, false);
+    const web = await listen(options, feed, false, foundry);
     listeners.push(web);
     // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort, messPreview: options.messPreview }, feed, true);
+    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort, messPreview: options.messPreview }, feed, true, foundry);
     listeners.push(local);
     return { web, local, close };
   } catch (error) { await close(); throw error; }
 }
 
 // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, messPreview = false,
-  helmDirectory }, feed, localOnly) {
+async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, messPreview = false }, feed, localOnly, foundry) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
   if (host === 'localhost') host = '127.0.0.1';
   if (!['127.0.0.1', '0.0.0.0'].includes(host)) throw new Error('Invalid NOC web bind address.');
   if (host === '0.0.0.0' && (!tls || !origin)) throw new Error('Network bind requires TLS and an HTTPS public origin.');
-  const foundry = await loadFoundry(localOnly ? undefined : helmDirectory);
   const assets = new Map(await Promise.all(files.map(async ([route, file, mime]) => {
     const content = await readFile(new URL(file, import.meta.url));
     const hash = route.startsWith('/assets/') ? createHash('sha256').update(content).digest('hex') : undefined;
@@ -191,7 +190,8 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       // @relation(RF-SW-NOC-003, scope=range_end)
       }
       // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
-      if (!authenticate()) {
+      const identity = authenticate();
+      if (!identity) {
         return expected && browserPage && req.method === 'GET' ? signIn() : reject(401);
       // @relation(RF-SW-NOC-002, scope=range_end)
       }
@@ -205,11 +205,11 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       if (readMethod && path === '/goals') { res.writeHead(303, { Location: '/?tab=desk' }).end(); return; }
       if (readMethod) {
         if (path === '/helm/context' && foundry.has('/helm/')) {
-          // An opaque cache namespace, not a credential. Stable across browser
-          // sign-in and service restart; separate from the PAT lookup digest.
-          const credential = authenticate();
-          if (!credential) return reject(401);
-          const cacheScope = createHash('sha256').update('refainery-foundry-cache-v1:').update(credential).digest('hex');
+          // A cache namespace, not a credential. The local listener already
+          // trusts loopback and its browser storage is isolated by origin.
+          const scope = localOnly ? 'refainery-foundry-local-cache-v1' :
+            `refainery-foundry-cache-v1:${identity}`;
+          const cacheScope = createHash('sha256').update(scope).digest('hex');
           return send(200, { cacheScope });
         }
         const preview = foundry.get(path);

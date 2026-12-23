@@ -88,9 +88,10 @@ directory when finished.
 
 ### HELM (SDL2)
 
-Open `/helm` on the regular PAT-protected NOC origin. It redirects to `/helm/`
-and uses the normal NOC sign-in. The trusted-local listener does not serve it,
-and NOC’s existing homepage and routes are unchanged.
+On the NOC host, open `http://127.0.0.1:8000/helm` without signing in. On the
+PAT-protected NOC origin (including Tailscale), `/helm` still requires the normal
+NOC sign-in. Both URLs redirect to `/helm/` and serve the same SDL client.
+NOC’s existing homepage and routes are unchanged.
 
 At startup NOC loads the WASM bundle from the sibling checkout’s
 `refAInery-helm/build/noc-helm/` directory. If it is absent the route is disabled.
