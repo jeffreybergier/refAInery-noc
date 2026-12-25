@@ -9,12 +9,12 @@ import { listenForWebListeners } from '../source/web.js';
 const pat = `rfn_${'f'.repeat(64)}`;
 const bearer = { Authorization: `Bearer ${pat}` };
 
-async function fixture(t, helmDirectory) {
+async function fixture(t, helmDirectory, helmWrites = false) {
   const pats = createPatStore(() => [pat]);
   await pats.refresh();
   t.after(pats.close);
   const hub = { floorConnected: () => true, call: async () => ({ result: { rows: [], requests: [] } }) };
-  const opened = await listenForWebListeners({ hub, pats, port: 0, localPort: 0, helmDirectory });
+  const opened = await listenForWebListeners({ hub, pats, port: 0, localPort: 0, helmDirectory, helmWrites });
   t.after(opened.close);
   return { local: `http://127.0.0.1:${opened.local.port}`,
     protected: `http://127.0.0.1:${opened.web.port}` };
@@ -52,7 +52,14 @@ test('HELM only serves bundled assets and requires authentication on the protect
   assert.doesNotMatch(page.headers.get('content-security-policy'), /'unsafe-eval'|'unsafe-inline'/);
   const context = `${live.protected}/helm/context`;
   assert.equal((await fetch(context)).status, 401);
-  const scope = (await (await fetch(context, { headers })).json()).cacheScope;
+  const { cacheScope: scope, writes } = await (await fetch(context, { headers })).json();
+  assert.equal(writes, false);
+  const scoped = { ...headers, 'X-RefAInery-Cache-Scope': scope };
+  assert.equal((await fetch(`${live.protected}/api/status`, {
+    headers: { ...scoped, 'X-RefAInery-Cache-Scope': 'a'.repeat(64) },
+  })).status, 401);
+  assert.equal((await fetch(`${live.protected}/api/requests`, { method: 'POST',
+    headers: { ...scoped, Origin: live.protected, 'Content-Type': 'application/json' }, body: '{}' })).status, 403);
   assert.match(scope, /^[\da-f]{64}$/);
   assert.equal((await (await fetch(context, { headers: bearer })).json()).cacheScope, scope);
   const worker = await fetch(`${live.protected}/helm/noc-worker.mjs`, { headers });
@@ -75,6 +82,17 @@ test('HELM only serves bundled assets and requires authentication on the protect
   assert.equal((await fetch(`${live.protected}/helm/foundry.wasm`, {
     headers: { ...headers, Origin: 'https://example.test' },
   })).status, 403);
+});
+
+test('workspace write opt-in never applies to trusted loopback', async t => {
+  const live = await fixture(t, await bundle(t), true);
+  const remote = await fetch(`${live.protected}/helm/context`, { headers: bearer });
+  assert.equal((await remote.json()).writes, true);
+  const { cacheScope, writes } = await (await fetch(`${live.local}/helm/context`)).json();
+  assert.equal(writes, false);
+  assert.equal((await fetch(`${live.local}/api/requests`, { method: 'POST', headers: {
+    Origin: live.local, 'X-RefAInery-Cache-Scope': cacheScope, 'Content-Type': 'application/json',
+  }, body: '{}' })).status, 403);
 });
 
 test('an explicitly configured but incomplete Foundry bundle prevents startup', async t => {

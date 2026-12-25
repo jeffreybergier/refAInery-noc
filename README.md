@@ -99,6 +99,13 @@ See HELM’s README for build and installation commands. NOC serves only named
 assets with the cross-origin isolation headers required by WASM. HELM uses the
 shared SDL interface, reads live FLOOR sessions and transcripts, and does not
 send mutations. `/helm/context` supplies an opaque cache namespace, not a credential.
+
+Bundles with the optional HTML workspace expose `/helm/workspace.html` alongside
+SDL. The workspace uses a separate worker and credential-scoped IndexedDB.
+Workspace writes are disabled unless `REFAINERY_NOC_FOUNDRY_WRITES=1` on the
+protected listener. Leave this unset outside isolated testing. The loopback
+workspace is always read-only. This gate applies to scoped workspace requests,
+not to other NOC clients. No existing UI entry point is redirected.
 For the browser client, `/api/sync?ready=1` emits a `ready` event with the
 current cursor after the initial snapshot or replay; existing sync callers
 need not opt in. The FLOOR transcript read accepts `format=text` for clients

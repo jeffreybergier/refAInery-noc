@@ -81,7 +81,8 @@ export async function listenForWebListeners({ localPort, ...options }) {
 }
 
 // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, messPreview = false }, feed, localOnly, foundry) {
+async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, messPreview = false,
+  helmWrites = false }, feed, localOnly, foundry) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
   if (host === 'localhost') host = '127.0.0.1';
@@ -143,7 +144,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       const sessionPage = sessionPageRoute.test(path);
       const messPage = path === '/mess' || path === '/mess/mail';
       const messData = path === '/api/mess/preview';
-      const foundryPage = path === '/helm/' && foundry.has(path);
+      const foundryPage = (path === '/helm/' || path === '/helm/workspace.html') && foundry.has(path);
       const browserPage = sessionPage || messPage || foundryPage || path === '/' || path === '/floor' || path === '/sessions' || path === '/goals' || path === '/config';
       const session = sessionRoute.exec(path);
       const params = new URLSearchParams(query);
@@ -199,18 +200,23 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       if (!expected || (req.headers.origin && req.headers.origin !== expected) ||
           // @relation(RF-SW-NOC-003, scope=range_end)
           ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site'])) return reject(403);
+      // Bind workspace requests to the identity that opened its IndexedDB projection.
+      // Normal NOC clients do not send this header and retain their existing policy.
+      const cacheScope = () => createHash('sha256').update(localOnly ? 'refainery-foundry-local-cache-v1' :
+        `refainery-foundry-cache-v1:${identity}`).digest('hex');
+      const writes = !localOnly && helmWrites === true;
+      const expectedScope = req.headers['x-refainery-cache-scope'];
+      if (expectedScope !== undefined && path.startsWith('/api/')) {
+        if (!foundry.has('/helm/') || expectedScope !== cacheScope()) return reject(401);
+        if (!readMethod && !writes) return reject(403);
+      }
       // @relation(RF-SW-NOC-023, scope=line, role=Implementation)
       // The Goal Desk tab is retired: a bookmarked /goals lands on the sessions
       // page with the toolbar's settings popover already open.
       if (readMethod && path === '/goals') { res.writeHead(303, { Location: '/?tab=desk' }).end(); return; }
       if (readMethod) {
         if (path === '/helm/context' && foundry.has('/helm/')) {
-          // A cache namespace, not a credential. The local listener already
-          // trusts loopback and its browser storage is isolated by origin.
-          const scope = localOnly ? 'refainery-foundry-local-cache-v1' :
-            `refainery-foundry-cache-v1:${identity}`;
-          const cacheScope = createHash('sha256').update(scope).digest('hex');
-          return send(200, { cacheScope });
+          return send(200, { cacheScope: cacheScope(), writes });
         }
         const preview = foundry.get(path);
         if (preview) {
