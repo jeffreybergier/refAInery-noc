@@ -11,23 +11,17 @@ const files = new Map([
   [`${page}noc-worker.mjs`, ['noc-worker.mjs', 'text/javascript; charset=utf-8']],
   [`${page}noc-protocol.mjs`, ['noc-protocol.mjs', 'text/javascript; charset=utf-8']],
 ]);
-const workspaceFiles = [
-  [`${page}workspace.html`, ['workspace.html', 'text/html; charset=utf-8']],
-  [`${page}workspace.css`, ['workspace.css', 'text/css; charset=utf-8']],
-  ...['workspace-entry', 'workspace-worker', 'workspace-protocol', 'noc-actions', 'workspace',
-    'workspace-model', 'workspace-ui', 'floor-workspace', 'mess-workspace', 'mail-workspace'].map(name =>
-    [`${page}${name}.mjs`, [`${name}.mjs`, 'text/javascript; charset=utf-8']]),
-];
 const maxAsset = 16 * 1024 * 1024;
 
 export async function loadFoundry(directory) {
   if (directory === undefined) return new Map();
   if (!isAbsolute(directory)) throw new Error('Foundry needs an absolute bundle directory.');
-  // Existing SDL-only bundles remain valid. A workspace must ship as a complete set.
   const assets = [...files];
-  if (await stat(join(directory, 'workspace.html')).catch(error => {
+  // Permit rolling back to a pre-persistence SDL bundle.
+  const storage = 'noc-storage.mjs';
+  if (await stat(join(directory, storage)).catch(error => {
     if (error.code !== 'ENOENT') throw error;
-  })) assets.push(...workspaceFiles);
+  })) assets.push([`${page}${storage}`, [storage, 'text/javascript; charset=utf-8']]);
   return new Map(await Promise.all(assets.map(async ([route, [file, mime]]) => {
     const fd = await open(join(directory, file), 'r');
     try {

@@ -9,12 +9,12 @@ import { listenForWebListeners } from '../source/web.js';
 const pat = `rfn_${'f'.repeat(64)}`;
 const bearer = { Authorization: `Bearer ${pat}` };
 
-async function fixture(t, helmDirectory, helmWrites = false) {
+async function fixture(t, helmDirectory) {
   const pats = createPatStore(() => [pat]);
   await pats.refresh();
   t.after(pats.close);
   const hub = { floorConnected: () => true, call: async () => ({ result: { rows: [], requests: [] } }) };
-  const opened = await listenForWebListeners({ hub, pats, port: 0, localPort: 0, helmDirectory, helmWrites });
+  const opened = await listenForWebListeners({ hub, pats, port: 0, localPort: 0, helmDirectory });
   t.after(opened.close);
   return { local: `http://127.0.0.1:${opened.local.port}`,
     protected: `http://127.0.0.1:${opened.web.port}` };
@@ -53,7 +53,7 @@ test('HELM only serves bundled assets and requires authentication on the protect
   const context = `${live.protected}/helm/context`;
   assert.equal((await fetch(context)).status, 401);
   const { cacheScope: scope, writes } = await (await fetch(context, { headers })).json();
-  assert.equal(writes, false);
+  assert.equal(writes, true);
   const scoped = { ...headers, 'X-RefAInery-Cache-Scope': scope };
   assert.equal((await fetch(`${live.protected}/api/status`, {
     headers: { ...scoped, 'X-RefAInery-Cache-Scope': 'a'.repeat(64) },
@@ -84,15 +84,21 @@ test('HELM only serves bundled assets and requires authentication on the protect
   })).status, 403);
 });
 
-test('workspace write opt-in never applies to trusted loopback', async t => {
-  const live = await fixture(t, await bundle(t), true);
-  const remote = await fetch(`${live.protected}/helm/context`, { headers: bearer });
-  assert.equal((await remote.json()).writes, true);
-  const { cacheScope, writes } = await (await fetch(`${live.local}/helm/context`)).json();
-  assert.equal(writes, false);
-  assert.equal((await fetch(`${live.local}/api/requests`, { method: 'POST', headers: {
-    Origin: live.local, 'X-RefAInery-Cache-Scope': cacheScope, 'Content-Type': 'application/json',
-  }, body: '{}' })).status, 403);
+test('both HELM listeners use normal NOC write authorization and ignore retired workspace assets', async t => {
+  const dir = await bundle(t);
+  await writeFile(join(dir, 'workspace.html'), 'obsolete');
+  const live = await fixture(t, dir);
+  for (const [origin, auth] of [[live.local, {}], [live.protected, bearer]]) {
+    const { cacheScope, writes } = await (await fetch(`${origin}/helm/context`, {headers: auth})).json();
+    assert.equal(writes, true);
+    assert.equal((await fetch(`${origin}/helm/workspace.html`, {headers: auth})).status, 404);
+    const headers = {...auth, Origin: origin, 'X-RefAInery-Cache-Scope': cacheScope,
+      'Content-Type': 'application/json', 'X-RefAInery-Request': 'mess-send'};
+    const post = h => fetch(`${origin}/api/mess/send`, {method:'POST', headers:h, body:'{}'});
+    assert.equal((await post(headers)).status, 400);
+    assert.equal((await post({...headers, 'X-RefAInery-Cache-Scope': 'wrong'})).status, 401);
+    assert.equal((await post({...headers, Origin:'https://other.test'})).status, 403);
+  }
 });
 
 test('an explicitly configured but incomplete Foundry bundle prevents startup', async t => {
