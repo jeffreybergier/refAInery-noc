@@ -175,6 +175,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
     const { promise, resolve } = Promise.withResolvers();
     const session = role === 'floor' && ['floor.sessionSnapshot', 'floor.sessionOperation'].includes(method);
     const timeout = setTimeout(() => disconnect(peer), session ? (params?.op === 'config' ? 40000 : 15000) :
+      role === 'rec' ? (method === 'rec.media' ? 15000 : 6000) :
       role === 'mess' && method === 'mess.mail' ? 26000 :
       role === 'mess' && method === 'mess.packs' ? (['import', 'list'].includes(params?.action) ? 74000 : 18000) :
       role === 'mess' && (method === 'mess.read' || method === 'mess.media' || method === 'mess.send' && params?.artwork) ? 15000 :
@@ -184,7 +185,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
     const sessionOperation = role === 'floor' && method === 'floor.sessionOperation';
     const check = sessionOperation && params?.op === 'reply' ? validReplyReceipt :
       role === 'floor' && Object.hasOwn(validReceipt, method) ? validReceipt[method] : undefined;
-    const mutation = check || (sessionOperation && params?.op === 'prompt');
+    const mutation = check || (sessionOperation && params?.op === 'prompt') || (role === 'rec' && method === 'rec.read');
     // @relation(RF-SW-NOC-007, scope=range_start, role=Implementation)
     peer.pending.set(id, {
       // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
@@ -213,6 +214,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
   return {
     port: server.address().port,
     call, callModule, notify,
+    moduleConfigured: role => credentials.has(role),
     floorConnected: () => !!peers.get('floor')?.registered,
     setSessionMonitoring(active) { return call('floor.sessionMonitor', active); },
     onFloorChange(handler) { events.on('floorChanged', handler); return () => events.off('floorChanged', handler); },

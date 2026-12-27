@@ -30,6 +30,7 @@ const files = [
 const sessionPageRoute = /^\/sessions\/[a-f0-9]{64}$/;
 const sessionRoute = /^\/api\/pi-sessions\/([a-f0-9]{64})(?:\/(statistics(?:\/responses)?|read|prompt|reply))?$/;
 const sessionPageQueryKeys = ['tier', 'order', 'errors', 'usage', 'tip'];
+import { recQueries, recRequest } from './rec.js';
 const mailPath = '/api/mess/mail';
 const mailReads = new Map([
   ['sync', ['since', 'page', 'bodies']],
@@ -41,7 +42,7 @@ const mailReads = new Map([
 ].map(([action, fields]) => [`${mailPath}/${action}`, fields]));
 const queryKeys = new Map([
   ['/', ['tab']], ['/floor', ['tab']], ['/sessions', ['tab']],
-  ...messReadQueries, ...mailReads,
+  ...messReadQueries, ...mailReads, ...recQueries,
   ['/api/config', ['refresh']], ['/api/pi-sessions/events', ['key']], ['/api/sync', ['cursor', 'ready']],
   ['detail', ['offset', 'tip', 'tier', 'order', 'errors', 'usage', 'after', 'format']], ['statistics/responses', ['offset']],
 ]);
@@ -207,6 +208,19 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       const expectedScope = req.headers['x-refainery-cache-scope'];
       if (expectedScope !== undefined && path.startsWith('/api/')) {
         if (!foundry.has('/helm/') || expectedScope !== cacheScope()) return reject(401);
+      }
+      if ((readMethod && recQueries.has(path)) || (req.method === 'POST' && path === '/api/rec/read')) {
+        let input = Object.fromEntries(params);
+        if (!readMethod) {
+          if (!sameOrigin || req.headers['x-refainery-request'] !== 'rec-read') return reject(403);
+          if (req.headers['content-type'] !== 'application/json') return reject(415);
+          try { input = JSON.parse(await body(2048)); }
+          catch (error) { return reject(error.status ?? 400); }
+          if (!authenticate()) return reject(401);
+        }
+        const answer = await recRequest(hub, path, input);
+        if (!authenticate()) return reject(401);
+        return answer.result ? send(200, answer.result, answer.mime) : reject(answer.status ?? 503);
       }
       // @relation(RF-SW-NOC-023, scope=line, role=Implementation)
       // The Goal Desk tab is retired: a bookmarked /goals lands on the sessions
