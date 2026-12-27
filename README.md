@@ -175,6 +175,7 @@ retry automatically.
 | HTTP route | Contract |
 | --- | --- |
 | `GET /api/status`, `GET /api/roots` | FLOOR readiness and eligible roots. |
+| `POST /api/mess/read` | `X-RefAInery-Request: mess-read`; JSON `{ id, event }`. Explicitly sends public and private Matrix receipts and advances the personal marker. Disabled for previews. |
 | `GET /api/requests`, `GET /api/requests/:id` | Active request summaries only. |
 | `GET /api/request-state/:id` | Current authoritative state for a known request, including terminal states; 503 if unavailable. |
 | `POST /api/requests` | `X-RefAInery-Request: submit`; JSON `{ goal, operationId, root?, priority? }`. |

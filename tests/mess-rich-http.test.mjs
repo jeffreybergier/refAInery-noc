@@ -57,5 +57,16 @@ test('rich Matrix routes use listener authorization and serve only safe inline m
   post.headers['X-RefAInery-Request'] = 'mess-packs';
   assert.equal((await fetch(remote + packs, post)).status, 200);
   assert.deepEqual(calls.at(-1), ['mess', 'mess.packs', { action: 'import', id, pack, asset: undefined }]);
+
+  const read = '/api/mess/read', receipt = {id,event:'$one'}, prior = calls.length;
+  post.body = JSON.stringify(receipt);
+  assert.equal((await fetch(remote + read, post)).status,403);
+  post.headers['X-RefAInery-Request'] = 'mess-read';
+  assert.equal((await fetch(remote + read, {...post,headers:{...post.headers, Authorization:''}})).status,401);
+  assert.equal((await fetch(remote + read, {...post,headers:{...post.headers, Origin:local}})).status,403);
+  assert.equal((await fetch(remote + read, {...post,body:JSON.stringify({id,event:'bad'})})).status,400);
+  assert.equal(calls.length,prior);
+  assert.equal((await fetch(remote + read,post)).status,200);
+  assert.deepEqual(calls.at(-1),['mess','mess.read',receipt]);
 });
 // @relation(RF-SWT-MESS-014, RF-SWT-MESS-015, scope=range_end)

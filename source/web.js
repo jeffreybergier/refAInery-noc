@@ -6,7 +6,7 @@ import { bodyLimit, failure, intake } from './intake.js';
 import { createSessionFeed, cursorPattern, sessionKey } from './session-feed.js';
 import { createMessFeed } from './mess-feed.js';
 import { messPreviewData } from './mess-preview.js';
-import { mediaPath, messReadQueries, packMediaPath, packMess, packsPath, readMess, sendMess, sendPath } from './mess-reads.js';
+import { markMessRead, mediaPath, messReadQueries, packMediaPath, packMess, packsPath, readMess, receiptPath, sendMess, sendPath } from './mess-reads.js';
 import { messMediaResponse } from './mess-media.js';
 import { foundryHeaders, loadFoundry } from './foundry-preview.js';
 
@@ -332,14 +332,15 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
         if (!authenticate()) return reject(401);
         return answer.result ? send(200, answer.result) : reject(answer.status ?? 503);
       }
-      if (path === sendPath && req.method === 'POST') {
-        if (!sameOrigin || req.headers['x-refainery-request'] !== 'mess-send') return reject(403);
+      if ((path === sendPath || path === receiptPath) && req.method === 'POST') {
+        const receipt = path === receiptPath;
+        if (!sameOrigin || req.headers['x-refainery-request'] !== (receipt ? 'mess-read' : 'mess-send')) return reject(403);
         if (req.headers['content-type'] !== 'application/json') return reject(415);
         let message;
         try { message = JSON.parse(await body(16384)); }
         catch (error) { return reject(error.status ?? 400); }
         if (!authenticate()) return reject(401);
-        const answer = await sendMess(hub, messPreview, message);
+        const answer = await (receipt ? markMessRead : sendMess)(hub, messPreview, message);
         if (!authenticate()) return reject(401);
         return answer.result ? send(200, answer.result) : reject(answer.status ?? 503);
       }
