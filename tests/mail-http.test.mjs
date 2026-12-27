@@ -35,11 +35,15 @@ test('mail has its own authenticated page and bounded reads and mutations', asyn
   assert.equal((await fetch(url + '/list?account=two&mailbox=native%2FInbox&page=cursor')).status, 200);
   assert.deepEqual(calls, [['mess', 'mess.mail', { action: 'queue', input: { token: 'fixture' } }],
     ['mess', 'mess.mail', { action: 'list', input: { account: 'two', mailbox: 'native/Inbox', page: 'cursor' } }]]);
+  assert.equal((await fetch(remote + path + '/sync')).status, 401);
+  assert.equal((await fetch(local + path + '/sync?since=cursor')).status, 200);
+  assert.deepEqual(calls.at(-1), ['mess','mess.mail',{action:'sync',input:{since:'cursor'}}]);
   assert.match(await (await fetch(local + '/mess/mail')).text(), /Mailboxes/);
   const preview = await listenForWebListeners({ hub, pats, port: 0, localPort: 0, messPreview: true });
   t.after(preview.close);
   assert.equal((await fetch(`http://127.0.0.1:${preview.local.port}${path}/accounts`)).status, 403);
-  assert.equal(calls.length, 2);
+  assert.equal((await fetch(`http://127.0.0.1:${preview.local.port}${path}/sync`)).status, 403);
+  assert.equal(calls.length, 3);
 });
 
 // @relation(RF-SW-MAIL-005, RF-SW-MAIL-006, scope=line, role=Test)

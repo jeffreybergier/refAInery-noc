@@ -32,6 +32,7 @@ const sessionRoute = /^\/api\/pi-sessions\/([a-f0-9]{64})(?:\/(statistics(?:\/re
 const sessionPageQueryKeys = ['tier', 'order', 'errors', 'usage', 'tip'];
 const mailPath = '/api/mess/mail';
 const mailReads = new Map([
+  ['sync', ['since', 'page', 'bodies']],
   ['accounts', []], ['mailboxes', ['account']], ['list', ['account', 'mailbox', 'page']],
   ['read', ['account', 'mailbox', 'id']], ['thread', ['account', 'id']],
   ['search', ['account', 'mailbox', 'field', 'query', 'page']],
