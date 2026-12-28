@@ -1,0 +1,69 @@
+#!/usr/bin/node
+'use strict';
+// Executed at /usr/bin/yt-dlp only inside the REC mount/network namespace.
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const after = flag => args[args.indexOf(flag) + 1];
+const root = '/fixture';
+const control = () => JSON.parse(fs.readFileSync(`${root}/provider.json`));
+const mark = name => fs.appendFileSync(`${root}/provider.ndjson`, JSON.stringify({ name }) + '\n');
+const reject = () => { process.stderr.write('ERROR: fixture rejected unexpected extractor input\n'); process.exit(2); };
+const a = 'fixtureA001', b = 'fixtureB001';
+const p = 'PLmediaFixture01', q = 'PLmediaFixture02', empty = 'PLmediaFixture03';
+const row = (id, title, duration, occurrence) => ({ id, title, duration, channel: 'Fixture Studio',
+  availability: 'public', upload_date: '20240229', set_video_id: occurrence });
+const first = row(a, 'Fixture Test Pattern', 4, 'first');
+const second = row(b, 'Fixture Long Pattern', 600, 'second');
+const emit = value => process.stdout.write(JSON.stringify(value) + '\n');
+process.stderr.write('REC-OBSERVER: 1\n');
+if (args.includes('--simulate') && args.includes('--load-info-json') && !args.includes('--cookies')) process.exit(0);
+if (!args.includes('--cookies') || after('--cookies') !== 'cookies.txt' ||
+    !/^# Netscape HTTP Cookie File\n\.youtube\.com\tTRUE\t\/\tTRUE\t0\tSAPISID\tFIXTURE-[a-f0-9]{64}\n$/.test(fs.readFileSync('cookies.txt', 'utf8'))) reject();
+
+async function run() {
+  const { fault, variant } = control();
+  if (args.includes('--flat-playlist')) {
+    const target = args.at(-1);
+    const id = target === 'https://www.youtube.com/feed/playlists' ? 'playlists' :
+      /^https:\/\/www\.youtube\.com\/playlist\?list=([A-Za-z0-9]+)$/.exec(target)?.[1];
+    const entriesById = {
+      playlists: [p, q, empty, 'WL', 'LL', p].map(id => ({ id })),
+      WL: [first], LL: [second], [empty]: [], [q]: [first],
+      [p]: [first, second, { ...first, set_video_id: 'duplicate' }, null,
+        ...Array.from({ length: 70 }, (_, i) => ({ ...first, set_video_id: `occurrence-${i}` }))],
+    };
+    if (!Object.hasOwn(entriesById, id)) reject();
+    if (variant === 'reordered') {
+      entriesById[p].reverse();
+      entriesById.playlists = entriesById.playlists.filter(item => item.id !== q);
+    }
+    mark(id === 'playlists' ? 'index' : 'playlist');
+    if (fault === 'offline') { process.stderr.write('ERROR: network unreachable\n'); process.exitCode = 1; return; }
+    if (fault === 'auth-expired') { process.stderr.write('ERROR: Sign in to confirm you’re not a bot\n'); process.exitCode = 1; return; }
+    const entries = entriesById[id];
+    process.stderr.write('REC-CATALOG-COMPLETE: 1\n');
+    emit({ _type: 'playlist', extractor_key: 'YoutubeTab', id, title: id === p ?
+      (variant === 'reordered' ? 'Fixture Reordered' : 'Fixture Repeats') : id === q ? 'Fixture Shared' : id === empty ? 'Fixture Empty' : id,
+    playlist_count: entries.length, ...(fault === 'incomplete' && id === p && { continuation: 'unfinished' }), entries });
+  } else if (args.includes('--dump-single-json')) {
+    const id = /^https:\/\/www\.youtube\.com\/watch\?v=(fixture[AB]001)$/.exec(args.at(-1))?.[1];
+    if (!id) reject();
+    mark('metadata');
+    const file = id === a ? 'short.mp4' : 'long.mp4';
+    emit({ id, formats: [{ format_id: 'fixture', ext: 'mp4', protocol: 'https', height: id === a ? 360 : 144,
+      url: 'https://fixture.googlevideo.com/videoplayback', vcodec: 'avc1.42c01f', acodec: 'mp4a.40.2',
+      filesize: fs.statSync(`${root}/${file}`).size }] });
+  } else if (args.includes('--load-info-json') && args.includes('-o')) {
+    const info = JSON.parse(fs.readFileSync(after('--load-info-json'), 'utf8'));
+    const output = after('-o');
+    if (![a, b].includes(info.id) || info.url !== 'https://fixture.googlevideo.com/videoplayback' ||
+        !/^\/fixture\/state\/rec\/media\/work\/[a-f0-9]{64}\/\.yt-media-[\w-]+\/track-0\.mp4$/.test(output)) reject();
+    mark('download');
+    while (control().fault === 'hold-download') await new Promise(resolve => setTimeout(resolve, 25));
+    if (control().fault === 'corrupt-download') fs.writeFileSync(output, 'fixture invalid MP4', { flag: 'wx' });
+    else fs.copyFileSync(`${root}/${info.id === a ? 'short.mp4' : 'long.mp4'}`, output, fs.constants.COPYFILE_EXCL);
+    const size = fs.statSync(output).size;
+    process.stdout.write(`rec-progress:${size}\t${size}\t0\n`);
+  } else reject();
+}
+run().catch(reject);
