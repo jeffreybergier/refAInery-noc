@@ -8,11 +8,12 @@ import { createMessFeed } from './mess-feed.js';
 import { markMessRead, mediaPath, messReadQueries, packMediaPath, packMess, packsPath, readMess, receiptPath, sendMess, sendPath } from './mess-reads.js';
 import { messMediaResponse } from './mess-media.js';
 import { helmHeaders, loadHelm } from './helm.js';
+import { docFormat, documentQueries, documentResponse, selectorsOK, withoutMailHTML } from './document-wire.js';
+import { recQueries, recRequest } from './rec.js';
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
 const sessionRoute = /^\/api\/pi-sessions\/([a-f0-9]{64})(?:\/(statistics(?:\/responses)?|read|prompt|reply))?$/;
-import { recQueries, recRequest } from './rec.js';
 const mailPath = '/api/mess/mail';
 const mailReads = new Map([
   ['sync', ['since', 'page', 'bodies']],
@@ -82,14 +83,16 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-    const send = (status, body, mime = 'application/json; charset=utf-8') => {
+    const write = (status, bytes, mime = 'application/json; charset=utf-8') => {
       // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
       if (status === 401) res.setHeader('WWW-Authenticate', 'Bearer');
       // no-referrer also suppresses the Origin needed for same-origin browser POSTs.
       if (mime === html) res.setHeader('Referrer-Policy', 'same-origin');
       res.writeHead(status, { 'Content-Type': mime });
-      res.end(mime.startsWith('application/json') ? JSON.stringify(body) : body);
+      res.end(bytes);
     };
+    const send = (status, body, mime = 'application/json; charset=utf-8') =>
+      write(status, mime.startsWith('application/json') ? JSON.stringify(body) : body, mime);
     const reject = status => send(status, failure(status).body);
     function signIn(invalid = false) {
       res.setHeader('Content-Security-Policy', `default-src 'none'; style-src 'sha256-${loginHash}'; img-src data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`);
@@ -115,8 +118,13 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       const browserPage = path === '/';
       const session = sessionRoute.exec(path);
       const params = new URLSearchParams(query);
-      const allowed = queryKeys.get(path) ?? (session && queryKeys.get(session[2] ?? 'detail')) ?? [];
-      if ([...params].some(([name, value]) => /rfn_[a-f0-9]{64}/i.test(value) || !allowed?.includes(name))) return reject(401);
+      const route = session ? session[2] ?? 'detail' : path;
+      const allowed = queryKeys.get(route) ?? [];
+      const documentKeys = documentQueries.get(route);
+      const v1 = params.get('format') === docFormat;
+      if ([...params.values()].some(value => /rfn_[a-f0-9]{64}/i.test(value))) return reject(401);
+      const unknown = [...params.keys()].some(name => !allowed.includes(name) && !documentKeys?.includes(name));
+      if (unknown && !v1) return reject(401);
       if ([...params.keys()].some(name => params.getAll(name).length !== 1)) return reject(400);
       // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
       const authority = req.headers.host;
@@ -168,8 +176,27 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       if (expectedScope !== undefined && path.startsWith('/api/')) {
         if (!helm.has('/') || expectedScope !== cacheScope()) return reject(401);
       }
+      // @relation(RF-SW-DOC-006, scope=range_start, role=Implementation)
+      const inputQuery = Object.fromEntries(params);
+      const hasDocumentSelector = documentKeys && (params.has('format') || documentKeys.some(key => params.has(key)));
+      if (v1 || hasDocumentSelector || path === `${mailPath}/content`) {
+        if (!readMethod || unknown || !documentKeys || !selectorsOK(route,inputQuery)) return reject(400);
+        // URLSearchParams replaces invalid UTF-8. Do not forward a different
+        // identity than the one the caller actually encoded.
+        if (v1 || params.has('ref')) {
+          try { decodeURIComponent(query); } catch { return reject(400); }
+        }
+      }
+      const stillAuthorized = () => authenticate() === identity;
+      function sendDocument(answer) {
+        if (!stillAuthorized()) return reject(401);
+        if (answer.status) return reject(answer.status);
+        const {json,status} = documentResponse(route,answer.result,inputQuery);
+        return status ? reject(status) : write(200,json);
+      }
+      // @relation(RF-SW-DOC-006, scope=range_end)
       if ((readMethod && recQueries.has(path)) || (req.method === 'POST' && path === '/api/rec/read')) {
-        let input = Object.fromEntries(params);
+        let input = inputQuery;
         if (!readMethod) {
           if (!sameOrigin || req.headers['x-refainery-request'] !== 'rec-read') return reject(403);
           if (req.headers['content-type'] !== 'application/json') return reject(415);
@@ -177,8 +204,9 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
           catch (error) { return reject(error.status ?? 400); }
           if (!authenticate()) return reject(401);
         }
-        const answer = await recRequest(hub, path, input);
-        if (!authenticate()) return reject(401);
+        const answer = await recRequest(hub, path, input, stillAuthorized);
+        if (v1 && path !== '/api/rec/media') return sendDocument(answer);
+        if (!stillAuthorized()) return reject(401);
         return answer.result ? send(200, answer.result, answer.mime) : reject(answer.status ?? 503);
       }
       if (readMethod) {
@@ -202,6 +230,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         if (messReadQueries.some(([route]) => route === path)) {
           if (path === packsPath) res.setTimeout(78000);
           const answer = await readMess(hub, path, params);
+          if (v1) return sendDocument(answer);
           if (!authenticate()) return reject(401);
           if ((path === mediaPath || path === packMediaPath) && answer.result) {
             const media = messMediaResponse(answer.result, params.has('download'));
@@ -239,7 +268,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       }
       // @relation(RF-SW-MAIL-003, scope=line, role=Implementation)
       if ((readMethod && mailReads.has(path)) || (path === mailPath && req.method === 'POST')) {
-        let action = path.slice(mailPath.length + 1), input = Object.fromEntries(params);
+        let action = path.slice(mailPath.length + 1), input = inputQuery;
         if (!readMethod) {
           if (!sameOrigin || req.headers['x-refainery-request'] !== 'mess-mail') return reject(403);
           if (req.headers['content-type'] !== 'application/json') return reject(415);
@@ -251,6 +280,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         }
         if (!authenticate()) return reject(401);
         const answer = await hub.callModule?.('mess', 'mess.mail', { action, input });
+        if (v1) return sendDocument(answer ?? {status:503});
         if (!authenticate()) return reject(401);
         if (!answer?.result) return reject(answer?.status ?? 503);
         // @relation(RF-SW-MAIL-005, scope=line, role=Implementation)
@@ -268,6 +298,8 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
           res.setHeader('Content-Length', bytes.length);
           return send(200, bytes, 'application/octet-stream');
         }
+        // @relation(RF-SW-MAIL-DOC-001, scope=line, role=Implementation)
+        if (readMethod) return write(200,JSON.stringify(answer.result,withoutMailHTML));
         return send(200, answer.result);
       }
       if (path === packsPath && req.method === 'POST') {
@@ -338,7 +370,9 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         // @relation(RF-SW-NOC-008, scope=range_end)
         }
         // @relation(RF-SW-NOC-008, RF-SW-NOC-009, scope=line, role=Implementation)
-        const { result, status, detail } = await hub.call('floor.sessionOperation', reply ? { op, key: session[1], ...replyBody } : { op, key: session?.[1], query, prompt });
+        const answer = await hub.call('floor.sessionOperation', reply ? { op, key: session[1], ...replyBody } : { op, key: session?.[1], query, prompt });
+        if (v1) return sendDocument(answer);
+        const { result, status, detail } = answer;
         // @relation(RF-SW-NOC-002, scope=line, role=Implementation)
         if (!authenticate()) return reject(401);
         // @relation(RF-SW-NOC-012, RF-SW-NOC-007, scope=range_start, role=Implementation)

@@ -1,3 +1,4 @@
+import { docFormat, selectorsOK } from './document-wire.js';
 
 const conversationPath = '/api/mess/conversations';
 export const sendPath = '/api/mess/send';
@@ -50,6 +51,16 @@ export async function readMess(hub, path, params) {
   const list = path === conversationPath;
   const id = params.get('id'), after = params.get('after'), from = params.get('from');
   const rich = richReads.get(path);
+  // @relation(RF-SW-DOC-006, scope=range_start, role=Implementation)
+  if (params.get('format') === docFormat) {
+    const input = Object.fromEntries(params);
+    if (!selectorsOK(path,input)) return {status:400};
+    // Owner IDs are opaque outside Matrix. MESS decides which adapter owns
+    // them and rechecks its grants; NOC never routes to a provider directly.
+    if (input.part !== undefined) input.part = Number(input.part);
+    return await hub.callModule?.('mess', rich ?? 'mess.history', input) ?? {status:503};
+  }
+  // @relation(RF-SW-DOC-006, scope=range_end)
   if (rich) {
     const event = params.get('event'), kind = params.get('kind'), part = params.get('part');
     if (!matrixRoom(id) || !/^\$[^\s/\x00-\x1f\x7f]{1,499}$/u.test(event ?? '') || (from !== null && !cursorOK(from)) ||
