@@ -183,7 +183,7 @@ test('FLOOR forwards transcript cursors and filter-scoped continuation; peer den
   assert.equal(old.status,200);
 });
 
-// @relation(RF-SW-TEST-DOC-006, scope=line, role=Test)
+// @relation(RF-SW-TEST-DOC-006, RF-SW-TEST-MAIL-DOC-001, scope=line, role=Test)
 test('mail cutover blocks legacy HTML retrieval and fails closed on old V1 producers', async t => {
   const {get,handlers,calls,local} = await fixture(t);
   handlers.set('mess', () => success({id:'42',text:'literal *',html:'<img src="https://example.invalid">',hasHtml:true,htmlOnly:true}));
