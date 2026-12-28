@@ -4,7 +4,7 @@ import { createPatStore } from '../source/pats.js';
 import { listenForWebListeners } from '../source/web.js';
 
 // @relation(RF-SW-MAIL-003, scope=line, role=Test)
-test('mail has its own authenticated page and bounded reads and mutations', async t => {
+test('mail requires authenticated, bounded reads and mutations', async t => {
   const calls = [];
   const pat = `rfn_${'9'.repeat(64)}`;
   const pats = createPatStore(() => [pat]);
@@ -20,7 +20,6 @@ test('mail has its own authenticated page and bounded reads and mutations', asyn
   const path = '/api/mess/mail';
   const url = local + path;
   assert.equal((await fetch(remote + path + '/accounts')).status, 401);
-  assert.equal((await fetch(remote + '/mess/mail')).status, 401);
   assert.equal((await fetch(url + '/accounts?account=wrong')).status, 401);
   const write = (headers, body = JSON.stringify({ action: 'queue', token: 'fixture' })) => fetch(url, {
     method: 'POST', headers: { Origin: local, 'Content-Type': 'application/json', ...headers }, body,
@@ -38,11 +37,6 @@ test('mail has its own authenticated page and bounded reads and mutations', asyn
   assert.equal((await fetch(remote + path + '/sync')).status, 401);
   assert.equal((await fetch(local + path + '/sync?since=cursor')).status, 200);
   assert.deepEqual(calls.at(-1), ['mess','mess.mail',{action:'sync',input:{since:'cursor'}}]);
-  assert.match(await (await fetch(local + '/mess/mail')).text(), /Mailboxes/);
-  const preview = await listenForWebListeners({ hub, pats, port: 0, localPort: 0, messPreview: true });
-  t.after(preview.close);
-  assert.equal((await fetch(`http://127.0.0.1:${preview.local.port}${path}/accounts`)).status, 403);
-  assert.equal((await fetch(`http://127.0.0.1:${preview.local.port}${path}/sync`)).status, 403);
   assert.equal(calls.length, 3);
 });
 

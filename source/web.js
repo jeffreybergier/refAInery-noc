@@ -5,31 +5,13 @@ import { createServer as createSecureServer } from 'node:https';
 import { bodyLimit, failure, intake } from './intake.js';
 import { createSessionFeed, cursorPattern, sessionKey } from './session-feed.js';
 import { createMessFeed } from './mess-feed.js';
-import { messPreviewData } from './mess-preview.js';
 import { markMessRead, mediaPath, messReadQueries, packMediaPath, packMess, packsPath, readMess, receiptPath, sendMess, sendPath } from './mess-reads.js';
 import { messMediaResponse } from './mess-media.js';
-import { foundryHeaders, loadFoundry } from './foundry-preview.js';
+import { foundryHeaders, loadFoundry } from './helm.js';
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
-const scripts = ['desk', 'session-ui', 'session-detail', 'session-list', 'sessions', 'session-actions', 'config-view', 'noc-home', 'mess', 'mess-packs', 'mess-compose', 'mess-timeline', 'mess-rich', 'mess-mail'];
-const styles = ['refainery', 'sessions', 'session-detail', 'config'];
-const javascript = 'text/javascript; charset=utf-8', css = 'text/css; charset=utf-8';
-const files = [
-  ['/', './public/noc-home.html', html],
-  ['/floor', './public/sessions.html', html],
-  ['/mess', './public/mess.html', html],
-  ['/mess/mail', './public/mess-mail.html', html],
-  // @relation(RF-SW-NOC-029, scope=line, role=Implementation)
-  ['/config', './public/config.html', html],
-  ['detail', './public/session-detail.html', html],
-  ['/assets/bootstrap.min.css', '../node_modules/bootstrap/dist/css/bootstrap.min.css', css],
-  ...scripts.map(name => [`/assets/${name}.js`, `./public/${name}.js`, javascript]),
-  ...styles.map(name => [`/assets/${name}.css`, `./public/${name}.css`, css]),
-];
-const sessionPageRoute = /^\/sessions\/[a-f0-9]{64}$/;
 const sessionRoute = /^\/api\/pi-sessions\/([a-f0-9]{64})(?:\/(statistics(?:\/responses)?|read|prompt|reply))?$/;
-const sessionPageQueryKeys = ['tier', 'order', 'errors', 'usage', 'tip'];
 import { recQueries, recRequest } from './rec.js';
 const mailPath = '/api/mess/mail';
 const mailReads = new Map([
@@ -41,7 +23,6 @@ const mailReads = new Map([
   ['outbox', ['account']],
 ].map(([action, fields]) => [`${mailPath}/${action}`, fields]));
 const queryKeys = new Map([
-  ['/', ['tab']], ['/floor', ['tab']], ['/sessions', ['tab']],
   ...messReadQueries, ...mailReads, ...recQueries,
   ['/api/config', ['refresh']], ['/api/pi-sessions/events', ['key']], ['/api/sync', ['cursor', 'ready']],
   ['detail', ['offset', 'tip', 'tier', 'order', 'errors', 'usage', 'after', 'format']], ['statistics/responses', ['offset']],
@@ -76,32 +57,21 @@ export async function listenForWebListeners({ localPort, ...options }) {
     const web = await listen(options, feed, false, foundry);
     listeners.push(web);
     // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort, messPreview: options.messPreview }, feed, true, foundry);
+    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort }, feed, true, foundry);
     listeners.push(local);
     return { web, local, close };
   } catch (error) { await close(); throw error; }
 }
 
 // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, messPreview = false }, feed, localOnly, foundry) {
+async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }, feed, localOnly, foundry) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
   if (host === 'localhost') host = '127.0.0.1';
   if (!['127.0.0.1', '0.0.0.0'].includes(host)) throw new Error('Invalid NOC web bind address.');
   if (host === '0.0.0.0' && (!tls || !origin)) throw new Error('Network bind requires TLS and an HTTPS public origin.');
-  const assets = new Map(await Promise.all(files.map(async ([route, file, mime]) => {
-    const content = await readFile(new URL(file, import.meta.url));
-    const hash = route.startsWith('/assets/') ? createHash('sha256').update(content).digest('hex') : undefined;
-    return [route, { content, mime, hash }];
-  })));
-  for (const page of assets.values()) if (page.mime === html) {
-    page.content = page.content.toString().replace(/"(\/assets\/[a-zA-Z0-9.-]+)"/g, (tag, path) =>
-      assets.has(path) ? `"${path}?v=${assets.get(path).hash}"` : tag);
-  }
-  // Use the same theme without exposing the authenticated asset routes.
-  const [loginTemplate, loginCss] = await Promise.all(['login.html', 'login.css'].map(file =>
+  const [loginTemplate, loginStyle] = await Promise.all(['login.html', 'login.css'].map(file =>
     readFile(new URL(`./public/${file}`, import.meta.url), 'utf8')));
-  const loginStyle = `${assets.get('/assets/refainery.css').content}\n${loginCss}`;
   const loginHash = createHash('sha256').update(loginStyle).digest('base64');
   const login = loginTemplate.replace('<!--LOGIN_STYLES-->', () => loginStyle);
   let messFeed;
@@ -142,15 +112,10 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
     async function handle() {
       const [path, query = ''] = (req.url ?? '/').split(/\?(.*)/s, 2);
       if (query.length > 4096) return reject(400);
-      const sessionPage = sessionPageRoute.test(path);
-      const messPage = path === '/mess' || path === '/mess/mail';
-      const messData = path === '/api/mess/preview';
-      const foundryPage = path === '/helm/' && foundry.has(path);
-      const browserPage = sessionPage || messPage || foundryPage || path === '/' || path === '/floor' || path === '/sessions' || path === '/goals' || path === '/config';
+      const browserPage = path === '/';
       const session = sessionRoute.exec(path);
       const params = new URLSearchParams(query);
-      const allowed = sessionPage ? sessionPageQueryKeys : assets.get(path)?.hash ? ['v'] :
-        queryKeys.get(path) ?? (session && queryKeys.get(session[2] ?? 'detail')) ?? [];
+      const allowed = queryKeys.get(path) ?? (session && queryKeys.get(session[2] ?? 'detail')) ?? [];
       if ([...params].some(([name, value]) => /rfn_[a-f0-9]{64}/i.test(value) || !allowed?.includes(name))) return reject(401);
       if ([...params.keys()].some(name => params.getAll(name).length !== 1)) return reject(400);
       // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
@@ -163,11 +128,6 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
         (!req.headers['sec-fetch-site'] || req.headers['sec-fetch-site'] === 'same-origin');
       // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
       const readMethod = req.method === 'GET' || req.method === 'HEAD';
-      if (path === '/helm' && readMethod && foundry.has('/helm/')) {
-        if (!expected || (req.headers.origin && !sameOrigin)) return reject(403);
-        res.writeHead(308, { Location: '/helm/' }).end();
-        return;
-      }
       const auth = req.headers.authorization;
       const cookie = /(?:^|;\s*)rfn_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
       // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
@@ -185,8 +145,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
         const id = pats.login(fields.get('pat'));
         if (!id) return signIn(true);
         const secure = https || tls || authority.startsWith('localhost:');
-        const destination = browserPage ? `${path}${new URL(req.url, expected).search}` : '/';
-        res.writeHead(303, { Location: destination, 'Set-Cookie': `rfn_session=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800${secure ? '; Secure' : ''}` }).end();
+        res.writeHead(303, { Location: '/', 'Set-Cookie': `rfn_session=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=28800${secure ? '; Secure' : ''}` }).end();
         return;
         // @relation(RF-SW-NOC-002, scope=range_end)
       // @relation(RF-SW-NOC-003, scope=range_end)
@@ -207,7 +166,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
         `refainery-foundry-cache-v1:${identity}`).digest('hex');
       const expectedScope = req.headers['x-refainery-cache-scope'];
       if (expectedScope !== undefined && path.startsWith('/api/')) {
-        if (!foundry.has('/helm/') || expectedScope !== cacheScope()) return reject(401);
+        if (!foundry.has('/') || expectedScope !== cacheScope()) return reject(401);
       }
       if ((readMethod && recQueries.has(path)) || (req.method === 'POST' && path === '/api/rec/read')) {
         let input = Object.fromEntries(params);
@@ -222,40 +181,18 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
         if (!authenticate()) return reject(401);
         return answer.result ? send(200, answer.result, answer.mime) : reject(answer.status ?? 503);
       }
-      // @relation(RF-SW-NOC-023, scope=line, role=Implementation)
-      // The Goal Desk tab is retired: a bookmarked /goals lands on the sessions
-      // page with the toolbar's settings popover already open.
-      if (readMethod && path === '/goals') { res.writeHead(303, { Location: '/?tab=desk' }).end(); return; }
       if (readMethod) {
-        if (path === '/helm/context' && foundry.has('/helm/')) {
+        if (path === '/api/context' && foundry.has('/')) {
           return send(200, { cacheScope: cacheScope(), writes: true });
         }
-        const preview = foundry.get(path);
-        if (preview) {
+        if (browserPage && !foundry.has('/')) return reject(503);
+        const asset = foundry.get(path);
+        if (asset) {
           foundryHeaders(res);
-          return send(200, preview.content, preview.mime);
-        }
-        // @relation(RF-SW-NOC-002, RF-SW-NOC-003, scope=range_start, role=Implementation)
-        const floorPage = path === '/sessions' || (path === '/' && params.has('tab'));
-        const asset = assets.get(floorPage ? '/floor' : sessionPage ? 'detail' : path);
-        // @relation(RF-SW-NOC-002, RF-SW-NOC-003, scope=range_end)
-        if (asset && path !== 'detail') {
-          if (asset.hash) {
-            const etag = `"${asset.hash}"`;
-            res.setHeader('ETag', etag);
-            res.setHeader('Cache-Control', params.get('v') === asset.hash ?
-              'private, max-age=31536000, immutable' : 'private, max-age=0, must-revalidate');
-            if (req.headers['if-none-match']?.split(/\s*,\s*/).some(value => value === etag || value === `W/${etag}` || value === '*')) {
-              res.writeHead(304).end();
-              return;
-            }
-          }
-          if (messPage) res.setHeader('Content-Security-Policy', res.getHeader('Content-Security-Policy') + "; media-src 'self'");
           return send(200, asset.content, asset.mime);
         }
-        if (messData) return messPreview ? send(200, messPreviewData) : reject(503);
         if (path === '/api/mess/events') {
-          if (messPreview || !hub.onMessChange) return reject(404);
+          if (!hub.onMessChange) return reject(404);
           if (req.method === 'HEAD') return send(200, '', 'text/event-stream; charset=utf-8');
           messFeed ??= createMessFeed(hub, pats);
           const unavailable = messFeed.connect(res, authenticate);
@@ -264,7 +201,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
         }
         if (messReadQueries.some(([route]) => route === path)) {
           if (path === packsPath) res.setTimeout(78000);
-          const answer = await readMess(hub, messPreview, path, params);
+          const answer = await readMess(hub, path, params);
           if (!authenticate()) return reject(401);
           if ((path === mediaPath || path === packMediaPath) && answer.result) {
             const media = messMediaResponse(answer.result, params.has('download'));
@@ -302,7 +239,6 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       }
       // @relation(RF-SW-MAIL-003, scope=line, role=Implementation)
       if ((readMethod && mailReads.has(path)) || (path === mailPath && req.method === 'POST')) {
-        if (messPreview) return reject(403);
         let action = path.slice(mailPath.length + 1), input = Object.fromEntries(params);
         if (!readMethod) {
           if (!sameOrigin || req.headers['x-refainery-request'] !== 'mess-mail') return reject(403);
@@ -343,7 +279,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
         if (!message || Array.isArray(message) || Object.keys(message).length !== 2) return reject(400);
         if (!authenticate()) return reject(401);
         res.setTimeout(78000);
-        const answer = await packMess(hub, messPreview, 'import', message);
+        const answer = await packMess(hub, 'import', message);
         if (!authenticate()) return reject(401);
         return answer.result ? send(200, answer.result) : reject(answer.status ?? 503);
       }
@@ -355,7 +291,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
         try { message = JSON.parse(await body(16384)); }
         catch (error) { return reject(error.status ?? 400); }
         if (!authenticate()) return reject(401);
-        const answer = await (receipt ? markMessRead : sendMess)(hub, messPreview, message);
+        const answer = await (receipt ? markMessRead : sendMess)(hub, message);
         if (!authenticate()) return reject(401);
         return answer.result ? send(200, answer.result) : reject(answer.status ?? 503);
       }

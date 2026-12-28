@@ -151,9 +151,6 @@ test('both web listeners serve only the defined routes and never expose applicat
     // The defined routes keep serving on the same listener.
     assert.equal((await raw(port, '/api/status', 'GET', headers)).status, 200,
       `${name}: a defined API route still answers`);
-    const asset = await raw(port, '/assets/desk.js', 'GET', headers);
-    assert.equal(asset.status, 200, `${name}: a defined asset still answers`);
-    assert.match(asset.type, /javascript/);
   }
   assert.ok(statusCalls >= 2, 'only the defined route reached the hub for all the refused paths');
 });

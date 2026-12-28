@@ -15,7 +15,6 @@
     "url": "https://github.com/jeffreybergier/refAInery-noc/issues"
   },
   "dependencies": {
-    "bootstrap": "5.3.8",
     "ws": "8.23.1"
   },
   "engines": {

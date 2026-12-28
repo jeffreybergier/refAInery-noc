@@ -132,14 +132,13 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
   const web = await listenForWeb({ port: 0, hub, pats });
   t.after(web.close);
   const base = `http://127.0.0.1:${web.port}`;
-  for (const [path, htmlPage] of [['/', true], ['/api/unknown', false], ['/assets/desk.js', false],
+  for (const [path, htmlPage] of [['/', true], ['/api/unknown', false], ['/boot.js', false],
     ['/api/status', false], ['/api/roots', false], ['/api/requests', false]]) {
     for (const headers of [{}, bearer('bad')]) {
       const response = await fetch(base + path, { headers });
       assert.equal(response.status, 401);
       assert.equal(response.headers.get('www-authenticate'), 'Bearer');
       assert.equal(response.headers.get('referrer-policy'), htmlPage ? 'same-origin' : 'no-referrer');
-      assert.equal(/<h1[^>]*>Goal Desk<\/h1>/.test(await response.text()), false, 'the Goal Desk page no longer exists');
     }
   }
   assert.equal((await fetch(`${base}/api/status?token=${first}`)).status, 401);
@@ -147,11 +146,11 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
     'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' }, body: new URLSearchParams({ pat }), redirect: 'manual' });
   const signInPage = await fetch(base);
   const markup = await signInPage.text();
-  assert.match(markup, /data-bs-theme="dark"/);
+  assert.match(markup, /color-scheme: dark/);
   assert.match(markup, /<label for="pat">Personal access token<\/label>/);
   assert.match(signInPage.headers.get('content-security-policy'), /style-src 'sha256-[A-Za-z0-9+/]+=*'/);
   assert.doesNotMatch(markup, /wasn’t accepted/);
-  assert.equal((await fetch(base + '/assets/refainery.css')).status, 401);
+  assert.equal((await fetch(base + '/foundry.css')).status, 401);
   const invalid = await signIn(base, 'do-not-echo-this');
   assert.equal(invalid.status, 401);
   const rejected = await invalid.text();
@@ -165,42 +164,6 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
   assert.ok(!cookie.includes(first));
   const headers = { Cookie: cookie.split(';')[0] };
   assert.equal(login.headers.get('location'), '/');
-  const home = await fetch(base, { headers });
-  assert.equal(home.status, 200);
-  assert.equal(home.headers.get('referrer-policy'), 'same-origin');
-  assert.match(await home.text(), /<h1[^>]*>NOC<\/h1>/);
-  const floor = await fetch(base + '/floor', { headers });
-  assert.equal(floor.status, 200);
-  const homePage = await floor.text();
-  assert.match(homePage, /<h1[^>]*>FLOOR<\/h1>/);
-  // @relation(RF-SW-NOC-023, scope=range_start, role=Test)
-  assert.doesNotMatch(homePage, /data-view="desk"/, 'the desk tab is retired');
-  assert.doesNotMatch(homePage, /id="goal-desk"/, 'the Goal Desk full-page view is gone');
-  assert.match(homePage, /id="desk-toolbar"[^>]*class="page-toolbar"[^>]*role="region"[^>]*aria-label="Sessions toolbar"/);
-  assert.match(homePage, /id="desk-toggle"[^>]*aria-expanded="false"[^>]*aria-controls="desk-panel"/);
-  assert.match(homePage, /id="desk-panel"[^>]*aria-label="Goal intake"[^>]*hidden/);
-  assert.equal((homePage.match(/id="active-goals/g) ?? []).length, 0, 'the active-goals strip is gone');
-  assert.equal((homePage.match(/id="requests"/g) ?? []).length, 0, 'the Active goals panel is gone');
-  assert.doesNotMatch(homePage, /session-queue\.js/, 'the retired strip script is no longer loaded');
-  assert.ok(homePage.indexOf('<div id="desk-toolbar"') > homePage.indexOf('</main>'),
-    'the bar is pinned outside the scrolling main');
-  // @relation(RF-SW-NOC-023, scope=range_end, role=Test)
-  assert.match(homePage, /<form id="intake"/);
-  assert.match(homePage, /id="goal"[^>]*maxlength="65536"/);
-  assert.match(homePage, /href="\/assets\/bootstrap\.min\.css\?v=[0-9a-f]{64}"/);
-  assert.doesNotMatch(homePage, /href="\/goals">Goal Desk/);
-  const desk = await fetch(base + '/goals', { headers, redirect: 'manual' });
-  assert.equal(desk.status, 303);
-  assert.equal(desk.headers.get('location'), '/?tab=desk', 'a bookmarked /goals exposes toolbar intake settings');
-  assert.equal((await fetch(base + '/goals', { headers })).url, `${base}/?tab=desk`);
-  assert.equal((await fetch(`${base}/?tab=desk`, { headers })).status, 200, 'the tab parameter is allowed on pages');
-  assert.equal((await fetch(`${base}/sessions?tab=desk`, { headers })).status, 200);
-  assert.equal((await fetch(`${base}/?tab=desk&tab=pi`, { headers })).status, 400);
-  assert.equal((await fetch(`${base}/?tab=${'x'.repeat(200)}`, { headers })).status, 200, 'unknown values are still the plain page');
-  assert.equal((await fetch(base + '/assets/desk.js', { headers })).status, 200);
-  assert.equal((await fetch(base + '/assets/session-actions.js', { headers })).status, 200);
-  assert.equal((await fetch(base + '/assets/session-queue.js', { headers })).status, 404,
-    'the retired strip script is gone from the asset allow-list');
   assert.equal((await fetch(base + '/api/status', { headers })).status, 503);
   const mutation = { ...headers, Origin: base, 'Content-Type': 'application/json', 'X-Refainery-Request': 'submit' };
   const send = headers => fetch(base + '/api/requests', { method: 'POST', headers,
@@ -217,12 +180,12 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
   assert.equal(reads, 1);
   tokens = null;
   await pats.refresh();
-  assert.equal((await fetch(base, { headers })).status, 200);
+  assert.equal((await fetch(base + '/api/status', { headers })).status, 503);
   tokens = [second];
   await pats.refresh();
   assert.equal((await fetch(base, { headers })).status, 401);
   assert.equal((await fetch(base, { headers: bearer(first) })).status, 401);
-  assert.equal((await fetch(base, { headers: bearer(second) })).status, 200);
+  assert.equal((await fetch(base + '/api/status', { headers: bearer(second) })).status, 503);
 });
 
 // @relation(RF-SYST-024, scope=line, role=Test)
@@ -563,36 +526,6 @@ test('the local listener submits, lists and reads state without a PAT while the 
   assert.deepEqual(dispatched.at(-1), ['floor.requestState', { id: 'request-7' }]);
 });
 
-test('session detail view filters preserve the listener’s PAT policy', async t => {
-  const pats = createPatStore(() => [first]);
-  t.after(pats.close);
-  await pats.refresh();
-  const listeners = await listenForWebListeners({ hub: {}, pats, port: 0, localPort: 0 });
-  t.after(listeners.close);
-  const path = `/sessions/${'a'.repeat(64)}`;
-  const get = (listener, query, headers) => fetch(`http://127.0.0.1:${listener.port}${path}${query}`, { headers });
-
-  for (const query of ['', '?tier=3&order=desc', '?errors=0&usage=1&tip=42']) {
-    const local = await get(listeners.local, query);
-    assert.equal(local.status, 200);
-    assert.equal(local.headers.get('www-authenticate'), null);
-    assert.match(await local.text(), /id="session-tier"/);
-
-    const anonymous = await get(listeners.web, query);
-    assert.equal(anonymous.status, 401);
-    await anonymous.text();
-    const admitted = await get(listeners.web, query, bearer(first));
-    assert.equal(admitted.status, 200);
-    assert.match(await admitted.text(), /id="session-tier"/);
-  }
-
-  for (const [query, status] of [['?offset=42', 401], ['?tier=2&tier=3', 400]]) {
-    const rejected = await get(listeners.local, query);
-    assert.equal(rejected.status, status);
-    await rejected.text();
-  }
-});
-
 // @relation(RF-SWT-NOC-015, scope=line, role=Test)
 test('the protected listener authenticates pages, assets, APIs and live streams against one PAT snapshot', async t => {
   let reads = 0, tokens = [first], dispatched = 0, streams = 0;
@@ -618,7 +551,7 @@ test('the protected listener authenticates pages, assets, APIs and live streams 
     const text = await response.text();
     return { status: response.status, text, wwwAuthenticate: response.headers.get('www-authenticate') };
   };
-  for (const path of ['/', '/sessions', '/assets/sessions.js', '/assets/refainery.css', '/api/status', '/api/roots',
+  for (const path of ['/', '/boot.js', '/foundry.css', '/api/status', '/api/roots',
     '/api/requests', '/api/config', '/api/pi-sessions', `/api/pi-sessions/${'a'.repeat(64)}/statistics`]) {
     assert.equal((await check(path)).status, 401, `${path} without a credential`);
     assert.equal((await check(path, bearer('rfn_' + '7'.repeat(64)))).status, 401, `${path} with an unknown PAT`);
@@ -634,7 +567,7 @@ test('the protected listener authenticates pages, assets, APIs and live streams 
   await pats.refresh();
   const revoked = await check('/api/status', admitted);
   assert.equal(revoked.status, 401);
-  assert.equal((await check('/sessions', admitted)).status, 401);
+  assert.equal((await check('/', admitted)).status, 401);
 
   // And a live stream that is already open ends when the snapshot changes.
   tokens = [first];
@@ -678,31 +611,26 @@ test('loopback proxy upstream uses the external HTTPS origin and still requires 
   assert.match(cookie, /; Secure(?:;|$)/);
   assert.equal((await throughProxy('/api/status', { Cookie: cookie.split(';')[0] })).statusCode, 200);
 
-  const detail = `/sessions/${'a'.repeat(64)}?tier=3&order=desc`;
-  for (const [target, content] of [[detail, /id="session-tier"/], ['/?tab=desk', /id="intake"/]]) {
-    const signIn = await throughProxy(target);
-    assert.equal(signIn.statusCode, 401);
-    assert.match(signIn.headers['content-type'], /^text\/html/);
-    assert.match(signIn.headers['content-security-policy'], /form-action 'self'/);
-    assert.match(signIn.text, /<style>[^<]*\.login-card/);
-    assert.match(signIn.text, /<form method="post">/, 'the form posts to the current URL');
-    assert.match(signIn.text, /<label for="pat">Personal access token<\/label>/);
+  const target = '/';
+  const signIn = await throughProxy(target);
+  assert.equal(signIn.statusCode, 401);
+  assert.match(signIn.headers['content-type'], /^text\/html/);
+  assert.match(signIn.headers['content-security-policy'], /form-action 'self'/);
+  assert.match(signIn.text, /<style>[^<]*\.login-card/);
+  assert.match(signIn.text, /<form method="post">/, 'the form posts to the current URL');
+  assert.match(signIn.text, /<label for="pat">Personal access token<\/label>/);
 
-    const invalid = await throughProxy(target, loginHeaders, 'pat=invalid');
-    assert.equal(invalid.statusCode, 401);
-    assert.match(invalid.text, /That token wasn’t accepted/);
-    assert.match(invalid.text, /<form method="post">/);
-    assert.equal((await throughProxy(target, { ...loginHeaders, Origin: upstream }, credentials)).statusCode, 403);
+  const invalid = await throughProxy(target, loginHeaders, 'pat=invalid');
+  assert.equal(invalid.statusCode, 401);
+  assert.match(invalid.text, /That token wasn’t accepted/);
+  assert.match(invalid.text, /<form method="post">/);
+  assert.equal((await throughProxy(target, { ...loginHeaders, Origin: upstream }, credentials)).statusCode, 403);
 
-    const accepted = await throughProxy(target, loginHeaders, credentials);
-    assert.equal(accepted.statusCode, 303);
-    assert.equal(accepted.headers.location, target);
-    const [pageCookie] = accepted.headers['set-cookie'];
-    assert.match(pageCookie, /; Secure(?:;|$)/);
-    const page = await throughProxy(accepted.headers.location, { Cookie: pageCookie.split(';')[0] });
-    assert.equal(page.statusCode, 200);
-    assert.match(page.text, content);
-  }
+  const accepted = await throughProxy(target, loginHeaders, credentials);
+  assert.equal(accepted.statusCode, 303);
+  assert.equal(accepted.headers.location, target);
+  const [pageCookie] = accepted.headers['set-cookie'];
+  assert.match(pageCookie, /; Secure(?:;|$)/);
 });
 
 // @relation(RF-SWT-NOC-001, RF-SYST-020, scope=line, role=Test)
@@ -748,8 +676,7 @@ test('PAT-free loopback and PAT-protected network listeners enforce separate acc
   assert.equal(cancelled, 0);
 
   assert.notEqual(listeners.local.port, networkPort);
-  await assert.rejects(fetch(`http://127.0.0.2:${listeners.local.port}/goals`));
-  assert.equal((await fetch(`${localURL}/goals`)).status, 200);
+  await assert.rejects(fetch(`http://127.0.0.2:${listeners.local.port}/api/status`));
   assert.equal((await fetch(`${localURL}/api/status`)).status, 200);
   const stream = await fetch(`${localURL}/api/pi-sessions/events`);
   assert.equal(stream.status, 200);

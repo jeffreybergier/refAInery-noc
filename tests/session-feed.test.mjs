@@ -4,7 +4,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
 import { createPatStore } from '../source/pats.js';
@@ -315,24 +314,6 @@ test('a stream reopened after a module outage presents the authoritative state a
   t.after(() => reopened.close().catch(() => {}));
 });
 
-test('session asset versions match the served content and revalidation still requires authentication', async t => {
-  const f = await fixture(t);
-  const page = await f.get('/sessions');
-  assert.equal(page.headers.get('cache-control'), 'no-store');
-  const [, path, hash] = /"(\/assets\/sessions\.js)\?v=([a-f0-9]{64})"/.exec(await page.text());
-  const versioned = `${path}?v=${hash}`;
-  const response = await f.get(versioned);
-  assert.match(response.headers.get('cache-control'), /private,.*immutable/);
-  assert.equal(createHash('sha256').update(Buffer.from(await response.arrayBuffer())).digest('hex'), hash);
-  for (const id of [path, `${path}?v=other`]) {
-    assert.doesNotMatch((await f.get(id)).headers.get('cache-control'), /immutable/);
-  }
-  const conditional = { 'If-None-Match': response.headers.get('etag') };
-  assert.equal((await f.get(versioned, conditional)).status, 401);
-  assert.equal((await f.get(versioned, { ...conditional, ...bearer(patA) })).status, 304);
-  assert.equal((await f.get('/api/pi-sessions')).headers.get('cache-control'), 'no-store');
-});
-
 // @relation(RF-SYST-035, RF-SWT-NOC-012, scope=line, role=Test)
 test('two clients resume independently, transition to live in order, and reset an expired cursor', async t => {
   const f = await fixture(t);
@@ -382,7 +363,7 @@ test('two clients resume independently, transition to live in order, and reset a
 // @relation(RF-SWT-NOC-010, scope=line, role=Test)
 test('browser and sync streams enforce PAT revocation and explicitly reset after a module outage', async t => {
   const f = await fixture(t);
-  for (const path of ['/sessions', '/assets/session-detail.js', '/api/pi-sessions', '/api/pi-sessions/events', '/api/sync']) {
+  for (const path of ['/', '/boot.js', '/api/pi-sessions', '/api/pi-sessions/events', '/api/sync']) {
     assert.equal((await f.get(path, {})).status, 401);
     assert.equal((await f.get(path, bearer('invalid'))).status, 401);
   }

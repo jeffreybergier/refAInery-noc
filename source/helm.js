@@ -1,28 +1,24 @@
-import { open, stat } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 
-const page = '/helm/';
-const files = new Map([
-  [page, ['index.html', 'text/html; charset=utf-8']],
-  [`${page}foundry.js`, ['foundry.js', 'text/javascript; charset=utf-8']],
-  [`${page}boot.js`, ['boot.js', 'text/javascript; charset=utf-8']],
-  [`${page}foundry.css`, ['foundry.css', 'text/css; charset=utf-8']],
-  [`${page}foundry.wasm`, ['foundry.wasm', 'application/wasm']],
-  [`${page}noc-worker.mjs`, ['noc-worker.mjs', 'text/javascript; charset=utf-8']],
-  [`${page}noc-protocol.mjs`, ['noc-protocol.mjs', 'text/javascript; charset=utf-8']],
-]);
+// @relation(RF-SW-NOC-018, scope=range_start, role=Implementation)
+const files = [
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/foundry.js', ['foundry.js', 'text/javascript; charset=utf-8']],
+  ['/boot.js', ['boot.js', 'text/javascript; charset=utf-8']],
+  ['/foundry.css', ['foundry.css', 'text/css; charset=utf-8']],
+  ['/foundry.wasm', ['foundry.wasm', 'application/wasm']],
+  ['/noc-storage.mjs', ['noc-storage.mjs', 'text/javascript; charset=utf-8']],
+  ['/noc-worker.mjs', ['noc-worker.mjs', 'text/javascript; charset=utf-8']],
+  ['/noc-protocol.mjs', ['noc-protocol.mjs', 'text/javascript; charset=utf-8']],
+];
+// @relation(RF-SW-NOC-018, scope=range_end)
 const maxAsset = 16 * 1024 * 1024;
 
 export async function loadFoundry(directory) {
   if (directory === undefined) return new Map();
   if (!isAbsolute(directory)) throw new Error('Foundry needs an absolute bundle directory.');
-  const assets = [...files];
-  // Permit rolling back to a pre-persistence SDL bundle.
-  const storage = 'noc-storage.mjs';
-  if (await stat(join(directory, storage)).catch(error => {
-    if (error.code !== 'ENOENT') throw error;
-  })) assets.push([`${page}${storage}`, [storage, 'text/javascript; charset=utf-8']]);
-  return new Map(await Promise.all(assets.map(async ([route, [file, mime]]) => {
+  return new Map(await Promise.all(files.map(async ([route, [file, mime]]) => {
     const fd = await open(join(directory, file), 'r');
     try {
       const info = await fd.stat();

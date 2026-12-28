@@ -1,17 +1,41 @@
-/* The sign-in document embeds this and the shared theme; no public asset route is needed. */
-.login-page { margin: 0; font-family: var(--bs-body-font-family); color: var(--bs-body-color); }
+:root {
+  --body-bg: #101112;
+  --body-color: #f0ebe4;
+  --secondary-color: #b0aaa3;
+  --tertiary-bg: #202123;
+  --border-color: #3b3b3c;
+  --link-color: #ffb077;
+  --link-hover-color: #ffd3af;
+  --body-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --furnace: #ff9a55;
+  color-scheme: dark;
+}
+body {
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse at 85% 5%, #51403326, transparent 48%),
+    radial-gradient(ellipse at 0% 65%, #44464b1c, transparent 50%), #101112;
+}
+.site-header { background: #141516e8; border-bottom: 1px solid var(--border-color); }
+.wordmark { font-size: 1.5rem; font-weight: 650; letter-spacing: -.055em; }
+.wordmark > span { color: var(--furnace); }
+.brand-mark {
+  display: grid; place-items: center; width: 38px; height: 38px;
+  color: #17110d; background: var(--furnace); font: 700 1.3rem monospace; border-radius: 5px;
+}
+.login-page { margin: 0; font-family: var(--body-font-family); color: var(--body-color); }
 .login-brand { display: flex; align-items: center; gap: 1rem; max-width: 1320px; margin: auto; padding: 1rem 1.25rem; }
 .login-main { padding: clamp(2rem, 8vh, 5rem) 1rem; }
 .login-card {
   box-sizing: border-box; max-width: 30rem; margin: auto; padding: clamp(1.25rem, 5vw, 2rem);
-  background: var(--bs-tertiary-bg); border: 1px solid var(--bs-border-color); border-radius: .75rem;
+  background: var(--tertiary-bg); border: 1px solid var(--border-color); border-radius: .75rem;
 }
 .login-card h1 { margin: 0 0 .5rem; font-size: 1.75rem; }
-.login-card p { margin: 0 0 1.25rem; color: var(--bs-secondary-color); line-height: 1.5; }
+.login-card p { margin: 0 0 1.25rem; color: var(--secondary-color); line-height: 1.5; }
 .login-card label { display: block; margin-bottom: .5rem; }
 .login-card input, .login-card button { box-sizing: border-box; width: 100%; font: inherit; padding: .65rem .8rem; border-radius: .4rem; }
-.login-card input { background: var(--bs-body-bg); color: inherit; border: 1px solid var(--bs-border-color); }
+.login-card input { background: var(--body-bg); color: inherit; border: 1px solid var(--border-color); }
 .login-card button { margin-top: 1rem; border: 1px solid transparent; background: var(--furnace); color: #17110d; font-weight: 600; cursor: pointer; }
-.login-card button:hover { background: var(--bs-link-color); }
-.login-card :is(input, button):focus-visible { outline: 3px solid var(--bs-link-hover-color); outline-offset: 3px; }
+.login-card button:hover { background: var(--link-color); }
+.login-card :is(input, button):focus-visible { outline: 3px solid var(--link-hover-color); outline-offset: 3px; }
 .login-card .login-error { color: #ffb98d; }

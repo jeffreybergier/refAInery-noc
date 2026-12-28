@@ -9,25 +9,10 @@ for `RF-SYS-044`..`RF-SYS-051` and `RF-SYS-071`.
 
 ## What exists today
 
-After PAT sign-in, NOC opens the session browser (`/`, also at `/sessions`).
-The Goal Desk is the first tab there and handles durable goal submission,
-cancellation, and Wrap up; the legacy `/goals` URL redirects to `/`.
-**Steer** is per-agent: it is entered from the agent's own timeline page and
-reaches exactly that one agent, never the rest of the job tree. **Wrap up**
-stays on the Desk: it lets running tools finish, skips unstarted subagents,
-and asks the root to submit early. The Desk shows delivery per operation and
-per agent; acceptance is not delivery or a completed goal. Once a managed
-request is terminal, **Reply** on its agent's latest timeline starts a new
-managed turn in that same transcript, not a fresh goal. The addressed agent
-uses the current managed settings and the request's saved overrides. If a
-send's outcome is unknown, resend the saved message rather than retyping it.
-The session browser preserves native
-session branches, transcript filters and paging, inline Pi images, statistics,
-read receipts, live updates, ordinary-session follow-ups, and read-only Settings.
-The private Unix socket serves goal operations with a PAT on every request.
-Legacy FLOOR still serves production until cutover. Run an isolated headless
-FLOOR alongside NOC to load preview data. If no headless FLOOR is connected,
-NOC shows an unavailable message instead of an empty session list.
+HELM is the only application UI. NOC serves it directly at `/` and provides
+PAT sign-in on the protected listener. Session, goal, configuration and
+messaging APIs remain independent of the browser bundle. The private Unix
+socket serves goal operations with a PAT on every request.
 
 The separate internal module listener accepts one peer per configured role.
 FLOOR connects over `ws://127.0.0.1:<port>/modules/floor` (`refainery.module.v2`).
@@ -56,53 +41,20 @@ preview alongside legacy FLOOR, use a separate state and Pi profile; never
 point both coordinators at production state. The assembled test uses offline
 fixtures and demonstrates real web and CLI submissions without a live provider.
 
-### Module pages and local preview
-
-NOC links to FLOOR (`/floor`) and MESS (`/mess`) from `/`. Older `/sessions`
-bookmarks, including session details, still work. MESS requires a valid PAT
-on the protected listener. For live browsing, register the `mess` module's key under
-`moduleKeyFiles.mess` in the private routing config and start the MESS reader.
-Matrix history offers inline image, sticker, video and audio previews on request,
-file downloads, and per-message reply, reaction and thread details. Close and
-reopen an inspector to refresh its results. Synapse-bundled edits and removed
-messages display on fresh history pages; reconnect refresh does not rescan all
-older pages. Media is limited to 8 MiB per file and certain MIME types preview
-inline; other media can only be downloaded. Encrypted attachment bytes are not
-available. Sending remains plain text.
-
-No cross-module grants are required. If the reader is unavailable, the page
-reports that state without falling back to samples. Set
-`REFAINERY_NOC_MESS_PREVIEW=1` only to explicitly show labeled synthetic data
-instead of connecting the page to MESS.
-
-To preview with two synthetic conversations and no real FLOOR or MESS data:
-
-```sh
-node scripts/preview-module-pages.mjs "${XDG_RUNTIME_DIR:-/tmp}/noc-ui-preview"
-```
-
-Use a new directory per run. Open `http://127.0.0.1:18080/` and sign in with
-`preview-pat` from that private directory. For remote testing, SSH-forward
-only the PAT-protected port 18080. Stop the script and delete the preview
-directory when finished.
-
 ### HELM (SDL2)
 
-On the NOC host, open `http://127.0.0.1:8000/helm` without signing in. On the
-PAT-protected NOC origin (including Tailscale), `/helm` still requires the normal
-NOC sign-in. Both URLs redirect to `/helm/` and serve the same SDL client.
-NOC’s existing homepage and routes are unchanged.
+Open `http://127.0.0.1:8000/` locally or `/` on the protected HTTPS origin.
+There are no alternate application paths or redirects. For live MESS data,
+register `moduleKeyFiles.mess` in the private routing config and start MESS.
 
 At startup NOC loads the WASM bundle from the sibling checkout’s
-`refAInery-helm/build/noc-helm/` directory. If it is absent the route is disabled.
+`refAInery-helm/build/noc-helm/` directory. If it is absent, authorized requests to `/` return 503.
 See HELM’s README for build and installation commands. NOC serves only named
 assets with the cross-origin isolation headers required by WASM. HELM uses the
 same SDL client as iOS. Both listeners apply their normal NOC permissions to
-HELM actions, including Origin, intent and provider checks. `/helm/context`
+HELM actions, including Origin, intent and provider checks. `/api/context`
 supplies an opaque cache namespace, not a credential. HELM sends that scope on
-API calls so an identity change invalidates the open SQLite projection. The
-separate HTML workspace and its write switch are retired. HELM is the permanent
-browser client; legacy entry points remain available until cutover acceptance.
+API calls so an identity change invalidates the open SQLite projection.
 
 For the browser client, `/api/sync?ready=1` emits a `ready` event with the
 current cursor after the initial snapshot or replay; existing sync callers
@@ -167,15 +119,12 @@ cancel_id=$(uuidgen) # Use a different ID for a new operation.
 node source/cli.js cancel --pat-file /path/to/private-pat --id request-EXAMPLE --operation-id "$cancel_id"
 ```
 
-Retry an uncertain command with the **same operation ID and exact input**. The
-browser keeps one pending command (including its input, but not its PAT) in the
-current tab's session storage so it can be retried after a reload. It does not
-retry automatically.
+Retry an uncertain command with the **same operation ID and exact input**.
 
 | HTTP route | Contract |
 | --- | --- |
 | `GET /api/status`, `GET /api/roots` | FLOOR readiness and eligible roots. |
-| `POST /api/mess/read` | `X-RefAInery-Request: mess-read`; JSON `{ id, event }`. Explicitly sends public and private Matrix receipts and advances the personal marker. Disabled for previews. |
+| `POST /api/mess/read` | `X-RefAInery-Request: mess-read`; JSON `{ id, event }`. Explicitly sends public and private Matrix receipts and advances the personal marker. |
 | `GET /api/requests`, `GET /api/requests/:id` | Active request summaries only. |
 | `GET /api/request-state/:id` | Current authoritative state for a known request, including terminal states; 503 if unavailable. |
 | `POST /api/requests` | `X-RefAInery-Request: submit`; JSON `{ goal, operationId, root?, priority? }`. |
@@ -345,10 +294,9 @@ it out of 1Password also means a vault outage never interrupts accepted work.
 ## Verification
 
 `npm test` covers PAT-gated and revocable streams, independent saved cursors
-and reset, asset revalidation, and two-module routing while a reply is held.
+and reset, HELM hosting and route isolation, and two-module routing while a reply is held.
 In a sibling `refAInery-floor` checkout with dependencies installed, run
-`node --test tests/noc-hub-integration.test.mjs` for the assembled preview.
-Set `REFAINERY_TEST_CHROMIUM` to a Chromium executable to also exercise browser
-sign-in, Settings, a filtered transcript with inline media, and reconnect on a
-narrow viewport. FLOOR's `npm run test:host` exercises NOC follow-ups and a run
+`node --test tests/noc-hub-integration.test.mjs` for the assembled API tests.
+For the browser, build WASM and run `node --test source/tests/browser-mess.test.mjs`
+in the HELM checkout. FLOOR's `npm run test:host` exercises NOC follow-ups and a run
 that completes while NOC is stopped, using an offline loopback provider.
