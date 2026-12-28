@@ -25,6 +25,20 @@ const rolePattern = /^[a-z][a-z0-9-]{0,31}$/;
 const namePattern = /^[a-zA-Z][a-zA-Z0-9.:-]{0,127}$/;
 const statuses = [400, 403, 404, 409, 503, 504];
 const mailStatuses = [...statuses, 413, 422];
+
+// @relation(RF-SW-DOC-006, scope=range_start, role=Implementation)
+function documentRead(role, method, params) {
+  switch (role) {
+    case 'mess': return method === 'mess.mail' ? ['read','thread','sync','content'].includes(params?.action) &&
+      params?.input?.format === 'doc-v1' : ['mess.event','mess.history','mess.relations'].includes(method) && params?.format === 'doc-v1';
+    case 'rec': return method === 'rec.media' ? params?.ref !== undefined :
+      ['rec.sync','rec.bodies'].includes(method) && params?.format === 'doc-v1';
+    case 'floor': return method === 'floor.sessionOperation' && params?.op === 'detail' && typeof params.query === 'string' &&
+      new URLSearchParams(params.query).get('format') === 'doc-v1';
+    default: return false;
+  }
+}
+// @relation(RF-SW-DOC-006, scope=range_end)
 const matches = (pattern, value) => typeof value === 'string' && pattern.test(value);
 const validReplyReceipt = result => result?.replyAccepted === true &&
   matches(/^request-[\w-]+$/, result.requestId) && matches(/^run-[\w-]+$/, result.runId);
@@ -250,7 +264,9 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
         const status = failure?.data?.status;
         const detail = method === 'floor.sessionOperation' && typeof failure?.data?.detail === 'string' ? failure.data.detail.slice(0, 256) : undefined;
         const allowedStatuses = role === 'mess' && method === 'mess.mail' ? mailStatuses : statuses;
-        finish(failure === undefined ? { result } : { status: allowedStatuses.includes(status) ? status : mutation ? 504 : 502, ...(detail && { detail }) });
+        // @relation(RF-SW-DOC-006, scope=line, role=Implementation)
+        const allowedStatus = allowedStatuses.includes(status) || [401,413].includes(status) && documentRead(role,method,params);
+        finish(failure === undefined ? { result } : { status: allowedStatus ? status : mutation ? 504 : 502, ...(detail && { detail }) });
       },
     // @relation(RF-SW-NOC-007, scope=range_end)
     });

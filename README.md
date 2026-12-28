@@ -261,6 +261,36 @@ browser is open. For a separate client with local storage, use
   session and active-goal projections, not every raw Pi event or transient
   coordinator state between reconciliations.
 
+## Document reads (`doc-v1`)
+
+Use `format=doc-v1` on REC `sync` and `bodies`, MESS Mail `read`, `thread`,
+`sync` and `content`, MESS Chat `history`, `event` and `relations`, and FLOOR
+`/api/pi-sessions/<key>` detail. Use each existing owner ID and cursor. Mail
+sync accepts only one of `since`, `page` and `bodies` per request. Chat `event`
+can select a zero-based `part`; FLOOR piece reads use `line`, `card`, `piece`
+and the same branch, order and filters as the detail projection (no `after`).
+
+Continue an exact body read with its `revision` and the `nextOffset` from the
+last page. To hydrate a descriptor, start at offset `0` with its revision.
+REC body continuation takes one `refs` value. For FLOOR only, `offset` without
+a piece locator still means a transcript page offset. A changed revision is
+409; restart at zero. Missing objects and permission failures are not body
+states. Successful JSON is at most 1 MiB; ready pages carry at most 64 KiB of
+UTF-8 Markdown from a body at most 2 MiB. Large projections can carry
+body descriptors instead of pages without dropping owner records.
+
+For a V1 REC illustration, add the owning item's current `ref` to the existing
+`media?id=…&asset=…` request. NOC requires a V1 declaration before proxying
+and REC rechecks the match at the media route. Mail attachments use the
+separate binary route. Legacy plain Mail reads remain available, but NOC
+rejects `content?format=html` and does not relay old HTML or HTML referrals.
+
+The producers own Markdown, availability, revisions and grants. NOC checks
+the request and response, rechecks the PAT/session before delivery, and
+relays valid values unchanged through the existing registered peers. An
+incompatible or invalid peer response fails closed; no fallback parser,
+body cache or SSE body delivery is introduced.
+
 ## Credential provisioning
 
 ### 1Password service account
