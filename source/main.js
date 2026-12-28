@@ -62,7 +62,7 @@ try {
     .map(async ([role, file]) => [role, await loadKey(file)])));
   const hub = await listenForFloor({ port, key: await loadKey(path), modules, routes: routing.routes });
   close.push(hub.close);
-  // Builds for the normal NOC listener are installed alongside the Helm checkout.
+  // Builds for the normal NOC listener are installed alongside the HELM checkout.
   const bundle = fileURLToPath(new URL('../../refAInery-helm/build/noc-helm/', import.meta.url));
   const helmDirectory = await stat(bundle).then(info => info.isDirectory() ? bundle : undefined, error => {
     if (error.code !== 'ENOENT') throw error;

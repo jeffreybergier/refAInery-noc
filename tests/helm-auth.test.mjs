@@ -21,9 +21,9 @@ async function fixture(t, helmDirectory) {
 }
 
 async function bundle(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'refainery-foundry-'));
+  const dir = await mkdtemp(join(tmpdir(), 'refainery-helm-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  for (const name of ['index.html', 'boot.js', 'foundry.css', 'foundry.js', 'foundry.wasm', 'noc-worker.mjs', 'noc-protocol.mjs', 'noc-storage.mjs', 'private.txt']) {
+  for (const name of ['index.html', 'boot.js', 'helm.css', 'helm.js', 'helm.wasm', 'noc-worker.mjs', 'noc-protocol.mjs', 'noc-storage.mjs', 'private.txt']) {
     await writeFile(join(dir, name), `fixture:${name}`);
   }
   return dir;
@@ -34,7 +34,7 @@ test('HELM only serves bundled assets and requires authentication on the protect
   assert.equal((await fetch(`${absent.protected}/`, { headers: bearer })).status, 503);
   assert.equal((await fetch(`${absent.local}/`)).status, 503);
   const live = await fixture(t, await bundle(t));
-  for (const route of ['/', '/foundry.wasm', '/boot.js']) {
+  for (const route of ['/', '/helm.wasm', '/boot.js']) {
     assert.equal((await fetch(`${live.protected}${route}`)).status, 401);
   }
   const auth = await fetch(`${live.protected}/`, { method: 'POST', redirect: 'manual',
@@ -72,14 +72,14 @@ test('HELM only serves bundled assets and requires authentication on the protect
       assert.match(new TextDecoder().decode((await reader.read()).value), /event: snapshot\n.*\n\nevent: ready\n/s);
     } finally { await reader.cancel(); }
   }
-  const wasm = await fetch(`${live.protected}/foundry.wasm`, { headers });
+  const wasm = await fetch(`${live.protected}/helm.wasm`, { headers });
   assert.equal(wasm.status, 200);
   assert.equal(wasm.headers.get('content-type'), 'application/wasm');
   assert.equal(wasm.headers.get('cache-control'), 'no-store');
-  assert.equal(await wasm.text(), 'fixture:foundry.wasm');
+  assert.equal(await wasm.text(), 'fixture:helm.wasm');
   assert.equal((await fetch(`${live.protected}/private.txt`, { headers })).status, 404);
   assert.equal((await fetch(`${live.local}/private.txt`)).status, 404);
-  assert.equal((await fetch(`${live.protected}/foundry.wasm`, {
+  assert.equal((await fetch(`${live.protected}/helm.wasm`, {
     headers: { ...headers, Origin: 'https://example.test' },
   })).status, 403);
 });
@@ -101,8 +101,8 @@ test('both HELM listeners use normal NOC write authorization and ignore retired 
   }
 });
 
-test('an explicitly configured but incomplete Foundry bundle prevents startup', async t => {
+test('an explicitly configured but incomplete HELM bundle prevents startup', async t => {
   const dir = await bundle(t);
-  await rm(join(dir, 'foundry.wasm'));
-  await assert.rejects(fixture(t, dir), /foundry\.wasm/);
+  await rm(join(dir, 'helm.wasm'));
+  await assert.rejects(fixture(t, dir), /helm\.wasm/);
 });

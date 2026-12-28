@@ -150,7 +150,7 @@ test('browser login, assets, mutation checks and revocation use the same PAT sna
   assert.match(markup, /<label for="pat">Personal access token<\/label>/);
   assert.match(signInPage.headers.get('content-security-policy'), /style-src 'sha256-[A-Za-z0-9+/]+=*'/);
   assert.doesNotMatch(markup, /wasn’t accepted/);
-  assert.equal((await fetch(base + '/foundry.css')).status, 401);
+  assert.equal((await fetch(base + '/helm.css')).status, 401);
   const invalid = await signIn(base, 'do-not-echo-this');
   assert.equal(invalid.status, 401);
   const rejected = await invalid.text();
@@ -551,7 +551,7 @@ test('the protected listener authenticates pages, assets, APIs and live streams 
     const text = await response.text();
     return { status: response.status, text, wwwAuthenticate: response.headers.get('www-authenticate') };
   };
-  for (const path of ['/', '/boot.js', '/foundry.css', '/api/status', '/api/roots',
+  for (const path of ['/', '/boot.js', '/helm.css', '/api/status', '/api/roots',
     '/api/requests', '/api/config', '/api/pi-sessions', `/api/pi-sessions/${'a'.repeat(64)}/statistics`]) {
     assert.equal((await check(path)).status, 401, `${path} without a credential`);
     assert.equal((await check(path, bearer('rfn_' + '7'.repeat(64)))).status, 401, `${path} with an unknown PAT`);

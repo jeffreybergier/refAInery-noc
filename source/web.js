@@ -7,7 +7,7 @@ import { createSessionFeed, cursorPattern, sessionKey } from './session-feed.js'
 import { createMessFeed } from './mess-feed.js';
 import { markMessRead, mediaPath, messReadQueries, packMediaPath, packMess, packsPath, readMess, receiptPath, sendMess, sendPath } from './mess-reads.js';
 import { messMediaResponse } from './mess-media.js';
-import { foundryHeaders, loadFoundry } from './helm.js';
+import { helmHeaders, loadHelm } from './helm.js';
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
@@ -31,7 +31,7 @@ const queryKeys = new Map([
 export async function listenForWeb(options) {
   const feed = createSessionFeed(options.hub, options.pats, options.feedOptions);
   try {
-    const web = await listen(options, feed, false, await loadFoundry(options.helmDirectory));
+    const web = await listen(options, feed, false, await loadHelm(options.helmDirectory));
     return { ...web, close: () => { feed.close(); return web.close(); } };
   } catch (error) { feed.close(); throw error; }
 }
@@ -52,19 +52,19 @@ export async function listenForWebListeners({ localPort, ...options }) {
     await Promise.all(listeners.map(listener => listener.close()));
   };
   try {
-    const foundry = await loadFoundry(options.helmDirectory);
+    const helm = await loadHelm(options.helmDirectory);
     // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-    const web = await listen(options, feed, false, foundry);
+    const web = await listen(options, feed, false, helm);
     listeners.push(web);
     // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort }, feed, true, foundry);
+    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort }, feed, true, helm);
     listeners.push(local);
     return { web, local, close };
   } catch (error) { await close(); throw error; }
 }
 
 // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }, feed, localOnly, foundry) {
+async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }, feed, localOnly, helm) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
   if (host === 'localhost') host = '127.0.0.1';
@@ -166,7 +166,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         `refainery-foundry-cache-v1:${identity}`).digest('hex');
       const expectedScope = req.headers['x-refainery-cache-scope'];
       if (expectedScope !== undefined && path.startsWith('/api/')) {
-        if (!foundry.has('/') || expectedScope !== cacheScope()) return reject(401);
+        if (!helm.has('/') || expectedScope !== cacheScope()) return reject(401);
       }
       if ((readMethod && recQueries.has(path)) || (req.method === 'POST' && path === '/api/rec/read')) {
         let input = Object.fromEntries(params);
@@ -182,13 +182,13 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         return answer.result ? send(200, answer.result, answer.mime) : reject(answer.status ?? 503);
       }
       if (readMethod) {
-        if (path === '/api/context' && foundry.has('/')) {
+        if (path === '/api/context' && helm.has('/')) {
           return send(200, { cacheScope: cacheScope(), writes: true });
         }
-        if (browserPage && !foundry.has('/')) return reject(503);
-        const asset = foundry.get(path);
+        if (browserPage && !helm.has('/')) return reject(503);
+        const asset = helm.get(path);
         if (asset) {
-          foundryHeaders(res);
+          helmHeaders(res);
           return send(200, asset.content, asset.mime);
         }
         if (path === '/api/mess/events') {
