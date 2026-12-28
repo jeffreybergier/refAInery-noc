@@ -138,6 +138,28 @@ and input to resolve it. A 503 means FLOOR was not available to accept this
 attempt; it does not resolve an earlier unknown outcome. The active list is not
 a receipt and a request's absence from it does not mean the command was rejected.
 
+## REC completed media
+
+The V1 media routes use the same protected and trusted-loopback listeners as
+other NOC APIs. A supplied HELM cache scope must match. Media responses are
+private and not cacheable by intermediaries. The existing RSS API is unchanged.
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/rec/catalog[?cursor=…]` | Read one bounded REC snapshot page. Follow only its `next` token. |
+| `GET /api/rec/artwork?id=…` | Fetch a REC thumbnail by ID. |
+| `POST /api/rec/control` | Submit a typed command with a UUIDv4 operation ID, JSON, same-origin `Origin` and `X-RefAInery-Request: rec-control`. Requires write capability. Retry an uncertain command with the original ID and body. |
+| `GET /api/rec/file?id=…&revision=…` | Download an explicit closed `Range: bytes=start-end` from one completed revision. A supplied `If-Range` must match that revision's strong ETag. |
+
+NOC reads file bytes only through the registered REC peer, in pulls of at most
+64 KiB. It waits for downstream drain before making another pull. At most four
+file transfers run across the two listeners; excess requests receive
+`503 rec_unavailable` without queuing. Cancellation and revocation stop delivery;
+a failed continuation aborts an already-started response rather than returning
+bytes from another revision. Clients must verify the `206` range, length and ETag
+before committing bytes. See `../refAInery-spec/requirements/media-wire.md` for
+full wire details.
+
 ## Module contract
 
 | Direction | Message | Meaning |

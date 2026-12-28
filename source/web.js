@@ -8,6 +8,8 @@ import { createMessFeed } from './mess-feed.js';
 import { markMessRead, mediaPath, messReadQueries, packMediaPath, packMess, packsPath, readMess, receiptPath, sendMess, sendPath } from './mess-reads.js';
 import { messMediaResponse } from './mess-media.js';
 import { helmHeaders, loadHelm } from './helm.js';
+import { createMediaHandler } from './rec-media.js';
+import { mediaRoutes } from './rec-media-wire.js';
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
@@ -31,7 +33,8 @@ const queryKeys = new Map([
 export async function listenForWeb(options) {
   const feed = createSessionFeed(options.hub, options.pats, options.feedOptions);
   try {
-    const web = await listen(options, feed, false, await loadHelm(options.helmDirectory));
+    const media = createMediaHandler(options.hub, options.pats);
+    const web = await listen(options, feed, false, await loadHelm(options.helmDirectory), media);
     return { ...web, close: () => { feed.close(); return web.close(); } };
   } catch (error) { feed.close(); throw error; }
 }
@@ -53,18 +56,19 @@ export async function listenForWebListeners({ localPort, ...options }) {
   };
   try {
     const helm = await loadHelm(options.helmDirectory);
+    const media = createMediaHandler(options.hub, options.pats);
     // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-    const web = await listen(options, feed, false, helm);
+    const web = await listen(options, feed, false, helm, media);
     listeners.push(web);
     // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort }, feed, true, helm);
+    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort, canWrite: options.canWrite }, feed, true, helm, media);
     listeners.push(local);
     return { web, local, close };
   } catch (error) { await close(); throw error; }
 }
 
 // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }, feed, localOnly, helm) {
+async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, canWrite = () => true }, feed, localOnly, helm, media) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
   if (host === 'localhost') host = '127.0.0.1';
@@ -96,28 +100,41 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       return send(401, login.replace('<!--LOGIN_ERROR-->', invalid ?
         '<p class="login-error" role="alert">That token wasn’t accepted. Check it and try again.</p>' : ''), html);
     }
-    async function body(limit) {
+    async function body(limit, bytes = false) {
       let size = 0;
       const overLimit = { value: false };
       const chunks = [];
       for await (const chunk of req.iterator({ destroyOnReturn: false })) {
         size += chunk.length;
-        if (size > limit) { overLimit.value = true; continue; }
+        if (size > limit) {
+          if (bytes) {
+            res.setHeader('Connection', 'close');
+            throw Object.assign(new Error(), { status: 413 });
+          }
+          overLimit.value = true; continue;
+        }
         chunks.push(chunk);
       }
       // Drain the request before rejecting so a large upload does not reset the socket.
       if (overLimit.value) throw Object.assign(new Error(), { status: 413 });
-      return Buffer.concat(chunks).toString('utf8');
+      const content = Buffer.concat(chunks);
+      return bytes ? content : content.toString('utf8');
     }
     async function handle() {
       const [path, query = ''] = (req.url ?? '/').split(/\?(.*)/s, 2);
-      if (query.length > 4096) return reject(400);
+      const mediaRoute = mediaRoutes.get(path);
+      if (mediaRoute) res.setHeader('Cache-Control', 'private, no-store');
+      const invalidQuery = () => mediaRoute ? send(400, { error: 'invalid_request' }) : reject(400);
+      if (query.length > 4096) return invalidQuery();
       const browserPage = path === '/';
       const session = sessionRoute.exec(path);
       const params = new URLSearchParams(query);
-      const allowed = queryKeys.get(path) ?? (session && queryKeys.get(session[2] ?? 'detail')) ?? [];
-      if ([...params].some(([name, value]) => /rfn_[a-f0-9]{64}/i.test(value) || !allowed?.includes(name))) return reject(401);
-      if ([...params.keys()].some(name => params.getAll(name).length !== 1)) return reject(400);
+      const allowed = mediaRoute?.keys ?? queryKeys.get(path) ?? (session && queryKeys.get(session[2] ?? 'detail')) ?? [];
+      if ([...params].some(([name, value]) => /rfn_[a-f0-9]{64}/i.test(name) || /rfn_[a-f0-9]{64}/i.test(value))) return reject(401);
+      const unknownQuery = [...params.keys()].some(name => !allowed.includes(name));
+      const duplicateQuery = [...params.keys()].some(name => params.getAll(name).length !== 1);
+      if (!mediaRoute && unknownQuery) return reject(401);
+      if (!mediaRoute && duplicateQuery) return invalidQuery();
       // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
       const authority = req.headers.host;
       const local = authority === `127.0.0.1:${server.address().port}` || (!localOnly && authority === `localhost:${server.address().port}`);
@@ -168,6 +185,15 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       if (expectedScope !== undefined && path.startsWith('/api/')) {
         if (!helm.has('/') || expectedScope !== cacheScope()) return reject(401);
       }
+      // @relation(RF-SW-MEDIA-NOC-001, scope=range_start, role=Implementation)
+      const writes = () => canWrite(identity) === true;
+      if (mediaRoute) {
+        if (unknownQuery || duplicateQuery) return invalidQuery();
+        return media({ route: mediaRoute, req, res, params, sameOrigin, authenticate: () => authenticate() === identity,
+          canWrite: writes, readBody: () => body(4096, true), send });
+      }
+      // @relation(RF-SW-MEDIA-NOC-001, scope=range_end)
+      if (req.method === 'POST' && !writes()) return reject(403);
       if ((readMethod && recQueries.has(path)) || (req.method === 'POST' && path === '/api/rec/read')) {
         let input = Object.fromEntries(params);
         if (!readMethod) {
@@ -183,7 +209,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       }
       if (readMethod) {
         if (path === '/api/context' && helm.has('/')) {
-          return send(200, { cacheScope: cacheScope(), writes: true });
+          return send(200, { cacheScope: cacheScope(), writes: writes() });
         }
         if (browserPage && !helm.has('/')) return reject(503);
         const asset = helm.get(path);

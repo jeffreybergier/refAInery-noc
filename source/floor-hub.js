@@ -2,6 +2,8 @@ import { timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { EventEmitter } from 'node:events';
 import { WebSocketServer } from 'ws';
+import { mediaMethods } from './rec-media-wire.js';
+import { mediaCapacity } from './rec-media.js';
 
 // @relation(RF-SW-NOC-013, scope=line, role=Implementation)
 const protocol = 'refainery.module.v2';
@@ -28,7 +30,7 @@ const validReplyReceipt = result => result?.replyAccepted === true &&
   matches(/^request-[\w-]+$/, result.requestId) && matches(/^run-[\w-]+$/, result.runId);
 
 /** Internal listener. Each module gets a distinct credential; inter-module routes default to deny. */
-export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}, routes = [] }) {
+export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout = 6000, modules = {}, routes = [] }) {
   // @relation(RF-SW-NOC-015, scope=range_start, role=Implementation)
   const credentials = new Map(Object.entries({ floor: key, ...modules }).map(([role, credential]) => {
     if (role === 'noc' || !rolePattern.test(role) || typeof credential !== 'string' || !/^[a-f0-9]{64}$/.test(credential)) {
@@ -63,6 +65,8 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
     for (const request of peer.pending.values()) request.fail();
     if (peer.registered && peer.role === 'floor') events.emit('floorChanged', 'disconnect');
     if (peer.registered && peer.role === 'mess') events.emit('messChanged', {});
+    // @relation(RF-SW-MEDIA-NOC-005, scope=line, role=Implementation)
+    if (peer.registered && peer.role === 'rec') events.emit('recDisconnected');
     peer.ws.terminate();
   // @relation(RF-SW-NOC-007, RF-SW-NOC-009, scope=range_end)
   }
@@ -96,7 +100,8 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
 
     socket.setTimeout(0);
     sockets.handleUpgrade(request, socket, head, ws => {
-      const peer = { role, ws, registered: false, pending: new Map(), incoming: new Set() };
+      const peer = { role, ws, registered: false, pending: new Map(), incoming: new Set(), mediaSequence: 0,
+        mediaFiles: 0, mediaOther: 0 };
       peers.set(role, peer);
       const registration = setTimeout(() => disconnect(peer), 3000);
       let receivedPong = true;
@@ -154,7 +159,12 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
           } else send({ id, ...error(-32601, 'Method not found') });
         } else {
           const request = peer.pending.get(id);
-          if (request && Object.hasOwn(message, 'result') !== Object.hasOwn(message, 'error')) request.receive(message);
+          const validReply = Object.hasOwn(message, 'result') !== Object.hasOwn(message, 'error');
+          if (request && validReply) request.receive(message);
+          // @relation(RF-SW-MEDIA-NOC-005, scope=range_start, role=Implementation)
+          else if (request?.media) request.fail(502);
+          else if (!request && wasMediaCall(peer, id)) return;
+          // @relation(RF-SW-MEDIA-NOC-005, scope=range_end)
           else disconnect(peer);
         }
       });
@@ -166,11 +176,53 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
     // @relation(RF-SW-NOC-015, scope=line, role=Implementation)
     server.listen(port, '127.0.0.1', () => { server.off('error', reject); resolve(); });
   });
+  // @relation(RF-SW-MEDIA-NOC-002, RF-SW-MEDIA-NOC-005, scope=range_start, role=Implementation)
+  function wasMediaCall(peer, id) {
+    const serial = typeof id === 'string' && /^noc-media-([1-9]\d*)$/.exec(id);
+    return serial && Number(serial[1]) <= peer.mediaSequence;
+  }
+
+  function callMedia(peer, method, params, signal) {
+    const bucket = method === 'rec.file' ? 'mediaFiles' : 'mediaOther';
+    const limit = bucket === 'mediaFiles' ? mediaCapacity.downloads + mediaCapacity.retiringPulls : mediaCapacity.other;
+    if (signal?.aborted || peer[bucket] >= limit) return Promise.resolve({ status: 503 });
+    const id = `noc-media-${++peer.mediaSequence}`;
+    const { promise, resolve } = Promise.withResolvers();
+    peer[bucket]++;
+    const timeout = setTimeout(() => finish({ status: 503 }), mediaTimeout);
+    // Release HTTP waiters immediately. Until the reply/deadline, retain only a
+    // bounded hub reservation: REC has no cancellation RPC and may still be reading.
+    const cancel = () => { detach(); resolve({ status: 503 }); };
+    function detach() {
+      signal?.removeEventListener('abort', cancel);
+      signal = undefined;
+    }
+    signal?.addEventListener('abort', cancel, { once: true });
+    function finish(value) {
+      clearTimeout(timeout);
+      detach();
+      peer.pending.delete(id);
+      peer[bucket]--;
+      resolve(value);
+    }
+    peer.pending.set(id, { media: true, fail: (status = 503) => finish({ status }),
+      receive(message) {
+        if (Object.hasOwn(message, 'result')) finish({ result: message.result });
+        else finish({ status: [503, 504].includes(message.error?.data?.status) ? 503 : 502 });
+      } });
+    peer.ws.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), sendError => {
+      if (sendError) disconnect(peer);
+    });
+    return promise;
+  }
+  // @relation(RF-SW-MEDIA-NOC-002, RF-SW-MEDIA-NOC-005, scope=range_end)
+
   // @relation(RF-SW-NOC-005, RF-SW-NOC-007, scope=range_start, role=Implementation)
-  function callModule(role, method, params) {
+  function callModule(role, method, params, { signal } = {}) {
     const peer = peers.get(role);
     // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
     if (!peer?.registered || peer.pending.size >= 64 || peer.ws.bufferedAmount > 512 * 1024) return Promise.resolve({ status: 503 });
+    if (role === 'rec' && mediaMethods.has(method)) return callMedia(peer, method, params, signal);
     const id = `noc-${++sequence}`;
     const { promise, resolve } = Promise.withResolvers();
     const session = role === 'floor' && ['floor.sessionSnapshot', 'floor.sessionOperation'].includes(method);
@@ -219,6 +271,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, modules = {}
     setSessionMonitoring(active) { return call('floor.sessionMonitor', active); },
     onFloorChange(handler) { events.on('floorChanged', handler); return () => events.off('floorChanged', handler); },
     onMessChange(handler) { events.on('messChanged', handler); return () => events.off('messChanged', handler); },
+    onRecDisconnect(handler) { events.on('recDisconnected', handler); return () => events.off('recDisconnected', handler); },
     status() {
       return statusRequest ??= call('floor.status').then(({ result }) => result ? { available: true,
         enabled: result.enabled, busy: result.busy, halted: result.halted } : unavailable())

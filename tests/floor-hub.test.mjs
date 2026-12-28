@@ -5,6 +5,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
+import { get } from 'node:http';
+import { once } from 'node:events';
+import { createPatStore } from '../source/pats.js';
+import { listenForWebListeners } from '../source/web.js';
 import WebSocket from 'ws';
 import { listenForFloor } from '../source/floor-hub.js';
 
@@ -80,6 +84,211 @@ function serve(peer, { withhold = false, result = status } = {}) {
     withhold: () => { paused = true; },
     release: () => { paused = false; for (const id of held.splice(0)) peer.send({ jsonrpc: '2.0', id, result }); } };
 }
+
+// @relation(RF-SWT-MEDIA-NOC-005, scope=range_start, role=Test)
+test('a cancelled or timed-out media pull cannot disconnect REC or block RSS and FLOOR', { timeout: 4000 }, async t => {
+  const recKey = 'f'.repeat(64);
+  const h = await hub(t, { modules: { rec: recKey }, mediaTimeout: 250 });
+  const rec = await register(t, h, { role: 'rec', authorization: `Bearer ${recKey}` });
+  const floor = await register(t, h);
+  serve(floor);
+  const controller = new AbortController();
+  const cancelled = h.callModule('rec', 'rec.file', {}, { signal: controller.signal });
+  const first = await rec.next();
+  assert.equal(first.method, 'rec.file');
+  controller.abort();
+  assert.equal((await cancelled).status, 503);
+  const timedOut = h.callModule('rec', 'rec.file', {});
+  const second = await rec.next();
+  assert.equal(second.method, 'rec.file');
+  assert.equal((await timedOut).status, 503);
+  for (const { id } of [first, second]) rec.send({ jsonrpc: '2.0', id, result: { late: true } });
+  const rss = h.callModule('rec', 'rec.sync', {});
+  const request = await rec.next();
+  assert.equal(request?.method, 'rec.sync');
+  rec.send({ jsonrpc: '2.0', id: request.id, result: { rows: [] } });
+  assert.deepEqual(await rss, { result: { rows: [] } });
+  assert.deepEqual(await h.status(), available);
+});
+// @relation(RF-SWT-MEDIA-NOC-005, scope=range_end)
+
+// @relation(RF-SWT-MEDIA-NOC-002, RF-SWT-MEDIA-NOC-005, scope=range_start, role=Test)
+test('abandoned media calls cannot consume the REC peer capacity reserved for RSS', { timeout: 5000 }, async t => {
+  const recKey = 'f'.repeat(64);
+  const h = await hub(t, { modules: { rec: recKey } });
+  const rec = await register(t, h, { role: 'rec', authorization: `Bearer ${recKey}` });
+  const held = [];
+  for (let i = 0; i < 5; i++) {
+    const controller = new AbortController();
+    const pull = h.callModule('rec', 'rec.file', {}, { signal: controller.signal });
+    held.push(await rec.next());
+    controller.abort();
+    assert.deepEqual(await pull, { status: 503 });
+  }
+  const excess = h.callModule('rec', 'rec.file', {});
+  const rss = h.callModule('rec', 'rec.sync', {});
+  const request = await rec.next();
+  assert.equal(request.method, 'rec.sync');
+  respond(rec, request, { rows: [] });
+  assert.deepEqual(await rss, { result: { rows: [] } });
+  assert.deepEqual(await excess, { status: 503 });
+  for (const pull of held) respond(rec, pull, { late: true });
+});
+// @relation(RF-SWT-MEDIA-NOC-002, RF-SWT-MEDIA-NOC-005, scope=range_end)
+
+async function mediaListeners(t, options) {
+  const recKey = 'f'.repeat(64);
+  const h = await hub(t, { modules: { rec: recKey }, ...options });
+  const rec = await register(t, h, { role: 'rec', authorization: `Bearer ${recKey}` });
+  const pat = `rfn_${'a'.repeat(64)}`, other = `rfn_${'b'.repeat(64)}`;
+  let tokens = [pat, other];
+  const pats = createPatStore(() => tokens);
+  await pats.refresh();
+  t.after(pats.close);
+  const web = await listenForWebListeners({ port: 0, localPort: 0, hub: h, pats });
+  t.after(web.close);
+  return { h, rec, pat, auth: { Authorization: `Bearer ${pat}` }, otherAuth: { Authorization: `Bearer ${other}` },
+    local: `http://127.0.0.1:${web.local.port}`, remote: `http://127.0.0.1:${web.web.port}`,
+    revoke() { tokens = [other]; return pats.refresh(); } };
+}
+const mediaFile = '/api/rec/file?id=rcf_fixture&revision=rv_old';
+const expectPull = async (rec, offset, length) => {
+  const request = await rec.next();
+  assert.equal(request?.method, 'rec.file');
+  assert.deepEqual(request.params, { id: 'rcf_fixture', revision: 'rv_old', offset, length });
+  return request;
+};
+const respond = (rec, { id }, result) => rec.send({ jsonrpc: '2.0', id, result });
+const fixtureBytes = (offset, length) => Buffer.from(Array.from({ length }, (_, i) => (offset + i) % 251));
+const completeSize = 131072;
+function deliver(rec, pull) {
+  const { id, revision, offset, length } = pull.params;
+  respond(rec, pull, { id, revision, offset, total: completeSize, data: fixtureBytes(offset, length).toString('base64') });
+}
+
+// @relation(RF-SYST-MEDIA-NOC-001, RF-SYST-MEDIA-NOC-006, scope=range_start, role=Test)
+test('assembled media listeners expose scoped bytes and artwork only through the registered REC peer', { timeout: 5000 }, async t => {
+  const f = await mediaListeners(t);
+  const range = { Range: 'bytes=2-2' };
+  assert.equal((await fetch(f.remote + mediaFile, { headers: range })).status, 401);
+  assert.equal((await fetch(`${f.local}${mediaFile}&auth=${f.pat}`, { headers: range })).status, 401);
+  for (const id of ['%2Fetc%2Fpasswd', 'https%3A%2F%2Fexample.invalid', 'rca_wrong_kind']) {
+    assert.equal((await fetch(`${f.local}/api/rec/file?id=${id}&revision=rv_old`, { headers: range })).status, 400);
+  }
+  const incomplete = fetch(f.remote + mediaFile, { headers: { ...range, ...f.auth } });
+  respond(f.rec, await expectPull(f.rec, 2, 1), { error: 'not_found' });
+  const missing = await incomplete;
+  assert.equal(missing.status, 404);
+  assert.deepEqual(await missing.json(), { error: 'not_found' });
+  await f.revoke();
+  assert.equal((await fetch(f.remote + mediaFile, { headers: { ...range, ...f.auth } })).status, 401);
+  for (const [host, headers] of [[f.local, range], [f.remote, { ...range, ...f.otherAuth }]]) {
+    const result = fetch(host + mediaFile, { headers });
+    deliver(f.rec, await expectPull(f.rec, 2, 1));
+    const response = await result;
+    assert.equal(response.status, 206);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), fixtureBytes(2, 1));
+  }
+  const artwork = fetch(`${f.local}/api/rec/artwork?id=rca_fixture`);
+  const request = await f.rec.next();
+  assert.equal(request.method, 'rec.artwork');
+  assert.deepEqual(request.params, { id: 'rca_fixture' });
+  const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMQUHAAAAC0AHFx/LsfAAAAAElFTkSuQmCC';
+  respond(f.rec, request, { id: 'rca_fixture', mime: 'image/png', data });
+  const image = await artwork;
+  assert.equal(image.status, 200);
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), Buffer.from(data, 'base64'));
+  const malformed = fetch(`${f.local}/api/rec/catalog`);
+  const catalog = await f.rec.next();
+  assert.equal(catalog.method, 'rec.catalog');
+  respond(f.rec, catalog, { cursor: null, next: null, rows: [] });
+  assert.equal((await malformed).status, 502);
+});
+// @relation(RF-SYST-MEDIA-NOC-001, RF-SYST-MEDIA-NOC-006, scope=range_end)
+
+// @relation(RF-SYST-MEDIA-NOC-003, RF-SYST-MEDIA-NOC-005, scope=range_start, role=Test)
+test('assembled transfers resume verified bytes and isolate disconnect and revocation from other calls', { timeout: 8000 }, async t => {
+  const f = await mediaListeners(t);
+  const floor = await register(t, f.h);
+  serve(floor);
+  const client = new AbortController();
+  const url = f.local + mediaFile;
+  const interrupted = fetch(url, { headers: { Range: `bytes=0-${completeSize - 1}` }, signal: client.signal });
+  deliver(f.rec, await expectPull(f.rec, 0, 65536));
+  const first = await interrupted;
+  assert.equal(first.status, 206);
+  const reader = first.body.getReader();
+  const received = [];
+  let offset = 0;
+  while (offset < 65536) {
+    const { value, done } = await reader.read();
+    assert.equal(done, false);
+    received.push(value);
+    offset += value.length;
+  }
+  const late = await expectPull(f.rec, offset, 65536);
+  client.abort();
+  await assert.rejects(reader.read(), { name: 'AbortError' });
+  const revoked = fetch(f.remote + mediaFile, { headers: { ...f.auth, Range: 'bytes=1-65537' } });
+  deliver(f.rec, await expectPull(f.rec, 1, 65536));
+  const open = await revoked;
+  assert.equal(open.status, 206);
+  const revokedReader = open.body.getReader();
+  assert.equal((await revokedReader.read()).done, false);
+  const heldRevoked = await expectPull(f.rec, 65537, 1);
+  const disconnect = get(f.local + mediaFile, { headers: { Range: 'bytes=2-2' } });
+  disconnect.on('error', () => {});
+  const heldClosed = await expectPull(f.rec, 2, 1);
+  const closed = once(disconnect, 'close').catch(() => {});
+  disconnect.destroy();
+  await closed;
+  await f.revoke();
+  for (const old of [late, heldRevoked, heldClosed]) deliver(f.rec, old);
+  let bufferedBeforeRevocation = 0;
+  await assert.rejects(async () => {
+    for (;;) {
+      const { value, done } = await revokedReader.read();
+      if (done) return;
+      bufferedBeforeRevocation += value.length;
+    }
+  });
+  assert.ok(bufferedBeforeRevocation < 65536, 'no continuation can complete the revoked response');
+  assert.equal((await fetch(f.remote + mediaFile, { headers: { ...f.auth, Range: 'bytes=0-0' } })).status, 401);
+  assert.equal((await fetch(`${f.local}/api/status`)).status, 200);
+  const rss = fetch(`${f.local}/api/rec/sync`);
+  const sync = await f.rec.next();
+  assert.equal(sync.method, 'rec.sync');
+  respond(f.rec, sync, { cursor: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee:1', rows: [], more: false, reset: false, snapshot: true });
+  assert.equal((await rss).status, 200);
+  const headers = { ...f.otherAuth, Range: `bytes=${offset}-${completeSize - 1}`, 'If-Range': first.headers.get('etag') };
+  const resumed = fetch(f.remote + mediaFile, { headers });
+  deliver(f.rec, await expectPull(f.rec, offset, 65536));
+  const second = await resumed;
+  assert.equal(second.status, 206);
+  assert.equal(second.headers.get('content-range'), `bytes ${offset}-${completeSize - 1}/${completeSize}`);
+  const suffix = Buffer.from(await second.arrayBuffer());
+  assert.deepEqual(Buffer.concat([...received, suffix]), fixtureBytes(0, completeSize));
+  const replacement = Buffer.alloc(completeSize, 255);
+  const current = 'rv_new';
+  const replaced = fetch(f.remote + mediaFile, { headers });
+  const oldRevision = await expectPull(f.rec, offset, 65536);
+  assert.notEqual(oldRevision.params.revision, current);
+  respond(f.rec, oldRevision, { error: 'stale_revision' });
+  const refused = await replaced;
+  assert.equal(refused.status, 409);
+  assert.deepEqual(await refused.json(), { error: 'stale_revision' });
+  const fresh = fetch(f.local + mediaFile.replace('rv_old', current), { headers: { Range: `bytes=${offset}-${completeSize - 1}` } });
+  const freshPull = await f.rec.next();
+  assert.deepEqual(freshPull.params, { id: 'rcf_fixture', revision: current, offset, length: 65536 });
+  respond(f.rec, freshPull, { id: 'rcf_fixture', revision: current, offset, total: replacement.length,
+    data: replacement.subarray(offset).toString('base64') });
+  const freshResponse = await fresh;
+  assert.equal(freshResponse.status, 206);
+  const freshBytes = Buffer.from(await freshResponse.arrayBuffer());
+  assert.deepEqual(freshBytes, replacement.subarray(offset));
+  assert.notDeepEqual(freshBytes, suffix);
+});
+// @relation(RF-SYST-MEDIA-NOC-003, RF-SYST-MEDIA-NOC-005, scope=range_end)
 
 // @relation(RF-SYST-032, scope=range_start, role=Test)
 test('NOC registers a module over the versioned protocol and round-trips its status', async t => {

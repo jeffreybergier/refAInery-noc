@@ -5,7 +5,7 @@
 // synthetic environment never names a real vault, item or credential.
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { chmod, lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { chmod, cp, lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -118,7 +118,16 @@ test('main.js starts fully offline on a complete synthetic configuration and shu
       'the production ports may belong to a live service and are never bound here');
   }
   const socketPath = join(dir, 'run', 'control.sock');
-  const child = spawn(process.execPath, [main], { env: {
+  // Exercise real startup without relying on a built HELM sibling or mutating one.
+  const noc = join(dir, 'refAInery-noc');
+  const bundle = join(dir, 'refAInery-helm', 'build', 'noc-helm');
+  await mkdir(bundle, { recursive: true });
+  await cp(new URL('../source/', import.meta.url), join(noc, 'source'), { recursive: true });
+  await cp(new URL('../package.json', import.meta.url), join(noc, 'package.json'));
+  await symlink(fileURLToPath(new URL('../node_modules/', import.meta.url)), join(noc, 'node_modules'));
+  for (const asset of ['index.html', 'helm.js', 'boot.js', 'helm.css', 'helm.wasm',
+    'noc-storage.mjs', 'noc-worker.mjs', 'noc-protocol.mjs']) await writeFile(join(bundle, asset), 'synthetic');
+  const child = spawn(process.execPath, [join(noc, 'source', 'main.js')], { env: {
     REFAINERY_FLOOR_MODULE_KEY_FILE: await keyFile(dir),
     REFAINERY_NOC_MODULE_PORT: String(modulePort),
     REFAINERY_NOC_WEB_PORT: String(webPort),
