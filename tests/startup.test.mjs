@@ -126,7 +126,8 @@ test('main.js starts fully offline on a complete synthetic configuration and shu
   await cp(new URL('../package.json', import.meta.url), join(noc, 'package.json'));
   await symlink(fileURLToPath(new URL('../node_modules/', import.meta.url)), join(noc, 'node_modules'));
   for (const asset of ['index.html', 'helm.js', 'boot.js', 'helm.css', 'helm.wasm',
-    'noc-storage.mjs', 'noc-worker.mjs', 'noc-protocol.mjs']) await writeFile(join(bundle, asset), 'synthetic');
+    'noc-storage.mjs', 'noc-worker.mjs', 'noc-protocol.mjs',
+    'media-bridge.mjs', 'media-http.mjs', 'media-player.mjs', 'media-storage.mjs']) await writeFile(join(bundle, asset), 'synthetic');
   const child = spawn(process.execPath, [join(noc, 'source', 'main.js')], { env: {
     REFAINERY_FLOOR_MODULE_KEY_FILE: await keyFile(dir),
     REFAINERY_NOC_MODULE_PORT: String(modulePort),

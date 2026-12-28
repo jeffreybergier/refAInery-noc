@@ -8,6 +8,7 @@ import { listenForWebListeners } from '../source/web.js';
 
 const pat = `rfn_${'f'.repeat(64)}`;
 const bearer = { Authorization: `Bearer ${pat}` };
+const mediaModules = ['media-bridge.mjs', 'media-http.mjs', 'media-player.mjs', 'media-storage.mjs'];
 
 async function fixture(t, helmDirectory) {
   const pats = createPatStore(() => [pat]);
@@ -23,7 +24,7 @@ async function fixture(t, helmDirectory) {
 async function bundle(t) {
   const dir = await mkdtemp(join(tmpdir(), 'refainery-helm-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  for (const name of ['index.html', 'boot.js', 'helm.css', 'helm.js', 'helm.wasm', 'noc-worker.mjs', 'noc-protocol.mjs', 'noc-storage.mjs', 'private.txt']) {
+  for (const name of ['index.html', 'boot.js', 'helm.css', 'helm.js', 'helm.wasm', 'noc-worker.mjs', 'noc-protocol.mjs', 'noc-storage.mjs', ...mediaModules, 'media-private.mjs', 'private.txt']) {
     await writeFile(join(dir, name), `fixture:${name}`);
   }
   return dir;
@@ -34,7 +35,7 @@ test('HELM only serves bundled assets and requires authentication on the protect
   assert.equal((await fetch(`${absent.protected}/`, { headers: bearer })).status, 503);
   assert.equal((await fetch(`${absent.local}/`)).status, 503);
   const live = await fixture(t, await bundle(t));
-  for (const route of ['/', '/helm.wasm', '/boot.js']) {
+  for (const route of ['/', '/helm.wasm', '/boot.js', ...mediaModules.map(name => `/${name}`)]) {
     assert.equal((await fetch(`${live.protected}${route}`)).status, 401);
   }
   const auth = await fetch(`${live.protected}/`, { method: 'POST', redirect: 'manual',
@@ -50,6 +51,17 @@ test('HELM only serves bundled assets and requires authentication on the protect
   assert.equal(page.headers.get('cross-origin-embedder-policy'), 'require-corp');
   assert.match(page.headers.get('content-security-policy'), /'wasm-unsafe-eval'/);
   assert.doesNotMatch(page.headers.get('content-security-policy'), /'unsafe-eval'|'unsafe-inline'/);
+  const directives = page.headers.get('content-security-policy').split('; ');
+  assert.deepEqual(directives.filter(value => value.includes('blob:')), ["media-src 'self' blob:"]);
+  for (const name of mediaModules) {
+    for (const [origin, options] of [[live.protected, { headers }], [live.local, {}]]) {
+      const asset = await fetch(`${origin}/${name}`, options);
+      assert.equal(asset.status, 200, name);
+      assert.equal(asset.headers.get('content-type'), 'text/javascript; charset=utf-8');
+      assert.equal(await asset.text(), `fixture:${name}`);
+    }
+  }
+  assert.equal((await fetch(`${live.protected}/media-private.mjs`, { headers })).status, 404);
   const context = `${live.protected}/api/context`;
   assert.equal((await fetch(context)).status, 401);
   const { cacheScope: scope, writes } = await (await fetch(context, { headers })).json();

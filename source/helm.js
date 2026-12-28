@@ -11,6 +11,10 @@ const files = [
   ['/noc-storage.mjs', ['noc-storage.mjs', 'text/javascript; charset=utf-8']],
   ['/noc-worker.mjs', ['noc-worker.mjs', 'text/javascript; charset=utf-8']],
   ['/noc-protocol.mjs', ['noc-protocol.mjs', 'text/javascript; charset=utf-8']],
+  ['/media-bridge.mjs', ['media-bridge.mjs', 'text/javascript; charset=utf-8']],
+  ['/media-http.mjs', ['media-http.mjs', 'text/javascript; charset=utf-8']],
+  ['/media-player.mjs', ['media-player.mjs', 'text/javascript; charset=utf-8']],
+  ['/media-storage.mjs', ['media-storage.mjs', 'text/javascript; charset=utf-8']],
 ];
 // @relation(RF-SW-NOC-018, scope=range_end)
 const maxAsset = 16 * 1024 * 1024;
@@ -36,5 +40,5 @@ export async function loadHelm(directory) {
 export function helmHeaders(res) {
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
-  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; frame-ancestors 'none'; base-uri 'none'");
+  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'");
 }

@@ -13,7 +13,8 @@ test('HELM shares one SDL bundle across the trusted-local and protected NOC list
   const helmDirectory = await mkdtemp(join(tmpdir(), 'refainery-helm-'));
   t.after(() => rm(helmDirectory, { recursive: true, force: true }));
   for (const name of ['index.html', 'boot.js', 'helm.css', 'helm.js', 'helm.wasm',
-    'noc-worker.mjs', 'noc-protocol.mjs', 'noc-storage.mjs', 'workspace.mjs']) {
+    'noc-worker.mjs', 'noc-protocol.mjs', 'noc-storage.mjs', 'workspace.mjs',
+    'media-bridge.mjs', 'media-http.mjs', 'media-player.mjs', 'media-storage.mjs']) {
     await writeFile(join(helmDirectory, name), name);
   }
   const pats = createPatStore(() => [pat]);
