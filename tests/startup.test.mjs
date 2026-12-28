@@ -27,9 +27,9 @@ async function sandbox(t) {
 }
 
 /** A module key file loadKey() accepts: private, owned, and 64 lowercase hex digits. */
-async function keyFile(t, dir, content = key) {
+async function keyFile(dir) {
   const path = join(dir, 'module.key');
-  await writeFile(path, content);
+  await writeFile(path, key);
   await chmod(path, 0o600);
   return path;
 }
@@ -47,7 +47,7 @@ function startMain(env) {
 const configuredEnv = async t => {
   const dir = await sandbox(t);
   return {
-    REFAINERY_FLOOR_MODULE_KEY_FILE: await keyFile(t, dir),
+    REFAINERY_FLOOR_MODULE_KEY_FILE: await keyFile(dir),
     REFAINERY_NOC_MODULE_PORT: '8121',
     REFAINERY_OP_VAULT: 'synthetic-vault',
     REFAINERY_OP_ITEM: 'synthetic-item',
@@ -119,7 +119,7 @@ test('main.js starts fully offline on a complete synthetic configuration and shu
   }
   const socketPath = join(dir, 'run', 'control.sock');
   const child = spawn(process.execPath, [main], { env: {
-    REFAINERY_FLOOR_MODULE_KEY_FILE: await keyFile(t, dir),
+    REFAINERY_FLOOR_MODULE_KEY_FILE: await keyFile(dir),
     REFAINERY_NOC_MODULE_PORT: String(modulePort),
     REFAINERY_NOC_WEB_PORT: String(webPort),
     REFAINERY_NOC_LOCAL_WEB_PORT: String(localPort),

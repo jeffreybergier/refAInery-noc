@@ -1,6 +1,6 @@
 // Durable NOC commands and client-visible reconciliation across a FLOOR outage.
 //
-// NOC relays a user's durable command (browser Goal Desk, PAT web API, CLI
+// NOC relays a user's durable command (HELM, PAT web API, CLI
 // control socket) to FLOOR and is the only place a client can observe FLOOR's
 // state. These scenarios run the real module hub, the real web/CLI surfaces and
 // a wire-level FLOOR fixture, so they assert NOC's own promises:
@@ -262,7 +262,7 @@ test('the web API answers every durable type with the same unknown outcome, neve
   const pats = createPatStore(() => [pat]);
   await pats.refresh();
   t.after(pats.close);
-  const hub = { floorConnected: () => true, call: async (method, params) => {
+  const hub = { floorConnected: () => true, call: async method => {
     dispatched.push(method);
     return { status: 504 }; // NOC waited for FLOOR's application receipt and never got one.
   } };

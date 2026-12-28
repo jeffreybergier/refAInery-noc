@@ -320,7 +320,7 @@ test('NOC serves no user-facing HTTP route', async t => {
   }
 });
 
-test('NOC refuses to start without a usable module key', async t => {
+test('NOC refuses to start without a usable module key', async () => {
   for (const bad of ['short', '', 'z'.repeat(64), 'A'.repeat(64)]) {
     await assert.rejects(listenForFloor({ port: 0, key: bad }), /module key/);
   }
