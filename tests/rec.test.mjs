@@ -344,6 +344,29 @@ test('a blocked response never reads ahead, even for virtual multi-gigabyte rang
   assert.equal(pulls.length, 2);
 });
 
+// @relation(RF-SWT-MEDIA-NOC-005, scope=line, role=Test)
+test('stalled downstream drain and final flush time out without another pull', { timeout: 1000 }, async () => {
+  const { serveMediaFile } = await import('../source/rec-media.js');
+  for (const stall of ['drain', 'finish']) {
+    const res = new BlockedResponse(), pulls = [];
+    const controller = new AbortController();
+    const guard = setTimeout(() => controller.abort(), 250);
+    if (stall === 'finish') {
+      res.write = () => true;
+      res.end = () => {};
+    }
+    try {
+      await serveMediaFile({ res, input: representation, range: { start: 0, end: stall === 'drain' ? chunk : 0 },
+        signal: controller.signal, deliveryTimeout: 10,
+        pull: async p => { pulls.push(p); return fileReply(p); } });
+      assert.equal(controller.signal.aborted, false, stall);
+      assert.equal(res.destroyed, true, stall);
+      assert.equal(pulls.length, 1, stall);
+      assert.equal(res.listenerCount(stall), 0, stall);
+    } finally { clearTimeout(guard); }
+  }
+});
+
 test('bounded admission is shared across listeners without queuing excess ranges', { timeout: 5000 }, async t => {
   let holding = true;
   const held = [];

@@ -49,7 +49,9 @@ function checkPull(answer, request, total) {
 // @relation(RF-SW-MEDIA-NOC-003, RF-SW-MEDIA-NOC-004, scope=range_end)
 
 // @relation(RF-SW-MEDIA-NOC-002, RF-SW-MEDIA-NOC-003, RF-SW-MEDIA-NOC-004, RF-SW-MEDIA-NOC-005, scope=range_start, role=Implementation)
-export async function serveMediaFile({ res, input, range, signal, pull, checkAuthorization = () => {} }) {
+export async function serveMediaFile({ res, input, range, signal, pull, checkAuthorization = () => {},
+  deliveryTimeout = 15_000 }) {
+  const deliverySignal = () => AbortSignal.any([signal, AbortSignal.timeout(deliveryTimeout)]);
   let total;
   const { start, end } = range;
   try {
@@ -71,12 +73,12 @@ export async function serveMediaFile({ res, input, range, signal, pull, checkAut
         res.writeHead(206, { 'Content-Range': `bytes ${start}-${end}/${total}`, 'Content-Length': end - start + 1,
           'Accept-Ranges': 'bytes', 'Content-Type': 'video/mp4', ETag: etag(input.revision) });
       }
-      if (!res.write(reply.bytes)) await once(res, 'drain', { signal });
+      if (!res.write(reply.bytes)) await once(res, 'drain', { signal: deliverySignal() });
       offset += length;
     }
     checkAuthorization();
     signal.throwIfAborted();
-    const flushed = once(res, 'finish', { signal });
+    const flushed = once(res, 'finish', { signal: deliverySignal() });
     res.end();
     await flushed;
   } catch (error) {
