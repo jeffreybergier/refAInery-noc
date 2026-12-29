@@ -14,6 +14,8 @@ import { docFormat, documentQueries, documentResponse, selectorsOK, withoutMailH
 import { recQueries, recRequest } from './rec.js';
 import { createPodcastHandler } from './rec-podcast.js';
 import { podcastRoutes } from './rec-podcast-wire.js';
+import { createBunk } from './bunk.js';
+import { syncPath as bunkSyncPath } from './bunk/wire.js';
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
@@ -38,7 +40,8 @@ export async function listenForWeb(options) {
   try {
     const media = createMediaHandler(options.hub, options.pats);
     const podcast = createPodcastHandler(options.hub, options.pats);
-    const web = await listen(options, feed, false, await loadHelm(options.helmDirectory), media, podcast);
+    const bunk = createBunk(options.bunk);
+    const web = await listen(options, feed, false, await loadHelm(options.helmDirectory), media, podcast, bunk);
     return { ...web, close: () => { feed.close(); return web.close(); } };
   } catch (error) { feed.close(); throw error; }
 }
@@ -63,17 +66,18 @@ export async function listenForWebListeners({ localPort, ...options }) {
     const media = createMediaHandler(options.hub, options.pats);
     const podcast = createPodcastHandler(options.hub, options.pats);
     // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-    const web = await listen(options, feed, false, helm, media, podcast);
+    const bunk = createBunk(options.bunk);
+    const web = await listen(options, feed, false, helm, media, podcast, bunk);
     listeners.push(web);
     // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort }, feed, true, helm, media, podcast);
+    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort }, feed, true, helm, media, podcast, bunk);
     listeners.push(local);
     return { web, local, close };
   } catch (error) { await close(); throw error; }
 }
 
 // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }, feed, localOnly, helm, media, podcast) {
+async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }, feed, localOnly, helm, media, podcast, bunk) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
   if (host === 'localhost') host = '127.0.0.1';
@@ -130,8 +134,10 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
     async function handle() {
       const [path, query = ''] = (req.url ?? '/').split(/\?(.*)/s, 2);
       const mediaRoute = mediaRoutes.get(path), podcastRoute = podcastRoutes.get(path);
+      const bunkRoute = path === bunkSyncPath;
+      if (bunkRoute && !bunk) return reject(404);
       const boundedRoute = mediaRoute ?? podcastRoute;
-      if (boundedRoute) res.setHeader('Cache-Control', 'private, no-store');
+      if (boundedRoute || bunkRoute) res.setHeader('Cache-Control', 'private, no-store');
       const invalidQuery = () => mediaRoute ? send(400, { error: 'invalid_request' }) : reject(400);
       if (query.length > 4096) return invalidQuery();
       const browserPage = path === '/';
@@ -144,8 +150,8 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       if ([...params].some(([name, value]) => /rfn_[a-f0-9]{64}/i.test(name) || /rfn_[a-f0-9]{64}/i.test(value))) return reject(401);
       const unknown = [...params.keys()].some(name => !allowed.includes(name) && !documentKeys?.includes(name));
       const duplicate = [...params.keys()].some(name => params.getAll(name).length !== 1);
-      if (!boundedRoute && unknown && !v1) return reject(401);
-      if (!boundedRoute && duplicate) return invalidQuery();
+      if (!boundedRoute && !bunkRoute && unknown && !v1) return reject(401);
+      if (!boundedRoute && !bunkRoute && duplicate) return invalidQuery();
       // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
       const authority = req.headers.host;
       const local = authority === `127.0.0.1:${server.address().port}` || (!localOnly && authority === `localhost:${server.address().port}`);
@@ -159,7 +165,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       const auth = req.headers.authorization;
       const cookie = /(?:^|;\s*)rfn_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
       // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-      const authenticate = () => localOnly ||
+      const authenticate = () => (localOnly && !bunkRoute) ||
         (auth === undefined ? pats.session(cookie) : pats.authenticate(/^Bearer (\S+)$/i.exec(auth)?.[1]));
       // @relation(RF-SW-NOC-002, scope=range_end)
       // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
@@ -190,12 +196,27 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
           ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site'])) return reject(403);
       // Bind HELM requests to the identity that opened the SQLite cache.
       // Normal NOC clients do not send this header and retain their existing policy.
-      const cacheScope = () => createHash('sha256').update(localOnly ? 'refainery-foundry-local-cache-v1' :
+      const cacheScope = () => createHash('sha256').update(localOnly && !bunkRoute ? 'refainery-foundry-local-cache-v1' :
         `refainery-foundry-cache-v1:${identity}`).digest('hex');
       const expectedScope = req.headers['x-refainery-cache-scope'];
       if (expectedScope !== undefined && path.startsWith('/api/')) {
         if (!helm.has('/') || expectedScope !== cacheScope()) return reject(401);
       }
+      // @relation(RF-SW-BUNK-NOC, scope=range_start, role=Implementation)
+      if (bunkRoute) {
+        if (req.method !== 'GET') {
+          res.setHeader('Allow', 'GET');
+          return reject(405);
+        }
+        if (req.headers['transfer-encoding'] || (req.headers['content-length'] && req.headers['content-length'] !== '0')) return reject(400);
+        try { decodeURIComponent(query); } catch { return reject(400); }
+        const authorized = () => authenticate() === identity;
+        const { status, json } = await bunk(params, identity, authorized);
+        if (!authorized()) return reject(401);
+        if (status === 503) return send(503, { error: 'BUNK is busy.' });
+        return status ? reject(status) : write(200, json);
+      }
+      // @relation(RF-SW-BUNK-NOC, scope=range_end)
       // @relation(RF-SW-MEDIA-NOC-001, scope=range_start, role=Implementation)
       if (mediaRoute) {
         if (unknown || duplicate) return invalidQuery();
@@ -245,7 +266,8 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       }
       if (readMethod) {
         if (path === '/api/context' && helm.has('/')) {
-          return send(200, { cacheScope: cacheScope() });
+          // @relation(RF-SW-BUNK-NOC, scope=line, role=Implementation)
+          return send(200, { cacheScope: cacheScope(), ...(bunk && !localOnly && { bunk: true }) });
         }
         if (browserPage && !helm.has('/')) return reject(503);
         const asset = helm.get(path);

@@ -48,7 +48,8 @@ const validReplyReceipt = result => result?.replyAccepted === true &&
 export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout = 6000, modules = {}, routes = [] }) {
   // @relation(RF-SW-NOC-015, scope=range_start, role=Implementation)
   const credentials = new Map(Object.entries({ floor: key, ...modules }).map(([role, credential]) => {
-    if (role === 'noc' || !rolePattern.test(role) || typeof credential !== 'string' || !/^[a-f0-9]{64}$/.test(credential)) {
+    // BUNK is in-process only and cannot participate in module RPC or grants.
+    if (role === 'noc' || role === 'bunk' || !rolePattern.test(role) || typeof credential !== 'string' || !/^[a-f0-9]{64}$/.test(credential)) {
       throw new Error('Invalid module key or name.');
     }
     return [role, Buffer.from(`Bearer ${credential}`)];

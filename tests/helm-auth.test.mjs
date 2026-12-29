@@ -12,12 +12,12 @@ const otherPat = `rfn_${'e'.repeat(64)}`;
 const otherBearer = { Authorization: `Bearer ${otherPat}` };
 const mediaModules = ['media-bridge.mjs', 'media-http.mjs', 'media-player.mjs', 'media-storage.mjs'];
 
-async function fixture(t, helmDirectory) {
+async function fixture(t, helmDirectory, bunk) {
   const pats = createPatStore(() => [pat, otherPat]);
   await pats.refresh();
   t.after(pats.close);
   const hub = { floorConnected: () => true, call: async () => ({ result: { rows: [], requests: [] } }) };
-  const opened = await listenForWebListeners({ hub, pats, port: 0, localPort: 0, helmDirectory });
+  const opened = await listenForWebListeners({ hub, pats, bunk, port: 0, localPort: 0, helmDirectory });
   t.after(opened.close);
   return { local: `http://127.0.0.1:${opened.local.port}`,
     protected: `http://127.0.0.1:${opened.web.port}` };
@@ -31,6 +31,33 @@ async function bundle(t) {
   }
   return dir;
 }
+
+// @relation(RF-SWT-BUNK-NOC, scope=line, role=Test)
+test('BUNK eligibility follows the protected cache, never the trusted local listener', async t => {
+  const live = await fixture(t, await bundle(t), {
+    store: '/synthetic/pim', myCard: 'a'.repeat(64), readBunk: async () => [],
+  });
+  const context = async (origin, headers) => {
+    const response = await fetch(origin + '/api/context', { headers });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const local = await context(live.local);
+  assert.deepEqual(Object.keys(local), ['cacheScope']);
+  assert.deepEqual(await context(live.local, bearer), local);
+  const route = '/api/bunk/sync?from=2027-02-28&until=2030-03-01&zone=UTC';
+  const scope = ctx => ({ 'X-RefAInery-Cache-Scope': ctx.cacheScope });
+  assert.equal((await fetch(live.local + route, { headers: scope(local) })).status, 401);
+  const login = await fetch(live.protected + '/', { method: 'POST', redirect: 'manual',
+    headers: { Origin: live.protected, 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ pat }) });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const session = await context(live.protected, { cookie });
+  assert.equal(session.bunk, true);
+  assert.deepEqual(await context(live.protected, bearer), session);
+  assert.equal((await fetch(live.protected + route, { headers: { cookie, ...scope(session) } })).status, 200);
+  assert.equal((await fetch(live.protected + route, { headers: { cookie, ...scope(local) } })).status, 401);
+});
 
 test('HELM only serves bundled assets and requires authentication on the protected listener', async t => {
   const absent = await fixture(t);

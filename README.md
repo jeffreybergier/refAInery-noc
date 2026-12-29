@@ -1,8 +1,7 @@
 # refAInery NOC
 
 The Network Operations Center: refAInery's user-facing web server, HTTP API, and
-CLI service endpoint, plus the internal hub every other refAInery module
-connects through. FLOOR keeps owning goals, scheduling, and Pi execution; it no
+CLI service endpoint, plus the internal hub for out-of-process refAInery modules. FLOOR keeps owning goals, scheduling, and Pi execution; it no
 longer needs to speak to a browser directly. See
 [`refAInery-spec/requirements/noc-system.sdoc`](../refAInery-spec/requirements/noc-system.sdoc)
 for `RF-SYS-044`..`RF-SYS-051` and `RF-SYS-071`.
@@ -51,16 +50,32 @@ At startup NOC loads the WASM bundle from the sibling checkout’s
 `refAInery-helm/build/noc-helm/` directory. If it is absent, authorized requests to `/` return 503.
 See HELM’s README for build and installation commands. NOC serves only named
 assets with the cross-origin isolation headers required by WASM. HELM uses the
-same SDL client as iOS. Every valid PAT and the dedicated loopback listener
-allow the same operations. Both listeners enforce Origin, intent and provider
-checks. `/api/context` supplies only an opaque cache namespace, not a credential.
-HELM sends that scope on API calls so an identity change invalidates the open
-SQLite projection.
+same SDL client as iOS. Every valid PAT has the same access. The dedicated
+loopback listener does not waive PAT authentication for BUNK. Both listeners
+enforce Origin, intent and provider checks. With the HELM bundle installed,
+`/api/context` supplies an opaque cache namespace, not a credential. HELM sends
+that scope on API calls so an identity change invalidates the open SQLite
+projection. On the PAT-protected listener, authenticated context also includes
+`bunk: true` when BUNK is enabled. The trusted local context never advertises
+BUNK, even if the caller sends a PAT. A context response without `bunk: true`
+(including on older servers) leaves browser BUNK unavailable; other modules
+keep using the existing cache scope.
 
 For the browser client, `/api/sync?ready=1` emits a `ready` event with the
 current cursor after the initial snapshot or replay; existing sync callers
 need not opt in. The FLOOR transcript read accepts `format=text` for clients
 that render saved content as inert text.
+
+### BUNK V1 (read-only Contacts and Calendar)
+
+BUNK is an in-process NOC module, not a remote hub peer. It has no module key,
+RPC grants, mutation endpoints, or PAT-free listener access. It is **off by
+default** (`404` for the sync route). Set `REFAINERY_NOC_BUNK_STORE` to the
+absolute path to the existing store to opt in. Optionally set
+`REFAINERY_NOC_BUNK_MY_CARD` to the normalized contact ID (64 lowercase hex
+characters). Invalid explicit settings fail startup. BUNK neither owns nor
+triggers provider synchronization and makes no store changes. See
+[the BUNK wire contract and isolated E2E setup](docs/bunk-sync.md).
 
 ### Web bind and port
 

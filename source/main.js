@@ -6,6 +6,7 @@ import { listenForFloor } from './floor-hub.js';
 import { listenForControl } from './control.js';
 import { createPatStore, readVaultPats } from './pats.js';
 import { listenForWebListeners } from './web.js';
+import { bunkConfig } from './bunk.js';
 
 // @relation(RF-SW-NOC-015, scope=range_start, role=Implementation)
 async function loadKey(path) {
@@ -48,6 +49,8 @@ try {
   }
   // @relation(RF-SW-NOC-001, scope=range_end)
   // @relation(RF-SW-NOC-015, scope=range_end)
+  // @relation(RF-SW-BUNK-NOC, scope=line, role=Implementation)
+  const bunk = bunkConfig(process.env);
   const tls = keyFile && { key: await readFile(keyFile), cert: await readFile(certFile) };
   // @relation(RF-SW-NOC-002, scope=range_start, role=Implementation)
   const pats = createPatStore(() => readVaultPats(vault, item, credentialDir), {
@@ -71,7 +74,7 @@ try {
   // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
   const listeners = await listenForWebListeners({ hub, pats, port: webPort, localPort, host, tls,
     publicOrigin: process.env.REFAINERY_NOC_PUBLIC_ORIGIN,
-    helmDirectory });
+    helmDirectory, bunk });
   close.push(listeners.close);
   // @relation(RF-SW-NOC-004, RF-SW-NOC-005, scope=line, role=Implementation)
   const control = await listenForControl({ path: socket, hub, pats });
