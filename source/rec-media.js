@@ -20,7 +20,7 @@ function closedRange(values) {
 // @relation(RF-SW-MEDIA-NOC-004, scope=range_end)
 
 // @relation(RF-SW-MEDIA-NOC-005, scope=range_start, role=Implementation)
-function abortable(signal, run) {
+export function abortable(signal, run) {
   signal.throwIfAborted();
   let cancelled;
   return new Promise((resolve, reject) => {
@@ -89,7 +89,7 @@ export async function serveMediaFile({ res, input, range, signal, pull, checkAut
 // @relation(RF-SW-MEDIA-NOC-002, RF-SW-MEDIA-NOC-003, RF-SW-MEDIA-NOC-004, RF-SW-MEDIA-NOC-005, scope=range_end)
 
 // @relation(RF-SW-MEDIA-NOC-005, RF-SW-MEDIA-NOC-001, scope=range_start, role=Implementation)
-function watchDelivery(res, authenticate, pats, hub, isFile) {
+export function watchDelivery(res, authenticate, pats, hub, watchRec, canWrite) {
   const controller = new AbortController();
   function stop(reason) {
     controller.abort(reason);
@@ -98,10 +98,11 @@ function watchDelivery(res, authenticate, pats, hub, isFile) {
   const closed = () => controller.abort('closed');
   function checkAuthorization() {
     if (!authenticate()) stop('unauthorized');
+    else if (canWrite && !canWrite()) stop('forbidden');
   }
   res.once('close', closed);
   const unsubscribe = pats.onChange?.(checkAuthorization);
-  const unsubscribeSource = isFile && hub.onRecDisconnect?.(() => stop('rec_unavailable'));
+  const unsubscribeSource = watchRec && hub.onRecDisconnect?.(() => stop('rec_unavailable'));
   // PAT removal wakes the listener immediately; session expiry needs no vault refresh.
   const timer = setInterval(checkAuthorization, 1000).unref();
   return { signal: controller.signal, checkAuthorization, close() {

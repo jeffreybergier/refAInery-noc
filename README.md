@@ -142,7 +142,8 @@ a receipt and a request's absence from it does not mean the command was rejected
 
 The V1 media routes use the same protected and trusted-loopback listeners as
 other NOC APIs. A supplied HELM cache scope must match. Media responses are
-private and not cacheable by intermediaries. The existing RSS API is unchanged.
+private and not cacheable by intermediaries. These YouTube routes are separate
+from the News and Podcasts feed API.
 
 | Route | Purpose |
 | --- | --- |
@@ -159,6 +160,29 @@ a failed continuation aborts an already-started response rather than returning
 bytes from another revision. Clients must verify the `206` range, length and ETag
 before committing bytes. See `../refAInery-spec/requirements/media-wire.md` for
 full wire details.
+
+## REC podcasts
+
+The normal `GET /api/rec/sync` projection carries News and Podcasts membership,
+scoped episode references, playback state and the queue version, but no audio
+or enclosure URL. `format=doc-v1` still adds the item document descriptor. Fetch
+podcast artwork with the item ID and its `artwork` key via `/api/rec/media`.
+
+| Route | REC operation |
+| --- | --- |
+| `GET /api/rec/audio?id=…&ref=…&offset=…&length=…&version=…` | `rec.audio` reads audio already retained or being acquired automatically. It never requests acquisition. |
+| `POST /api/rec/play` | `rec.play` explicitly acquires or reads audio using the same fields (numeric offset/length in JSON) plus `session`. Release it with `{id,ref,session,release:true}`. |
+| `POST /api/rec/podcast` | `rec.podcast` applies `checkpoint` (`positionMs`), `complete`, `enqueue`/`remove` (`queueVersion`), or `move` (`queueVersion` and `beforeId`, empty for end). Each takes `operationId`, `id` and `action`. |
+| `GET /api/rec/receipt?operationId=…` | `rec.receipt` recovers the original read or podcast acceptance. A missing receipt is distinct from an unavailable peer. |
+
+The POSTs require write access, same-origin JSON and the respective
+`X-RefAInery-Request` intent (`rec-play` or `rec-podcast`). `rec.read` is unchanged.
+Each audio request identifies the episode and its current enclosure by lowercase
+64-hex keys. Use an empty version at offset zero for the first pull, then the
+returned SHA-256 version for continuations. A successful reply carries one
+base64 chunk of at most 196,608 bytes and the validated size and MIME, or
+`pending: true` with no bytes. Stale references/versions, unavailable media and
+unsatisfiable offsets are errors, not redirects to the publisher.
 
 ## Module contract
 

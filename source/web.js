@@ -12,6 +12,8 @@ import { createMediaHandler } from './rec-media.js';
 import { mediaRoutes } from './rec-media-wire.js';
 import { docFormat, documentQueries, documentResponse, selectorsOK, withoutMailHTML } from './document-wire.js';
 import { recQueries, recRequest } from './rec.js';
+import { createPodcastHandler } from './rec-podcast.js';
+import { podcastRoutes } from './rec-podcast-wire.js';
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
@@ -35,7 +37,8 @@ export async function listenForWeb(options) {
   const feed = createSessionFeed(options.hub, options.pats, options.feedOptions);
   try {
     const media = createMediaHandler(options.hub, options.pats);
-    const web = await listen(options, feed, false, await loadHelm(options.helmDirectory), media);
+    const podcast = createPodcastHandler(options.hub, options.pats);
+    const web = await listen(options, feed, false, await loadHelm(options.helmDirectory), media, podcast);
     return { ...web, close: () => { feed.close(); return web.close(); } };
   } catch (error) { feed.close(); throw error; }
 }
@@ -58,18 +61,19 @@ export async function listenForWebListeners({ localPort, ...options }) {
   try {
     const helm = await loadHelm(options.helmDirectory);
     const media = createMediaHandler(options.hub, options.pats);
+    const podcast = createPodcastHandler(options.hub, options.pats);
     // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-    const web = await listen(options, feed, false, helm, media);
+    const web = await listen(options, feed, false, helm, media, podcast);
     listeners.push(web);
     // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort, canWrite: options.canWrite }, feed, true, helm, media);
+    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort, canWrite: options.canWrite }, feed, true, helm, media, podcast);
     listeners.push(local);
     return { web, local, close };
   } catch (error) { await close(); throw error; }
 }
 
 // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, canWrite = () => true }, feed, localOnly, helm, media) {
+async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, canWrite = () => true }, feed, localOnly, helm, media, podcast) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
   if (host === 'localhost') host = '127.0.0.1';
@@ -125,22 +129,23 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
     }
     async function handle() {
       const [path, query = ''] = (req.url ?? '/').split(/\?(.*)/s, 2);
-      const mediaRoute = mediaRoutes.get(path);
-      if (mediaRoute) res.setHeader('Cache-Control', 'private, no-store');
+      const mediaRoute = mediaRoutes.get(path), podcastRoute = podcastRoutes.get(path);
+      const boundedRoute = mediaRoute ?? podcastRoute;
+      if (boundedRoute) res.setHeader('Cache-Control', 'private, no-store');
       const invalidQuery = () => mediaRoute ? send(400, { error: 'invalid_request' }) : reject(400);
       if (query.length > 4096) return invalidQuery();
       const browserPage = path === '/';
       const session = sessionRoute.exec(path);
       const params = new URLSearchParams(query);
       const route = session ? session[2] ?? 'detail' : path;
-      const allowed = mediaRoute?.keys ?? queryKeys.get(route) ?? [];
-      const documentKeys = mediaRoute ? undefined : documentQueries.get(route);
-      const v1 = !mediaRoute && params.get('format') === docFormat;
+      const allowed = boundedRoute?.keys ?? queryKeys.get(route) ?? [];
+      const documentKeys = boundedRoute ? undefined : documentQueries.get(route);
+      const v1 = !boundedRoute && params.get('format') === docFormat;
       if ([...params].some(([name, value]) => /rfn_[a-f0-9]{64}/i.test(name) || /rfn_[a-f0-9]{64}/i.test(value))) return reject(401);
       const unknown = [...params.keys()].some(name => !allowed.includes(name) && !documentKeys?.includes(name));
       const duplicate = [...params.keys()].some(name => params.getAll(name).length !== 1);
-      if (!mediaRoute && unknown && !v1) return reject(401);
-      if (!mediaRoute && duplicate) return invalidQuery();
+      if (!boundedRoute && unknown && !v1) return reject(401);
+      if (!boundedRoute && duplicate) return invalidQuery();
       // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
       const authority = req.headers.host;
       const local = authority === `127.0.0.1:${server.address().port}` || (!localOnly && authority === `localhost:${server.address().port}`);
@@ -199,6 +204,13 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
           canWrite: writes, readBody: () => body(4096, true), send });
       }
       // @relation(RF-SW-MEDIA-NOC-001, scope=range_end)
+      // @relation(RF-SW-NOC-POD-001, scope=range_start, role=Implementation)
+      if (podcastRoute) {
+        if (unknown || duplicate) return invalidQuery();
+        return podcast({ route: podcastRoute, req, res, params, sameOrigin, authenticate: () => authenticate() === identity,
+          canWrite: writes, readBody: () => body(4096, true), send, reject });
+      }
+      // @relation(RF-SW-NOC-POD-001, scope=range_end)
       if (req.method === 'POST' && !writes()) return reject(403);
       // @relation(RF-SW-DOC-006, scope=range_start, role=Implementation)
       const inputQuery = Object.fromEntries(params);

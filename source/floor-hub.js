@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { WebSocketServer } from 'ws';
 import { mediaMethods } from './rec-media-wire.js';
 import { mediaCapacity } from './rec-media.js';
+import { podcastMethods, podcastStatus, podcastReplyLimit } from './rec-podcast-wire.js';
 
 // @relation(RF-SW-NOC-013, scope=line, role=Implementation)
 const protocol = 'refainery.module.v2';
@@ -162,8 +163,12 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
             send({ id, ...('params' in message ? error(-32602, 'Invalid params') : { result: { pong: true } }) });
           } else if (method === 'noc.call') {
             if (!matches(rolePattern, params?.to) || !matches(namePattern, params?.method)) return send({ id, ...error(-32602, 'Invalid route', 400) });
-            // @relation(RF-SW-NOC-014, scope=line, role=Implementation)
-            if (!allowed(role, params.to, 'methods', params.method)) return send({ id, ...error(-32000, 'Route denied', 403) });
+            // @relation(RF-SW-NOC-014, RF-SW-NOC-POD-001, scope=range_start, role=Implementation)
+            // Podcast RPCs are only reachable through NOC's HELM boundary.
+            if (params.to === 'rec' && podcastMethods.has(params.method) || !allowed(role, params.to, 'methods', params.method)) {
+              return send({ id, ...error(-32000, 'Route denied', 403) });
+            }
+            // @relation(RF-SW-NOC-014, RF-SW-NOC-POD-001, scope=range_end)
             if (peer.incoming.size >= 64) return send({ id, ...error(-32000, 'Module overloaded', 503) });
             peer.incoming.add(id);
             void callModule(params.to, params.method, params.params).then(reply => {
@@ -174,7 +179,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
         } else {
           const request = peer.pending.get(id);
           const validReply = Object.hasOwn(message, 'result') !== Object.hasOwn(message, 'error');
-          if (request && validReply) request.receive(message);
+          if (request && validReply && raw.length <= (request.responseLimit ?? Infinity)) request.receive(message);
           // @relation(RF-SW-MEDIA-NOC-005, scope=range_start, role=Implementation)
           else if (request?.media) request.fail(502);
           else if (!request && wasMediaCall(peer, id)) return;
@@ -196,14 +201,18 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
     return serial && Number(serial[1]) <= peer.mediaSequence;
   }
 
-  function callMedia(peer, method, params, signal) {
-    const bucket = method === 'rec.file' ? 'mediaFiles' : 'mediaOther';
+  // @relation(RF-SW-NOC-POD-001, scope=range_start, role=Implementation)
+  function callBoundedRec(peer, method, params, signal) {
+    const podcast = podcastMethods.has(method);
+    const mutation = method === 'rec.podcast';
+    const chunk = method === 'rec.file' || method === 'rec.audio' || method === 'rec.play' && !params?.release;
+    const bucket = chunk ? 'mediaFiles' : 'mediaOther';
     const limit = bucket === 'mediaFiles' ? mediaCapacity.downloads + mediaCapacity.retiringPulls : mediaCapacity.other;
     if (signal?.aborted || peer[bucket] >= limit) return Promise.resolve({ status: 503 });
     const id = `noc-media-${++peer.mediaSequence}`;
     const { promise, resolve } = Promise.withResolvers();
     peer[bucket]++;
-    const timeout = setTimeout(() => finish({ status: 503 }), mediaTimeout);
+    const timeout = setTimeout(() => finish({ status: mutation ? 504 : 503 }), mediaTimeout);
     // Release HTTP waiters immediately. Until the reply/deadline, retain only a
     // bounded hub reservation: REC has no cancellation RPC and may still be reading.
     const cancel = () => { detach(); resolve({ status: 503 }); };
@@ -219,16 +228,22 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
       peer[bucket]--;
       resolve(value);
     }
-    peer.pending.set(id, { media: true, fail: (status = 503) => finish({ status }),
+    peer.pending.set(id, { media: true, responseLimit: podcast ? podcastReplyLimit(chunk) : Infinity,
+      fail: (status = mutation ? 504 : 503) => finish({ status }),
       receive(message) {
         if (Object.hasOwn(message, 'result')) finish({ result: message.result });
-        else finish({ status: [503, 504].includes(message.error?.data?.status) ? 503 : 502 });
+        else {
+          const status = message.error?.data?.status;
+          if (podcast) finish({ status: podcastStatus(method, status) ? status : status === 504 ? 503 : 502 });
+          else finish({ status: [503, 504].includes(status) ? 503 : 502 });
+        }
       } });
     peer.ws.send(JSON.stringify({ jsonrpc: '2.0', id, method, params }), sendError => {
       if (sendError) disconnect(peer);
     });
     return promise;
   }
+  // @relation(RF-SW-NOC-POD-001, scope=range_end)
   // @relation(RF-SW-MEDIA-NOC-002, RF-SW-MEDIA-NOC-005, scope=range_end)
 
   // @relation(RF-SW-NOC-005, RF-SW-NOC-007, scope=range_start, role=Implementation)
@@ -236,7 +251,8 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
     const peer = peers.get(role);
     // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
     if (!peer?.registered || peer.pending.size >= 64 || peer.ws.bufferedAmount > 512 * 1024) return Promise.resolve({ status: 503 });
-    if (role === 'rec' && mediaMethods.has(method)) return callMedia(peer, method, params, signal);
+    // @relation(RF-SW-NOC-POD-001, scope=line, role=Implementation)
+    if (role === 'rec' && (mediaMethods.has(method) || podcastMethods.has(method))) return callBoundedRec(peer, method, params, signal);
     const id = `noc-${++sequence}`;
     const { promise, resolve } = Promise.withResolvers();
     const session = role === 'floor' && ['floor.sessionSnapshot', 'floor.sessionOperation'].includes(method);

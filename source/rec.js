@@ -1,25 +1,30 @@
 import { docFormat, documentResponse, hexID as key } from './document-wire.js';
+import { committedCursor as committed, configStatus, foldersOK, operationKey as op, podcastReceipt,
+  podcastRowOK, recCursor as cursor } from './rec-podcast-wire.js';
 
 // @relation(RF-SW-REC-007, scope=range_start, role=Implementation)
 export const recQueries = new Map([
   ['/api/rec/sync',['cursor']], ['/api/rec/item',['id']], ['/api/rec/bodies',['refs']],
   ['/api/rec/media',['id','asset']], ['/api/rec/receipt',['operationId']],
 ]);
-const op = v => typeof v === 'string' && /^[\w-]{8,128}$/.test(v);
-const cursor = v => typeof v === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}:\d{1,15}(:\d{1,15})?$/.test(v);
-const committed = v => cursor(v) && !v.includes(':',37);
 const text = (v,n) => typeof v==='string' && !v.includes('\0') && Buffer.byteLength(v)<=n;
-function validRow(row) {
-  if (row?.type==='config') return row.id==='config' && ['setup','configured','invalid'].includes(row.status);
+// @relation(RF-SW-NOC-POD-001, scope=range_start, role=Implementation)
+const configFields = ['type','id','status'];
+const sourceFields = ['type','id','title','active','failed','success','folders'];
+const itemFields = ['type','id','title','source','ref','read','published','received','url','summary','author','kind'];
+const documentItemFields = [...itemFields,'document'];
+const syncFields = ['cursor','snapshot','reset','more','rows'];
+function validRow(row, v1) {
+  if (row?.type==='config') return row.id==='config' && configStatus(row.status) && podcastRowOK(row,configFields);
   if (!key(row?.id) || !text(row.title,1024)) return false;
   if (row.type==='source') return typeof row.active==='boolean' && typeof row.failed==='boolean' &&
-    Number.isSafeInteger(row.success) && Array.isArray(row.folders) && row.folders.length<=384 &&
-    row.folders.every(f=>key(f?.id) && text(f.title,384) && (f.parent==='' || key(f.parent)));
+    Number.isSafeInteger(row.success) && foldersOK(row.folders) && podcastRowOK(row,sourceFields);
   return row.type==='item' && key(row.source) && key(row.ref) && typeof row.read==='boolean' &&
     Number.isSafeInteger(row.published) && Number.isSafeInteger(row.received) && text(row.url,2048) &&
     text(row.summary,720) && text(row.author,384) && ['link','full','summary'].includes(row.kind) &&
-    !('body' in row || 'images' in row);
+    podcastRowOK(row,v1 ? documentItemFields : itemFields);
 }
+// @relation(RF-SW-NOC-POD-001, scope=range_end)
 
 export async function recRequest(hub, path, input, authorized = () => true) {
   const method = path.slice('/api/'.length).replace('/','.');
@@ -58,11 +63,16 @@ export async function recRequest(hub, path, input, authorized = () => true) {
   if (method === 'rec.sync' && (!cursor(value.cursor) || typeof value.snapshot!=='boolean' ||
     typeof value.reset!=='boolean' || typeof value.more!=='boolean' || (value.reset && !value.snapshot) ||
     committed(value.cursor)===!!(value.snapshot && value.more) || !Array.isArray(value.rows) ||
-    value.rows.length>100 || !value.rows.every(validRow) || (value.more && !value.rows.length))) return { status: 502 };
+    value.rows.length>100 || !value.rows.every(row => validRow(row,v1)) || (value.more && !value.rows.length) ||
+    !Object.keys(value).every(key => syncFields.includes(key)) ||
+    (!v1 && Buffer.byteLength(JSON.stringify(value)) > 1024 * 1024))) return { status: 502 };
   if (method === 'rec.item' && (value.id!==input.id || value.type!=='item' || !validRow(value))) return { status: 502 };
   if (method === 'rec.bodies' && !v1 && (!Array.isArray(value.bodies) || !value.bodies.length ||
     value.bodies.length>input.refs.length || !value.bodies.every((b,i)=>b?.ref===input.refs[i] && text(b.body,262144)))) return { status: 502 };
-  if (method === 'rec.read' || method === 'rec.receipt') {
+  // @relation(RF-SW-NOC-POD-001, scope=line, role=Implementation)
+  if (method === 'rec.receipt' && (Object.hasOwn(value,'action') || Object.hasOwn(value,'queueVersion'))) {
+    if (!podcastReceipt(value,input)) return { status: 502 };
+  } else if (method === 'rec.read' || method === 'rec.receipt') {
     if (value.accepted !== true || value.operationId !== input.operationId || !key(value.id) ||
       typeof value.read !== 'boolean' || !committed(value.cursor) ||
       method === 'rec.read' && (value.id !== (input.id ?? input.scope) || value.read !== input.read)) return { status: 502 };
