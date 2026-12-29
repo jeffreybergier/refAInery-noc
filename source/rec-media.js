@@ -89,7 +89,7 @@ export async function serveMediaFile({ res, input, range, signal, pull, checkAut
 // @relation(RF-SW-MEDIA-NOC-002, RF-SW-MEDIA-NOC-003, RF-SW-MEDIA-NOC-004, RF-SW-MEDIA-NOC-005, scope=range_end)
 
 // @relation(RF-SW-MEDIA-NOC-005, RF-SW-MEDIA-NOC-001, scope=range_start, role=Implementation)
-export function watchDelivery(res, authenticate, pats, hub, watchRec, canWrite) {
+export function watchDelivery(res, authenticate, pats, hub, watchRec) {
   const controller = new AbortController();
   function stop(reason) {
     controller.abort(reason);
@@ -98,7 +98,6 @@ export function watchDelivery(res, authenticate, pats, hub, watchRec, canWrite) 
   const closed = () => controller.abort('closed');
   function checkAuthorization() {
     if (!authenticate()) stop('unauthorized');
-    else if (canWrite && !canWrite()) stop('forbidden');
   }
   res.once('close', closed);
   const unsubscribe = pats.onChange?.(checkAuthorization);
@@ -117,7 +116,7 @@ export function watchDelivery(res, authenticate, pats, hub, watchRec, canWrite) 
 // @relation(RF-SW-MEDIA-NOC-001, RF-SW-MEDIA-NOC-002, RF-SW-MEDIA-NOC-006, scope=range_start, role=Implementation)
 export function createMediaHandler(hub, pats) {
   let files = 0, others = 0;
-  return async ({ route, req, res, params, sameOrigin, authenticate, canWrite, readBody, send }) => {
+  return async ({ route, req, res, params, sameOrigin, authenticate, readBody, send }) => {
     const { method, rpc } = route;
     const isFile = rpc === 'rec.file', isControl = rpc === 'rec.control';
     const fail = ({ error, total }) => {
@@ -129,7 +128,7 @@ export function createMediaHandler(hub, pats) {
       return fail({ error: 'method_not_allowed' });
     }
     if (isControl) {
-      if (!sameOrigin || !canWrite() || req.headers['x-refainery-request'] !== 'rec-control') return fail({ error: 'forbidden' });
+      if (!sameOrigin || req.headers['x-refainery-request'] !== 'rec-control') return fail({ error: 'forbidden' });
       const contentType = req.headersDistinct['content-type'];
       if (contentType?.length !== 1 || contentType[0] !== 'application/json') return fail({ error: 'unsupported_content_type' });
     } else if (req.headers['transfer-encoding'] !== undefined || Number(req.headers['content-length']) > 0) {
@@ -159,7 +158,6 @@ export function createMediaHandler(hub, pats) {
       }
       checkAuthorization();
       signal.throwIfAborted();
-      if (isControl && !canWrite()) return fail({ error: 'forbidden' });
       if (isFile) {
         const failure = await serveMediaFile({ res, input, range, signal, pull: call, checkAuthorization });
         if (failure) return fail(failure);
@@ -168,7 +166,6 @@ export function createMediaHandler(hub, pats) {
       const answer = await abortable(signal, () => call(input));
       checkAuthorization();
       signal.throwIfAborted();
-      if (isControl && !canWrite()) return fail({ error: 'forbidden' });
       const error = mediaFailure(answer);
       if (error) return fail({ error });
       const value = mediaResponse(rpc, answer.result, input);

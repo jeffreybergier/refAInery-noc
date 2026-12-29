@@ -19,13 +19,13 @@ const receipt = { accepted: true, id, operationId, action: 'enqueue', cursor, qu
 const chunk = ({ id, ref, offset, length }) => ({ id, ref, offset, total: audio.length, version,
   mime: 'audio/mpeg', data: audio.subarray(offset, offset + length).toString('base64') });
 
-async function fixture(t, hub, canWrite) {
-  const token = `rfn_${'c'.repeat(64)}`;
-  let tokens = [token];
+async function fixture(t, hub) {
+  const token = `rfn_${'c'.repeat(64)}`, otherToken = `rfn_${'d'.repeat(64)}`;
+  let tokens = [token, otherToken];
   const pats = createPatStore(() => tokens);
   await pats.refresh();
   t.after(pats.close);
-  const web = await listenForWebListeners({ port: 0, localPort: 0, pats, hub, canWrite });
+  const web = await listenForWebListeners({ port: 0, localPort: 0, pats, hub });
   t.after(web.close);
   const local = `http://127.0.0.1:${web.local.port}`, remote = `http://127.0.0.1:${web.web.port}`;
   const auth = { authorization: `Bearer ${token}` };
@@ -34,21 +34,23 @@ async function fixture(t, hub, canWrite) {
   const post = (route, input, at = local, headers) => fetch(`${at}/api/rec/${route}`, { method: 'POST',
     headers: { origin: at, 'content-type': 'application/json', 'x-refainery-request': `rec-${route}`, ...headers },
     body: typeof input === 'string' ? input : JSON.stringify(input) });
-  return { local, remote, auth, read, get, post, async revoke() { tokens = []; await pats.refresh(); } };
+  const otherAuth = { authorization: `Bearer ${otherToken}` };
+  return { local, remote, auth, otherAuth, read, get, post, async revoke() { tokens = [otherToken]; await pats.refresh(); } };
 }
 
 // @relation(RF-SWT-REC-004, RF-SWT-REC-POD-002, scope=range_start, role=Test)
-test('podcast routes share the listener policies, dispatch only exact typed requests, and recover receipts', async t => {
+test('both valid PATs and loopback have identical podcast access and request-integrity checks', async t => {
   const calls = [];
-  let writable = true;
   const f = await fixture(t, { callModule(role, method, input) {
     calls.push([role, method, input]);
     if (method === 'rec.receipt') return { result: receipt };
     if (method === 'rec.podcast') return { result: { ...receipt, action: input.action } };
     if (input.release) return { result: { id, ref, session, released: true } };
     return { result: chunk(input) };
-  } }, identity => identity === true || writable);
+  } });
   assert.equal((await f.get(first, f.remote)).status, 401);
+  assert.equal((await f.post('play', { ...first, session }, f.remote)).status, 401);
+  assert.equal((await f.post('podcast', queue, f.remote)).status, 401);
   const wrongHost = await new Promise((resolve, reject) => {
     httpRequest(`${f.local}/api/rec/audio?${new URLSearchParams(first)}`, { headers: { Host: 'wrong.invalid' } }, res => {
       res.resume(); resolve(res.statusCode);
@@ -56,40 +58,42 @@ test('podcast routes share the listener policies, dispatch only exact typed requ
   });
   assert.equal(wrongHost, 403);
   assert.equal((await f.get(first, f.local, { origin: 'https://wrong.invalid' })).status, 403);
-  assert.equal((await f.post('play', { ...first, session }, f.local, { 'x-refainery-request': '' })).status, 403);
-  assert.equal((await f.post('podcast', queue, f.remote, { ...f.auth, origin: 'https://wrong.invalid' })).status, 403);
-  writable = false;
-  assert.equal((await f.post('play', { ...first, session }, f.remote, f.auth)).status, 403);
-  assert.equal((await f.post('podcast', queue, f.remote, f.auth)).status, 403);
-  assert.equal((await f.read('play')).status, 405);
+  const clients = [[f.local, {}], [f.remote, f.auth], [f.remote, f.otherAuth]];
+  for (const [at, headers] of clients) {
+    for (const [route, input] of [['play', { ...first, session }], ['podcast', queue]]) {
+      assert.equal((await f.post(route, input, at, { ...headers, 'x-refainery-request': '' })).status, 403);
+      assert.equal((await f.post(route, input, at, { ...headers, origin: 'https://wrong.invalid' })).status, 403);
+      assert.equal((await f.post(route, input, at, { ...headers, 'content-type': 'text/plain' })).status, 415);
+    }
+    assert.equal((await f.read('play', at, headers)).status, 405);
+  }
   assert.deepEqual(calls, []);
-  for (const [at, headers] of [[f.local, {}], [f.remote, f.auth]]) {
+  const tail = { ...first, offset: 4, length: 8, version };
+  const release = { id, ref, session, release: true };
+  for (const [at, headers] of clients) {
     const response = await f.get(first, at, headers);
     assert.equal(response.status, 200);
     assert.match(response.headers.get('cache-control'), /no-store/);
     assert.deepEqual(await response.json(), chunk(first));
     assert.deepEqual(calls.at(-1), ['rec', 'rec.audio', first]);
+    const play = await f.post('play', { ...tail, session }, at, headers);
+    assert.equal(play.status, 200);
+    assert.deepEqual(await play.json(), chunk(tail));
+    assert.deepEqual(calls.at(-1), ['rec', 'rec.play', { ...tail, session }]);
+    assert.deepEqual(await (await f.post('play', release, at, headers)).json(), { id, ref, session, released: true });
+    assert.deepEqual(calls.at(-1), ['rec', 'rec.play', release]);
+    for (const [action, fields] of [['checkpoint', { positionMs: 123 }], ['complete', {}],
+      ['enqueue', { queueVersion: 0 }], ['remove', { queueVersion: 1 }],
+      ['move', { queueVersion: 0, beforeId: other }], ['move', { queueVersion: 0, beforeId: '' }],
+      ['move', { queueVersion: 0, beforeId: id }]]) {
+      const input = { operationId, id, action, ...fields };
+      const response = await f.post('podcast', input, at, headers);
+      assert.equal(response.status, 200, action);
+      assert.deepEqual(await response.json(), { ...receipt, action });
+      assert.deepEqual(calls.at(-1), ['rec', 'rec.podcast', input]);
+    }
+    assert.deepEqual(await (await f.read(`receipt?operationId=${operationId}`, at, headers)).json(), receipt);
   }
-  writable = true;
-  const tail = { ...first, offset: 4, length: 8, version };
-  const play = await f.post('play', { ...tail, session }, f.remote, f.auth);
-  assert.equal(play.status, 200);
-  assert.deepEqual(await play.json(), chunk(tail));
-  assert.deepEqual(calls.at(-1), ['rec', 'rec.play', { ...tail, session }]);
-  const release = { id, ref, session, release: true };
-  assert.deepEqual(await (await f.post('play', release)).json(), { id, ref, session, released: true });
-  assert.deepEqual(calls.at(-1), ['rec', 'rec.play', release]);
-  for (const [action, fields] of [['checkpoint', { positionMs: 123 }], ['complete', {}],
-    ['enqueue', { queueVersion: 0 }], ['remove', { queueVersion: 1 }],
-    ['move', { queueVersion: 0, beforeId: other }], ['move', { queueVersion: 0, beforeId: '' }],
-    ['move', { queueVersion: 0, beforeId: id }]]) {
-    const input = { operationId, id, action, ...fields };
-    const response = await f.post('podcast', input);
-    assert.equal(response.status, 200, action);
-    assert.deepEqual(await response.json(), { ...receipt, action });
-    assert.deepEqual(calls.at(-1), ['rec', 'rec.podcast', input]);
-  }
-  assert.deepEqual(await (await f.read(`receipt?operationId=${operationId}`, f.remote, f.auth)).json(), receipt);
 });
 
 test('malformed podcast input never crosses the hub', async t => {
@@ -188,7 +192,37 @@ test('sync and exact item expose safe podcast metadata; doc-v1 remains extensibl
   }
 });
 
-test('revocation, client disconnect and REC disconnect stop in-flight podcast deliveries', { timeout: 5000 }, async t => {
+test('revoking one PAT stops its in-flight podcast request without cancelling loopback or another PAT', { timeout: 5000 }, async t => {
+  let dispatch = Promise.withResolvers();
+  const f = await fixture(t, { callModule(_, _method, input, { signal }) {
+    const reply = Promise.withResolvers();
+    dispatch.resolve({ reply, signal, input });
+    return reply.promise;
+  } });
+  const play = { ...first, session };
+  const revoked = f.post('play', play, f.remote, f.auth);
+  const held = await dispatch.promise;
+  dispatch = Promise.withResolvers();
+  const local = f.post('play', play, f.local);
+  const localCall = await dispatch.promise;
+  dispatch = Promise.withResolvers();
+  const otherPat = f.post('play', play, f.remote, f.otherAuth);
+  const otherCall = await dispatch.promise;
+
+  await f.revoke();
+  assert.equal((await revoked).status, 401);
+  assert.equal(held.signal.aborted, true);
+  held.reply.resolve({ result: chunk(held.input) });
+  assert.equal((await f.post('play', play, f.remote, f.auth)).status, 401);
+
+  for (const [response, call] of [[local, localCall], [otherPat, otherCall]]) {
+    assert.equal(call.signal.aborted, false);
+    call.reply.resolve({ result: chunk(call.input) });
+    assert.deepEqual(await (await response).json(), chunk(play));
+  }
+});
+
+test('client disconnect and REC disconnect stop in-flight podcast deliveries', { timeout: 5000 }, async t => {
   let dispatch = Promise.withResolvers();
   let disconnect;
   const f = await fixture(t, { onRecDisconnect(callback) { disconnect = callback; return () => {}; },
@@ -197,17 +231,9 @@ test('revocation, client disconnect and REC disconnect stop in-flight podcast de
       dispatch.resolve({ reply, signal, input });
       return reply.promise;
     } });
-  const revoked = f.post('play', { ...first, session }, f.remote, f.auth);
-  let held = await dispatch.promise;
-  await f.revoke();
-  assert.equal((await revoked).status, 401);
-  assert.equal(held.signal.aborted, true);
-  held.reply.resolve({ result: chunk(held.input) });
-
-  dispatch = Promise.withResolvers();
   const controller = new AbortController();
   const dropped = f.get();
-  held = await dispatch.promise;
+  let held = await dispatch.promise;
   disconnect();
   assert.equal((await dropped).status, 503);
   assert.equal(held.signal.aborted, true);

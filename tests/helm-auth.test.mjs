@@ -8,10 +8,12 @@ import { listenForWebListeners } from '../source/web.js';
 
 const pat = `rfn_${'f'.repeat(64)}`;
 const bearer = { Authorization: `Bearer ${pat}` };
+const otherPat = `rfn_${'e'.repeat(64)}`;
+const otherBearer = { Authorization: `Bearer ${otherPat}` };
 const mediaModules = ['media-bridge.mjs', 'media-http.mjs', 'media-player.mjs', 'media-storage.mjs'];
 
 async function fixture(t, helmDirectory) {
-  const pats = createPatStore(() => [pat]);
+  const pats = createPatStore(() => [pat, otherPat]);
   await pats.refresh();
   t.after(pats.close);
   const hub = { floorConnected: () => true, call: async () => ({ result: { rows: [], requests: [] } }) };
@@ -64,8 +66,9 @@ test('HELM only serves bundled assets and requires authentication on the protect
   assert.equal((await fetch(`${live.protected}/media-private.mjs`, { headers })).status, 404);
   const context = `${live.protected}/api/context`;
   assert.equal((await fetch(context)).status, 401);
-  const { cacheScope: scope, writes } = await (await fetch(context, { headers })).json();
-  assert.equal(writes, true);
+  const session = await (await fetch(context, { headers })).json();
+  assert.deepEqual(Object.keys(session), ['cacheScope']);
+  const scope = session.cacheScope;
   const scoped = { ...headers, 'X-RefAInery-Cache-Scope': scope };
   assert.equal((await fetch(`${live.protected}/api/status`, {
     headers: { ...scoped, 'X-RefAInery-Cache-Scope': 'a'.repeat(64) },
@@ -96,13 +99,14 @@ test('HELM only serves bundled assets and requires authentication on the protect
   })).status, 403);
 });
 
-test('both HELM listeners use normal NOC write authorization and ignore retired workspace assets', async t => {
+test('both HELM listeners enforce request integrity and ignore retired workspace assets', async t => {
   const dir = await bundle(t);
   await writeFile(join(dir, 'workspace.html'), 'obsolete');
   const live = await fixture(t, dir);
   for (const [origin, auth] of [[live.local, {}], [live.protected, bearer]]) {
-    const { cacheScope, writes } = await (await fetch(`${origin}/api/context`, {headers: auth})).json();
-    assert.equal(writes, true);
+    const context = await (await fetch(`${origin}/api/context`, {headers: auth})).json();
+    assert.deepEqual(Object.keys(context), ['cacheScope']);
+    const { cacheScope } = context;
     assert.equal((await fetch(`${origin}/workspace.html`, {headers: auth})).status, 404);
     const headers = {...auth, Origin: origin, 'X-RefAInery-Cache-Scope': cacheScope,
       'Content-Type': 'application/json', 'X-RefAInery-Request': 'mess-send'};
@@ -110,6 +114,29 @@ test('both HELM listeners use normal NOC write authorization and ignore retired 
     assert.equal((await post(headers)).status, 400);
     assert.equal((await post({...headers, 'X-RefAInery-Cache-Scope': 'wrong'})).status, 401);
     assert.equal((await post({...headers, Origin:'https://other.test'})).status, 403);
+  }
+});
+
+test('podcast requests cannot reuse another PAT or listener’s HELM cache scope', async t => {
+  const live = await fixture(t, await bundle(t));
+  const clients = await Promise.all([[live.protected, bearer], [live.protected, otherBearer], [live.local, {}]]
+    .map(async ([origin, headers]) => {
+      const response = await fetch(`${origin}/api/context`, { headers });
+      assert.equal(response.status, 200);
+      const context = await response.json();
+      assert.deepEqual(Object.keys(context), ['cacheScope']);
+      assert.match(context.cacheScope, /^[\da-f]{64}$/);
+      return { origin, headers, scope: context.cacheScope };
+    }));
+  assert.equal(new Set(clients.map(client => client.scope)).size, clients.length);
+  for (const client of clients) {
+    for (const identity of clients) {
+      const response = await fetch(`${client.origin}/api/rec/podcast`, { method: 'POST', body: '{}',
+        headers: { ...client.headers, Origin: client.origin, 'Content-Type': 'application/json',
+          'X-RefAInery-Request': 'rec-podcast', 'X-RefAInery-Cache-Scope': identity.scope } });
+      // Only the matching scope reaches podcast input validation.
+      assert.equal(response.status, client === identity ? 400 : 401);
+    }
   }
 });
 

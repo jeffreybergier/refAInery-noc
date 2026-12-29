@@ -20,7 +20,7 @@ const tree = resolve(import.meta.dirname, '../../..');
 const loop = '127.0.0.1';
 const initialTime = Date.parse('2026-12-28T12:00:00Z');
 const recPort = 17500; // inside the per-REC namespace only
-const profiles = ['a', 'b', 'ro'];
+const profiles = ['a', 'b'];
 const shellPaths = new Set(['/', '/boot.js', '/helm.js', '/helm.css', '/helm.wasm',
   '/noc-storage.mjs', '/noc-worker.mjs', '/noc-protocol.mjs',
   '/media-bridge.mjs', '/media-http.mjs', '/media-player.mjs', '/media-storage.mjs']);
@@ -240,7 +240,6 @@ export async function startFixture({ rec = process.env.MEDIA_FIXTURE_REC ?? join
     await startRec();
     pats = createPatStore(() => [...enabled].map(profile => tokens[profile]));
     await pats.refresh();
-    const readOnly = pats.authenticate(tokens.ro);
     const peers = {
       onRecDisconnect: hub.onRecDisconnect,
       status: async () => ({ available: true, enabled: true, busy: false, halted: false }),
@@ -313,7 +312,7 @@ export async function startFixture({ rec = process.env.MEDIA_FIXTURE_REC ?? join
       return `${protectedListener ? 'https' : 'http'}://${loop}:${server.address().port}`;
     };
     const origin = await gate(true, port);
-    backend = await listenForWebListeners({ hub: peers, pats, tls, helmDirectory, canWrite: identity => identity !== readOnly,
+    backend = await listenForWebListeners({ hub: peers, pats, tls, helmDirectory,
       publicOrigin: origin, port: 0, localPort: 0 });
     const local = await gate(false, 0);
     const info = { dir, origin, local, ca, socket, media: { short: stateFile('short.mp4'), long: stateFile('long.mp4') }, profiles: {} };
