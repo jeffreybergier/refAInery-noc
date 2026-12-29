@@ -52,7 +52,9 @@ export function podcastInput(rpc, params, bytes) {
   }
   if (!key(input?.id)) return null;
   if (rpc === 'rec.podcast') {
-    const extra = actions.get(input.action);
+    const extra = input.action === 'checkpoint' && Object.hasOwn(input, 'durationMs')
+      ? { positionMs: uint, durationMs: n => uint(n) && n > 0 && input.positionMs <= n }
+      : actions.get(input.action);
     return extra && operationKey(input.operationId) && fields(input, ['operationId', 'id', 'action', ...Object.keys(extra)]) &&
       Object.entries(extra).every(([name, check]) => check(input[name])) ? input : null;
   }

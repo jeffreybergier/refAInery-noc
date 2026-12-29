@@ -82,7 +82,8 @@ test('both valid PATs and loopback have identical podcast access and request-int
     assert.deepEqual(calls.at(-1), ['rec', 'rec.play', { ...tail, session }]);
     assert.deepEqual(await (await f.post('play', release, at, headers)).json(), { id, ref, session, released: true });
     assert.deepEqual(calls.at(-1), ['rec', 'rec.play', release]);
-    for (const [action, fields] of [['checkpoint', { positionMs: 123 }], ['complete', {}],
+    for (const [action, fields] of [['checkpoint', { positionMs: 123 }],
+      ['checkpoint', { positionMs: 123000, durationMs: 600000 }], ['complete', {}],
       ['enqueue', { queueVersion: 0 }], ['remove', { queueVersion: 1 }],
       ['move', { queueVersion: 0, beforeId: other }], ['move', { queueVersion: 0, beforeId: '' }],
       ['move', { queueVersion: 0, beforeId: id }]]) {
@@ -119,6 +120,8 @@ test('malformed podcast input never crosses the hub', async t => {
     ['podcast', { ...queue, positionMs: 123 }], ['podcast', { ...queue, queueVersion: -1 }],
     ['podcast', { operationId, id, action: 'move', queueVersion: 0 }],
     ['podcast', { operationId, id, action: 'checkpoint', positionMs: 1.5 }],
+    ['podcast', { operationId, id, action: 'checkpoint', positionMs: 1, durationMs: 0 }],
+    ['podcast', { operationId, id, action: 'checkpoint', positionMs: 101, durationMs: 100 }],
     ['podcast', { operationId, id, action: 'complete', read: true }],
     ['podcast', JSON.stringify(queue).slice(0, -1) + ',"\\u0069d":"' + id + '"}'],
     ['podcast', { ...queue, action: 'toString' }],
