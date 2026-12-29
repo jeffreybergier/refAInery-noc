@@ -37,7 +37,7 @@ async function open(t) {
       req.end(body && JSON.stringify(body));
     });
   }
-  const [a, b, ro, anonymous] = await Promise.all(['a', 'b', 'ro', null].map(client));
+  const [a, b, anonymous] = await Promise.all(['a', 'b', null].map(client));
   const json = async (client, path, options, status = 200) => {
     const response = await client(path, options);
     assert.equal(response.status, status, `${path}: ${response.bytes}`);
@@ -51,7 +51,7 @@ async function open(t) {
     const snapshot = await page(b);
     return snapshot.rows.some(r => r.type === 'video') && snapshot;
   });
-  return { ...f, a, b, ro, anonymous, page, control, json, seed };
+  return { ...f, a, b, anonymous, page, control, json, seed };
 }
 
 const command = (action, id, extra) => ({ operationId: randomUUID(), action, id, ...extra });
@@ -87,7 +87,7 @@ test('authenticated peers page the same catalog, recover an interrupted acquisit
   assert.equal((await f.act({ op: 'status' })).provider.download, undefined);
 
   const download = command('download', original.id);
-  assert.equal((await f.control(f.ro, download, 403)).error, 'forbidden');
+  assert.equal((await f.anonymous('rec/control', { body: download })).status, 401);
   await f.act({ op: 'provider', fault: 'hold-download' });
   await f.act({ op: 'drop-ack' });
   await assert.rejects(f.a('rec/control', { body: download }));
@@ -114,7 +114,7 @@ test('authenticated peers page the same catalog, recover an interrupted acquisit
 });
 
 // @relation(RF-SYST-MEDIA-REC-027, scope=line, role=Test)
-test('history version and epoch converge across two writable clients and survive REC restart', { timeout: 30000 }, async t => {
+test('history version and epoch converge across two authenticated clients and survive REC restart', { timeout: 30000 }, async t => {
   const f = await open(t);
   const id = video(f.seed).id;
   const epoch = sync(f.seed).historyEpoch;

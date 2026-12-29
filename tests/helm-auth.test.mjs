@@ -64,8 +64,9 @@ test('HELM only serves bundled assets and requires authentication on the protect
   assert.equal((await fetch(`${live.protected}/media-private.mjs`, { headers })).status, 404);
   const context = `${live.protected}/api/context`;
   assert.equal((await fetch(context)).status, 401);
-  const { cacheScope: scope, writes } = await (await fetch(context, { headers })).json();
-  assert.equal(writes, true);
+  const session = await (await fetch(context, { headers })).json();
+  assert.deepEqual(Object.keys(session), ['cacheScope']);
+  const scope = session.cacheScope;
   const scoped = { ...headers, 'X-RefAInery-Cache-Scope': scope };
   assert.equal((await fetch(`${live.protected}/api/status`, {
     headers: { ...scoped, 'X-RefAInery-Cache-Scope': 'a'.repeat(64) },
@@ -101,8 +102,9 @@ test('both HELM listeners use normal NOC write authorization and ignore retired 
   await writeFile(join(dir, 'workspace.html'), 'obsolete');
   const live = await fixture(t, dir);
   for (const [origin, auth] of [[live.local, {}], [live.protected, bearer]]) {
-    const { cacheScope, writes } = await (await fetch(`${origin}/api/context`, {headers: auth})).json();
-    assert.equal(writes, true);
+    const context = await (await fetch(`${origin}/api/context`, {headers: auth})).json();
+    assert.deepEqual(Object.keys(context), ['cacheScope']);
+    const { cacheScope } = context;
     assert.equal((await fetch(`${origin}/workspace.html`, {headers: auth})).status, 404);
     const headers = {...auth, Origin: origin, 'X-RefAInery-Cache-Scope': cacheScope,
       'Content-Type': 'application/json', 'X-RefAInery-Request': 'mess-send'};

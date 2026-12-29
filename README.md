@@ -51,10 +51,11 @@ At startup NOC loads the WASM bundle from the sibling checkout’s
 `refAInery-helm/build/noc-helm/` directory. If it is absent, authorized requests to `/` return 503.
 See HELM’s README for build and installation commands. NOC serves only named
 assets with the cross-origin isolation headers required by WASM. HELM uses the
-same SDL client as iOS. Both listeners apply their normal NOC permissions to
-HELM actions, including Origin, intent and provider checks. `/api/context`
-supplies an opaque cache namespace, not a credential. HELM sends that scope on
-API calls so an identity change invalidates the open SQLite projection.
+same SDL client as iOS. Every valid PAT and the dedicated loopback listener
+allow the same operations. Both listeners enforce Origin, intent and provider
+checks. `/api/context` supplies only an opaque cache namespace, not a credential.
+HELM sends that scope on API calls so an identity change invalidates the open
+SQLite projection.
 
 For the browser client, `/api/sync?ready=1` emits a `ready` event with the
 current cursor after the initial snapshot or replay; existing sync callers
@@ -148,7 +149,7 @@ private and not cacheable by intermediaries. The existing RSS API is unchanged.
 | --- | --- |
 | `GET /api/rec/catalog[?cursor=…]` | Read one bounded REC snapshot page. Follow only its `next` token. |
 | `GET /api/rec/artwork?id=…` | Fetch a REC thumbnail by ID. |
-| `POST /api/rec/control` | Submit a typed command with a UUIDv4 operation ID, JSON, same-origin `Origin` and `X-RefAInery-Request: rec-control`. Requires write capability. Retry an uncertain command with the original ID and body. |
+| `POST /api/rec/control` | Submit a typed command with a UUIDv4 operation ID, JSON, same-origin `Origin` and `X-RefAInery-Request: rec-control`. Retry an uncertain command with the original ID and body. |
 | `GET /api/rec/file?id=…&revision=…` | Download an explicit closed `Range: bytes=start-end` from one completed revision. A supplied `If-Range` must match that revision's strong ETag. |
 
 NOC reads file bytes only through the registered REC peer, in pulls of at most

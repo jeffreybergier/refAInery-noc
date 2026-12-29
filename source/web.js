@@ -62,14 +62,14 @@ export async function listenForWebListeners({ localPort, ...options }) {
     const web = await listen(options, feed, false, helm, media);
     listeners.push(web);
     // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort, canWrite: options.canWrite }, feed, true, helm, media);
+    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort }, feed, true, helm, media);
     listeners.push(local);
     return { web, local, close };
   } catch (error) { await close(); throw error; }
 }
 
 // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, canWrite = () => true }, feed, localOnly, helm, media) {
+async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }, feed, localOnly, helm, media) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
   if (host === 'localhost') host = '127.0.0.1';
@@ -192,14 +192,12 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
         if (!helm.has('/') || expectedScope !== cacheScope()) return reject(401);
       }
       // @relation(RF-SW-MEDIA-NOC-001, scope=range_start, role=Implementation)
-      const writes = () => canWrite(identity) === true;
       if (mediaRoute) {
         if (unknown || duplicate) return invalidQuery();
         return media({ route: mediaRoute, req, res, params, sameOrigin, authenticate: () => authenticate() === identity,
-          canWrite: writes, readBody: () => body(4096, true), send });
+          readBody: () => body(4096, true), send });
       }
       // @relation(RF-SW-MEDIA-NOC-001, scope=range_end)
-      if (req.method === 'POST' && !writes()) return reject(403);
       // @relation(RF-SW-DOC-006, scope=range_start, role=Implementation)
       const inputQuery = Object.fromEntries(params);
       const hasDocumentSelector = documentKeys && (params.has('format') || documentKeys.some(key => params.has(key)));
@@ -235,7 +233,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls, 
       }
       if (readMethod) {
         if (path === '/api/context' && helm.has('/')) {
-          return send(200, { cacheScope: cacheScope(), writes: writes() });
+          return send(200, { cacheScope: cacheScope() });
         }
         if (browserPage && !helm.has('/')) return reject(503);
         const asset = helm.get(path);

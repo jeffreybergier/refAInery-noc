@@ -77,7 +77,7 @@ const ready = (method, input) => {
   throw Error(`Unexpected fixture method ${method}`);
 };
 
-async function mediaFixture(t, reply = ready, options = {}) {
+async function mediaFixture(t, reply = ready) {
   const pat = `rfn_${'c'.repeat(64)}`, other = `rfn_${'d'.repeat(64)}`;
   let tokens = [pat, other];
   const pats = createPatStore(() => tokens);
@@ -92,7 +92,7 @@ async function mediaFixture(t, reply = ready, options = {}) {
     calls.push([role, method, input]);
     return reply(method, input, context);
   }, status: async () => ({ available: true, enabled: true, busy: false, halted: false }) };
-  const web = await listenForWebListeners({ port: 0, localPort: 0, pats, hub, ...options });
+  const web = await listenForWebListeners({ port: 0, localPort: 0, pats, hub });
   t.after(web.close);
   const origin = `http://127.0.0.1:${web.local.port}`;
   const remote = `http://127.0.0.1:${web.web.port}`;
@@ -112,24 +112,28 @@ async function mediaError(response, status, error) {
 }
 
 // @relation(RF-SWT-MEDIA-NOC-001, scope=range_start, role=Test)
-test('media uses both listener policies and rejects unauthorized, cross-origin and read-only dispatch', async t => {
-  const f = await mediaFixture(t, ready, { canWrite: identity => identity === true });
+test('both valid PATs and the local listener have identical media access; revocation is independent', async t => {
+  const f = await mediaFixture(t, ready);
   const range = { Range: 'bytes=0-0' };
   assert.equal((await f.request(file, range, f.remote)).status, 401);
   assert.equal((await f.request(`catalog?token=${f.pat}`)).status, 401);
   assert.equal((await f.request('catalog', { 'x-refainery-cache-scope': 'wrong' })).status, 401);
   assert.equal((await f.post(control, { origin: 'https://other.invalid' })).status, 403);
   assert.equal((await f.post(control, { 'x-refainery-request': 'rec-read' })).status, 403);
-  assert.equal((await f.post(control, f.auth, f.remote)).status, 403);
+  assert.equal((await f.post(control, {}, f.remote)).status, 401);
   assert.deepEqual(f.calls, []);
   const response = await f.request(file, { ...range, ...f.auth }, f.remote);
   assert.equal(response.status, 206);
   assert.equal(response.headers.get('cache-control'), 'private, no-store');
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytesAt(0, 1));
+  for (const auth of [f.auth, f.otherAuth]) assert.equal((await f.post(control, auth, f.remote)).status, 200);
   assert.equal((await f.post(control)).status, 200);
   await f.revoke();
   assert.equal((await f.request(file, { ...range, ...f.auth }, f.remote)).status, 401);
-  assert.equal(f.calls.length, 2);
+  assert.equal((await f.post(control, f.auth, f.remote)).status, 401);
+  assert.equal(f.calls.length, 4);
+  assert.equal((await f.post(control, f.otherAuth, f.remote)).status, 200);
+  assert.equal((await f.post(control)).status, 200);
 });
 // @relation(RF-SWT-MEDIA-NOC-001, scope=range_end)
 
