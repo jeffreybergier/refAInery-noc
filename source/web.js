@@ -165,7 +165,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       const auth = req.headers.authorization;
       const cookie = /(?:^|;\s*)rfn_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie ?? '')?.[1];
       // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-      const authenticate = () => (localOnly && !bunkRoute) ||
+      const authenticate = () => localOnly ||
         (auth === undefined ? pats.session(cookie) : pats.authenticate(/^Bearer (\S+)$/i.exec(auth)?.[1]));
       // @relation(RF-SW-NOC-002, scope=range_end)
       // @relation(RF-SW-NOC-003, scope=range_start, role=Implementation)
@@ -196,7 +196,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
           ![undefined, 'same-origin', 'none'].includes(req.headers['sec-fetch-site'])) return reject(403);
       // Bind HELM requests to the identity that opened the SQLite cache.
       // Normal NOC clients do not send this header and retain their existing policy.
-      const cacheScope = () => createHash('sha256').update(localOnly && !bunkRoute ? 'refainery-foundry-local-cache-v1' :
+      const cacheScope = () => createHash('sha256').update(localOnly ? 'refainery-foundry-local-cache-v1' :
         `refainery-foundry-cache-v1:${identity}`).digest('hex');
       const expectedScope = req.headers['x-refainery-cache-scope'];
       if (expectedScope !== undefined && path.startsWith('/api/')) {
@@ -267,7 +267,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       if (readMethod) {
         if (path === '/api/context' && helm.has('/')) {
           // @relation(RF-SW-BUNK-NOC, scope=line, role=Implementation)
-          return send(200, { cacheScope: cacheScope(), ...(bunk && !localOnly && { bunk: true }) });
+          return send(200, { cacheScope: cacheScope(), ...(bunk && { bunk: true }) });
         }
         if (browserPage && !helm.has('/')) return reject(503);
         const asset = helm.get(path);

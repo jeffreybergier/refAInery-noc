@@ -6,14 +6,12 @@
 GET /api/bunk/sync?from=2027-02-28&until=2030-03-01&zone=Asia%2FTokyo
 ```
 
-Send `Authorization: Bearer <PAT>` or an existing PAT-bound NOC session cookie.
-The local listener also requires one of these proofs for BUNK. A browser should
-use the PAT-protected NOC origin and its authenticated cache scope. With a HELM
-bundle installed, authenticated `GET /api/context` advertises eligibility with
-`bunk: true` only on that listener when enabled. A missing flag means the browser
-must not enable BUNK. The PAT-free local context is not a BUNK cache scope. Do
-not put a PAT in the URL. There is
-no module RPC or control-socket equivalent. NOC checks authorization again
+On the protected listener, send `Authorization: Bearer <PAT>` or a PAT-bound
+NOC session cookie. Never put a PAT in the URL. The dedicated `127.0.0.1`
+listener grants the same access without credentials. With HELM installed,
+`GET /api/context` advertises `bunk: true` on both listeners when enabled.
+Only enable BUNK with this flag and use the issuing context's cache scope.
+There is no module RPC or control-socket equivalent. NOC checks authorization again
 before returning the response, including after a provider read.
 
 `from` and `until` are inclusive/exclusive civil dates in the named IANA

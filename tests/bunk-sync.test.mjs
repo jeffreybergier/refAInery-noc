@@ -65,19 +65,19 @@ test('BUNK configuration rejects invalid explicit settings without exposing thei
   }
 });
 
-test('only valid Bearer PATs or PAT sessions can read BUNK, including on loopback', async t => {
+test('BUNK trusts only the dedicated local listener without PAT or session proof', async t => {
   const calls = [];
   const rows = [book(1), calendar, contact, event];
   const f = await fixture(t, async input => { calls.push(input); return rows; });
+  assert.equal((await f.request(window, { headers: {} })).status, 401);
+  assert.equal((await f.request(window, { headers: bearer('bad') })).status, 401);
   for (const at of [f.remote, f.local]) {
-    assert.equal((await f.request(window, { at, headers: {} })).status, 401);
-    assert.equal((await f.request(window, { at, headers: bearer('bad') })).status, 401);
     assert.equal((await f.request(window, { at, method: 'POST' })).status, 405);
     assert.equal((await f.request(window, { at, headers: { ...bearer(token), origin: 'https://invalid.example' } })).status, 403);
     assert.equal((await f.request({ ...window, pat: token }, { at })).status, 401);
   }
   assert.deepEqual(calls, []);
-  for (const [at, headers] of [[f.remote, f.login()], [f.local, bearer(token)]]) {
+  for (const [at, headers] of [[f.remote, f.login()], [f.local, {}], [f.local, bearer(token)]]) {
     const data = await page(await f.request(window, { at, headers }));
     assert.deepEqual(data, { ...window, cursor: data.cursor, reset: true, more: false, rows });
   }

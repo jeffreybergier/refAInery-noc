@@ -33,7 +33,7 @@ async function bundle(t) {
 }
 
 // @relation(RF-SWT-BUNK-NOC, scope=line, role=Test)
-test('BUNK eligibility follows the protected cache, never the trusted local listener', async t => {
+test('enabled BUNK has local and PAT session parity with separate cache scopes', async t => {
   const live = await fixture(t, await bundle(t), {
     store: '/synthetic/pim', myCard: 'a'.repeat(64), readBunk: async () => [],
   });
@@ -43,17 +43,18 @@ test('BUNK eligibility follows the protected cache, never the trusted local list
     return response.json();
   };
   const local = await context(live.local);
-  assert.deepEqual(Object.keys(local), ['cacheScope']);
+  assert.equal(local.bunk, true);
   assert.deepEqual(await context(live.local, bearer), local);
   const route = '/api/bunk/sync?from=2027-02-28&until=2030-03-01&zone=UTC';
   const scope = ctx => ({ 'X-RefAInery-Cache-Scope': ctx.cacheScope });
-  assert.equal((await fetch(live.local + route, { headers: scope(local) })).status, 401);
+  assert.equal((await fetch(live.local + route, { headers: scope(local) })).status, 200);
   const login = await fetch(live.protected + '/', { method: 'POST', redirect: 'manual',
     headers: { Origin: live.protected, 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ pat }) });
   const cookie = login.headers.get('set-cookie').split(';')[0];
   const session = await context(live.protected, { cookie });
   assert.equal(session.bunk, true);
+  assert.equal((await fetch(live.local + route, { headers: scope(session) })).status, 401);
   assert.deepEqual(await context(live.protected, bearer), session);
   assert.equal((await fetch(live.protected + route, { headers: { cookie, ...scope(session) } })).status, 200);
   assert.equal((await fetch(live.protected + route, { headers: { cookie, ...scope(local) } })).status, 401);

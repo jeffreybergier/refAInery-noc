@@ -51,13 +51,12 @@ At startup NOC loads the WASM bundle from the sibling checkout’s
 See HELM’s README for build and installation commands. NOC serves only named
 assets with the cross-origin isolation headers required by WASM. HELM uses the
 same SDL client as iOS. Every valid PAT has the same access. The dedicated
-loopback listener does not waive PAT authentication for BUNK. Both listeners
+loopback listener grants the same access without a PAT, including BUNK. Both listeners
 enforce Origin, intent and provider checks. With the HELM bundle installed,
 `/api/context` supplies an opaque cache namespace, not a credential. HELM sends
 that scope on API calls so an identity change invalidates the open SQLite
-projection. On the PAT-protected listener, authenticated context also includes
-`bunk: true` when BUNK is enabled. The trusted local context never advertises
-BUNK, even if the caller sends a PAT. A context response without `bunk: true`
+projection. Both listeners advertise `bunk: true` when BUNK is enabled.
+Local and PAT-backed caches remain separate. A context response without `bunk: true`
 (including on older servers) leaves browser BUNK unavailable; other modules
 keep using the existing cache scope.
 
@@ -69,7 +68,7 @@ that render saved content as inert text.
 ### BUNK V1 (read-only Contacts and Calendar)
 
 BUNK is an in-process NOC module, not a remote hub peer. It has no module key,
-RPC grants, mutation endpoints, or PAT-free listener access. It is **off by
+RPC grants or mutation endpoints. It is **off by
 default** (`404` for the sync route). Set `REFAINERY_NOC_BUNK_STORE` to the
 absolute path to the existing store to opt in. Optionally set
 `REFAINERY_NOC_BUNK_MY_CARD` to the normalized contact ID (64 lowercase hex
@@ -79,9 +78,9 @@ triggers provider synchronization and makes no store changes. See
 
 ### Web bind and port
 
-On the NOC host, open `http://127.0.0.1:8000/` for PAT-free access to FLOOR and MESS. The same-origin and explicit send-intent checks still apply on the local listener.
+On the NOC host, open `http://127.0.0.1:8000/` for PAT-free access to all enabled HELM modules, including BUNK. The same-origin and explicit send-intent checks still apply on the local listener.
 This HTTP listener is bound only to `127.0.0.1`, trusts local processes rather
-than a specific OS user for FLOOR, and still enforces Host, Origin, and mutation checks.
+than a specific OS user (including for Contacts and Calendar), and still enforces Host, Origin, and mutation checks.
 `REFAINERY_NOC_LOCAL_WEB_PORT` can change its port; do not expose or proxy it
 through SSH forwarding, Tailscale Serve, or a reverse proxy.
 
