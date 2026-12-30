@@ -31,7 +31,8 @@ export async function sendMess(hub, message) {
 }
 
 export async function packMess(hub, action, { id, pack, asset } = {}) {
-  if (!matrixRoom(id) || (action !== 'list' && (typeof pack !== 'string' ||
+  const account = typeof id === 'string' && /^line-[a-f0-9]{64}$/u.test(id);
+  if ((!matrixRoom(id) && (!account || action === 'import')) || (action !== 'list' && (typeof pack !== 'string' ||
       !/^(?:sticker-[0-9]{1,20}|emoji-[a-zA-Z0-9]{1,64})$/u.test(pack))) ||
       (action === 'media' && (typeof asset !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/u.test(asset)))) return { status: 400 };
   return await hub.callModule?.('mess', 'mess.packs', { action, id, pack, asset }) ?? { status: 503 };

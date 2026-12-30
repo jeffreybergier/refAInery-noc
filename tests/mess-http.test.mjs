@@ -53,6 +53,26 @@ test('live MESS reads go only to the MESS hub and never fall back to samples', a
   assert.equal((await fetch(remote + history, { headers: bearer })).status, 401);
 });
 
+test('LINE account pack scopes route authorized reads only', async t => {
+  const calls = [];
+  const { remote, revoke } = await fixture(t, { async callModule(...args) {
+    calls.push(args);
+    return { result: { packs: [] } };
+  } });
+  const id = `line-${'a'.repeat(64)}`;
+  const path = `${remote}/api/mess/line-packs`;
+  assert.equal((await fetch(`${path}?id=${id}`)).status, 401);
+  assert.equal((await fetch(`${path}?id=${id}`, { headers: bearer })).status, 200);
+  assert.equal((await fetch(`${path}?id=${id}&pack=sticker-1`, { headers: bearer })).status, 200);
+  assert.equal((await fetch(path, { method: 'POST', headers: { ...bearer, Origin: remote,
+    'Content-Type': 'application/json', 'X-RefAInery-Request': 'mess-packs' },
+  body: JSON.stringify({ id, pack: 'sticker-1' }) })).status, 400);
+  await revoke();
+  assert.equal((await fetch(`${path}?id=${id}`, { headers: bearer })).status, 401);
+  assert.deepEqual(calls, [['mess', 'mess.packs', { action: 'list', id, pack: null, asset: null }],
+    ['mess', 'mess.packs', { action: 'assets', id, pack: 'sticker-1', asset: null }]]);
+});
+
 test('MESS sends require same-origin intent on both listeners and PAT on the protected listener', async t => {
   const calls = [];
   const hub = { async callModule(...args) {
