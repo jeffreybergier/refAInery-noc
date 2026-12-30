@@ -250,10 +250,10 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         return status ? reject(status) : write(200,json);
       }
       // @relation(RF-SW-DOC-006, scope=range_end)
-      if ((readMethod && recQueries.has(path)) || (req.method === 'POST' && path === '/api/rec/read')) {
+      if ((readMethod && recQueries.has(path)) || (req.method === 'POST' && ['/api/rec/read','/api/rec/purge'].includes(path))) {
         let input = inputQuery;
         if (!readMethod) {
-          if (!sameOrigin || req.headers['x-refainery-request'] !== 'rec-read') return reject(403);
+          if (!sameOrigin || req.headers['x-refainery-request'] !== (path==='/api/rec/purge' ? 'rec-purge' : 'rec-read')) return reject(403);
           if (req.headers['content-type'] !== 'application/json') return reject(415);
           try { input = JSON.parse(await body(2048)); }
           catch (error) { return reject(error.status ?? 400); }

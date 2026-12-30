@@ -15,7 +15,8 @@ test('REC only through the normal HELM boundary; explicit reading receipts',asyn
   const hub={callModule(role,method,p){
     calls.push([role,method,p]);
     if (!online) return {status:503};
-    if (method==='rec.read') return {result:{...p,accepted:!bad,cursor:malformed?'broken':cursor}};
+    if (method==='rec.read') return {result:{...p,id:p.id??p.scope,accepted:!bad,cursor:malformed?'broken':cursor}};
+    if (method==='rec.storage' || method==='rec.purge') return {result:{news:12,podcasts:3,youtube:4,audioBasis:id,videoBasis:id,private:'hidden'}};
     if (method==='rec.bodies') return {result:{bodies:[{ref:malformed?'0'.repeat(64):id,body:'story'}]}};
     return {result:{snapshot:true,reset:false,cursor,rows:malformed?[{type:'item',id,read:'no'}]:[],more:false}};
   }};
@@ -30,10 +31,20 @@ test('REC only through the normal HELM boundary; explicit reading receipts',asyn
   assert.equal((await write({...op,read:'true'})).status,400);
   assert.equal((await fetch(local+'media?id='+id+'&asset=bad')).status,400);
   assert.equal(calls.length,0);
+  const purge=(category,kind='rec-purge')=>fetch(local+'purge',{method:'POST',headers:{...headers,'x-refainery-request':kind},body:JSON.stringify({category,basis:id})});
+  assert.equal((await fetch(remote+'storage')).status,401);
+  assert.deepEqual(await (await fetch(local+'storage')).json(),{news:12,podcasts:3,youtube:4,audioBasis:id,videoBasis:id});
+  assert.equal((await purge('podcasts','rec-read')).status,403);
+  assert.equal((await purge('news')).status,400);
+  assert.equal((await purge('youtube')).status,200);
+  assert.deepEqual(calls.at(-1),['rec','rec.purge',{category:'youtube',basis:id}]);
   assert.equal((await fetch(remote+'sync',{headers:{authorization:'Bearer '+pat}})).status,200);
   assert.equal((await fetch(local+'bodies?refs='+id)).status,200);
   assert.deepEqual(calls.at(-1),['rec','rec.bodies',{refs:[id]}]);
   assert.equal((await write(op)).status,200); assert.deepEqual(calls.at(-1),['rec','rec.read',op]);
+  for (const scope of [id,'news-all','podcast-all','podcast-progress'])
+    assert.equal((await write({operationId,scope,cursor,read:false})).status,200);
+  assert.equal((await write({operationId,scope:'unknown',cursor,read:false})).status,400);
   malformed=true;
   assert.equal((await write(op)).status,502);
   assert.equal((await fetch(local+'sync')).status,502);

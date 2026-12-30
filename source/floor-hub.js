@@ -268,7 +268,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
     const sessionOperation = role === 'floor' && method === 'floor.sessionOperation';
     const check = sessionOperation && params?.op === 'reply' ? validReplyReceipt :
       role === 'floor' && Object.hasOwn(validReceipt, method) ? validReceipt[method] : undefined;
-    const mutation = check || (sessionOperation && params?.op === 'prompt') || (role === 'rec' && method === 'rec.read');
+    const mutation = check || (sessionOperation && params?.op === 'prompt') || (role === 'rec' && (method === 'rec.read' || method === 'rec.purge'));
     // @relation(RF-SW-NOC-007, scope=range_start, role=Implementation)
     peer.pending.set(id, {
       // @relation(RF-SW-NOC-007, scope=line, role=Implementation)

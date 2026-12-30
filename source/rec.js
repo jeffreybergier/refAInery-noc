@@ -4,9 +4,10 @@ import { committedCursor as committed, configStatus, foldersOK, operationKey as 
 
 // @relation(RF-SW-REC-007, scope=range_start, role=Implementation)
 export const recQueries = new Map([
-  ['/api/rec/sync',['cursor']], ['/api/rec/item',['id']], ['/api/rec/bodies',['refs']],
+  ['/api/rec/storage',[]], ['/api/rec/sync',['cursor']], ['/api/rec/item',['id']], ['/api/rec/bodies',['refs']],
   ['/api/rec/media',['id','asset']], ['/api/rec/receipt',['operationId']],
 ]);
+const collection = v => key(v) || ['news-all','podcast-all','podcast-progress'].includes(v);
 const text = (v,n) => typeof v==='string' && !v.includes('\0') && Buffer.byteLength(v)<=n;
 // @relation(RF-SW-NOC-POD-001, scope=range_start, role=Implementation)
 const configFields = ['type','id','status'];
@@ -41,10 +42,14 @@ export async function recRequest(hub, path, input, authorized = () => true) {
     case 'rec.media': if (!key(input.id) || !key(input.asset)) return invalid; break;
     case 'rec.item': if (!key(input.id)) return invalid; break;
     case 'rec.receipt': if (!op(input.operationId)) return invalid; break;
+    case 'rec.storage': if (Object.keys(input).length) return invalid; break;
+    case 'rec.purge':
+      if (Object.keys(input).length!==2 || !['podcasts','youtube'].includes(input.category) || !key(input.basis)) return invalid;
+      break;
     case 'rec.read': {
       const size = Object.keys(input).length;
       if (!op(input.operationId) || typeof input.read !== 'boolean' ||
-        !(size === 3 && key(input.id) || size === 4 && key(input.scope) && committed(input.cursor) && input.read)) return invalid;
+        !(size === 3 && key(input.id) || size === 4 && collection(input.scope) && committed(input.cursor))) return invalid;
       break;
     }
     default: return invalid;
@@ -66,6 +71,12 @@ export async function recRequest(hub, path, input, authorized = () => true) {
     value.rows.length>100 || !value.rows.every(row => validRow(row,v1)) || (value.more && !value.rows.length) ||
     !Object.keys(value).every(key => syncFields.includes(key)) ||
     (!v1 && Buffer.byteLength(JSON.stringify(value)) > 1024 * 1024))) return { status: 502 };
+  if (method === 'rec.storage' || method === 'rec.purge') {
+    const {news,podcasts,youtube,audioBasis,videoBasis}=value;
+    if (![news,podcasts,youtube].every(n=>Number.isSafeInteger(n) && n>=0) || !key(audioBasis) || !key(videoBasis))
+      return {status:502};
+    return {result:{news,podcasts,youtube,audioBasis,videoBasis}};
+  }
   if (method === 'rec.item' && (value.id!==input.id || value.type!=='item' || !validRow(value))) return { status: 502 };
   if (method === 'rec.bodies' && !v1 && (!Array.isArray(value.bodies) || !value.bodies.length ||
     value.bodies.length>input.refs.length || !value.bodies.every((b,i)=>b?.ref===input.refs[i] && text(b.body,262144)))) return { status: 502 };
@@ -73,7 +84,7 @@ export async function recRequest(hub, path, input, authorized = () => true) {
   if (method === 'rec.receipt' && (Object.hasOwn(value,'action') || Object.hasOwn(value,'queueVersion'))) {
     if (!podcastReceipt(value,input)) return { status: 502 };
   } else if (method === 'rec.read' || method === 'rec.receipt') {
-    if (value.accepted !== true || value.operationId !== input.operationId || !key(value.id) ||
+    if (value.accepted !== true || value.operationId !== input.operationId || !collection(value.id) ||
       typeof value.read !== 'boolean' || !committed(value.cursor) ||
       method === 'rec.read' && (value.id !== (input.id ?? input.scope) || value.read !== input.read)) return { status: 502 };
   }
