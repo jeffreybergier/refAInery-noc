@@ -191,8 +191,10 @@ test('control allows only the typed fields for each action and projects its rece
       viewVersion: input.action === 'view' ? 8 : null, historyEpoch: input.historyEpoch ?? null, debug: '/private' } };
   });
   const view = { event: 'start', playId: operationId, baseVersion: 7, historyEpoch: 2, positionMs: 20000, durationMs: null };
+  await mediaError(await f.post({ operationId, action: 'refresh', id: null }), 400, 'invalid_request');
+  assert.equal(f.calls.length, 0);
   const requests = [
-    ['refresh', null], ['download', 'ytv_fixture'], ['playlist', 'ytp_fixture'],
+    ['download', 'ytv_fixture'], ['playlist', 'ytp_fixture'],
     ...['pause', 'resume', 'cancel', 'retry'].map(action => [action, 'rcj_fixture']),
     ['remove', 'rcf_fixture', { revision: 'rv_old' }], ['view', 'ytv_fixture', view],
     ['forget', 'rch_fixture', { historyEpoch: 2 }], ['clear', null, { historyEpoch: 2 }],

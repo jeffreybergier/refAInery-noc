@@ -38,7 +38,7 @@ const events = choice('start', 'progress', 'complete');
 const viewArguments = { event: events, playId: uuid, baseVersion: uint, historyEpoch: uint,
   positionMs: uint, durationMs: nullable(positive) };
 const targets = new Map([
-  ['refresh', { id: choice(null) }], ['download', { id: videoId }], ['playlist', { id: playlistId }],
+  ['download', { id: videoId }], ['playlist', { id: playlistId }],
   ...['pause', 'resume', 'cancel', 'retry'].map(action => [action, { id: jobId }]),
   ['remove', { id: fileId, revision }], ['view', { id: videoId, ...viewArguments }],
   ['forget', { id: historyId, historyEpoch: uint }], ['clear', { id: choice(null), historyEpoch: uint }],
@@ -136,7 +136,7 @@ export function decodeMediaBytes(data, max, exact) {
 
 function controlResponse(raw, input) {
   const value = project({ operationId: choice(input.operationId), action: choice(input.action), id: choice(input.id),
-    outcome: choice('accepted', 'unchanged', 'deferred'), jobId: nullable(jobId), viewVersion: nullable(uint),
+    outcome: choice('accepted', 'unchanged'), jobId: nullable(jobId), viewVersion: nullable(uint),
     historyEpoch: nullable(uint) }, raw);
   if (!value) return null;
   const view = input.action === 'view', epoch = view || ['forget', 'clear'].includes(input.action);

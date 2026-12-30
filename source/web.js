@@ -31,7 +31,7 @@ const mailReads = new Map([
 ].map(([action, fields]) => [`${mailPath}/${action}`, fields]));
 const queryKeys = new Map([
   ...messReadQueries, ...mailReads, ...recQueries,
-  ['/api/config', ['refresh']], ['/api/pi-sessions/events', ['key']], ['/api/sync', ['cursor', 'ready']],
+  ['/api/config', []], ['/api/pi-sessions/events', ['key']], ['/api/sync', ['cursor', 'ready']],
   ['detail', ['offset', 'tip', 'tier', 'order', 'errors', 'usage', 'after', 'format']], ['statistics/responses', ['offset']],
 ]);
 

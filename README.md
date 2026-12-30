@@ -215,7 +215,7 @@ unsatisfiable offsets are errors, not redirects to the publisher.
 | NOC → FLOOR | `floor.sessionOperation` (managed reply) | `{ op: 'reply', key, operationId, message }` → `{ requestId, runId, replyAccepted: true }`. NOC sends this from `POST /api/pi-sessions/:key/reply` with `X-RefAInery-Request: reply` and JSON `{ operationId, message }`. Retry an unknown outcome with the same operation ID and exact text. |
 | NOC → FLOOR | `floor.sessionSnapshot` | No params. Returns `{ rows: [{ session, revision }], requests }` for the current session and active-goal projections. The revision is opaque and changes when the transcript, read receipt, or related job/follow-up/rollup state changes. |
 | NOC → FLOOR | `floor.sessionMonitor` | Boolean: start or stop FLOOR's session-directory watcher. FLOOR also tears the watcher down when NOC disconnects. |
-| NOC → FLOOR | `floor.sessionOperation` | `{ op, key?, query?, prompt? }`; `op` is `detail`, `statistics`, `responses`, `read`, `prompt`, or `config`. `read` without a key marks all; `prompt` returns `{ accepted: true }` after Pi starts, not a durable receipt. `query` supplies the validated branch/filter/page options or config refresh flag. |
+| NOC → FLOOR | `floor.sessionOperation` | `{ op, key?, query?, prompt? }`; `op` is `detail`, `statistics`, `responses`, `read`, `prompt`, or `config`. `read` without a key marks all; `prompt` returns `{ accepted: true }` after Pi starts, not a durable receipt. `query` supplies validated branch/filter/page options. Configuration takes no query options. |
 | FLOOR → NOC | `floor.sessionsChanged` | Notification with no params (if advertised at registration). It requests a fresh snapshot; periodic reconciliation also catches missed notifications. |
 | Module → NOC | `noc.call` | Request `{ to, method, params? }`; NOC relays only granted routes. The result is the recipient's result, or a JSON-RPC error with `data.status` (403 for denied, 503 for unavailable before dispatch, 504 for lost durable replies). |
 | Module → NOC | `noc.publish` | Best-effort notification `{ to, name, data? }`; NOC delivers only granted events. |
@@ -266,7 +266,7 @@ The PAT-gated `/api/pi-sessions` returns saved session summaries. Detail at
 FLOOR before data crosses the module interface. Saved inline images come with
 the filtered detail, not from a filesystem route; remote transcript images
 are not fetched. The detail also exposes `statistics` and `statistics/responses`.
-Settings use `/api/config` (`?refresh=1` to re-probe Pi). Same-origin POSTs
+Settings use `/api/config` without query parameters. FLOOR owns its probe cache. NOC also rejects the retired REC `refresh` control; clients read published catalogs and never schedule provider checks. Same-origin POSTs
 use `X-RefAInery-Request: read` for `/api/pi-sessions[/<key>]/read`, or
 `X-RefAInery-Request: submit` with JSON `{ "prompt": "…" }` for
 `/api/pi-sessions/:key/prompt`. If a follow-up reply is lost, check its session

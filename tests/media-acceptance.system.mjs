@@ -45,8 +45,7 @@ async function open(t) {
   };
   const page = (client, next) => json(client, 'rec/catalog' + (next ? '?cursor=' + encodeURIComponent(next) : ''));
   const control = (client, body, status) => json(client, 'rec/control', { body }, status);
-  const refresh = command('refresh', null);
-  await control(a, refresh);
+  assert.equal((await control(a, command('refresh', null), 400)).error, 'invalid_request');
   const seed = await eventually(async () => {
     const snapshot = await page(b);
     return snapshot.rows.some(r => r.type === 'video') && snapshot;
@@ -106,7 +105,7 @@ test('authenticated peers page the same catalog, recover an interrupted acquisit
   await f.act({ op: 'provider', fault: 'none' });
   await f.act({ op: 'start' });
   assert.deepEqual(await f.control(f.a, download), receipt);
-  assert.equal((await f.control(f.b, { ...download, action: 'refresh', id: null }, 409)).error, 'operation_conflict');
+  assert.equal((await f.control(f.b, { ...download, action: 'clear', id: null, historyEpoch: 0 }, 409)).error, 'operation_conflict');
   const file = await completed(f, receipt.jobId);
   assert.ok(file.total > 65537);
   assert.deepEqual(await f.json(f.b, `rec/catalog?cursor=${encodeURIComponent(f.seed.next)}`, undefined, 409), { error: 'snapshot_expired' });
