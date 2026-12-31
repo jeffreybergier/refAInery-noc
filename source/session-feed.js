@@ -57,17 +57,30 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
   }
   // @relation(RF-SW-NOC-009, RF-SW-NOC-010, scope=range_start, role=Implementation)
   function commit({ rows, requests }) {
-    const next = new Map(rows.map(row => [row.session.key, row]));
+    const next = new Map();
+    for (const row of rows) {
+      const key = row?.session?.key;
+      if (typeof key !== 'string' || !sessionKey.test(key) || next.has(key) || !row.revision) {
+        throw Error('Invalid FLOOR snapshot');
+      }
+      next.set(key, row);
+    }
     // @relation(RF-SW-NOC-009, scope=line, role=Implementation)
     if (!current) { current = { rows: next, requests }; return; }
     const upserts = [...next.values()].filter(row => row.revision !== current.rows.get(row.session.key)?.revision);
     const removals = [...current.rows.keys()].filter(key => !next.has(key));
     const queue = JSON.stringify(current.requests) !== JSON.stringify(requests);
+    const retired = queue && current.requests.some(old => !requests.some(job => job.id === old.id));
     current = { rows: next, requests };
     if (!upserts.length && !removals.length && !queue) return;
     // @relation(RF-SW-NOC-010, scope=range_start, role=Implementation)
     let wire;
     if (syncStarted) {
+      // @relation(RF-SW-NOC-031, scope=range_start, role=Implementation)
+      // A previous delta can carry the deleted preview or goal. Older cursors
+      // must reset; the immediately preceding cursor can still apply this delta.
+      if (removals.length || retired) bytes = entries.length = 0;
+      // @relation(RF-SW-NOC-031, scope=range_end)
       const change = { cursor: cursor(++seq), upserts, removals, ...(queue && { requests }) };
       wire = frame('change', change);
       const size = Buffer.byteLength(wire);
@@ -104,7 +117,8 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
         const { result } = await hub.call('floor.sessionSnapshot');
         if (stopped || pendingGeneration !== generation) return false;
         // @relation(RF-SW-NOC-008, scope=range_start, role=Implementation)
-        if ((hub.floorConnected && !hub.floorConnected()) || !Array.isArray(result?.rows) || !Array.isArray(result.requests)) {
+        if ((hub.floorConnected && !hub.floorConnected()) || !Array.isArray(result?.rows) || !Array.isArray(result.requests) ||
+            result.more || result.filtered || result.partial || result.complete === false) {
           unavailable(); return false;
         // @relation(RF-SW-NOC-008, scope=range_end)
         }

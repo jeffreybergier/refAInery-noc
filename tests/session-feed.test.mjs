@@ -52,7 +52,7 @@ async function fixture(t) {
       }
     } };
   }
-  const change = (rows, requests = []) => { view = rows ? { rows, requests } : undefined; };
+  const change = (rows, requests = [], flags = {}) => { view = rows ? { rows, requests, ...flags } : undefined; };
   return { get, stream, change, monitoring, port: web.port, scans: () => scans, async set(rows, requests = []) {
     change(rows, requests);
     const response = await get('/api/pi-sessions', bearer(patB));
@@ -312,6 +312,26 @@ test('a stream reopened after a module outage presents the authoritative state a
   assert.deepEqual(reopened.data.sessions, [row(keyA, '2').session, row(keyB, '1').session],
     'the snapshot carries the authoritative post-outage state without missed live updates');
   t.after(() => reopened.close().catch(() => {}));
+});
+
+// @relation(RF-SWT-NOC-035, scope=line, role=Test)
+test('a partial or ambiguous FLOOR result is not an authoritative deletion', async t => {
+  const f=await fixture(t);
+  for (const flags of [{more:true},{complete:false},{filtered:true}]) {
+    f.change([],[],flags);
+    assert.equal((await f.get('/api/pi-sessions')).status,503);
+  }
+  f.change([row(keyA,'1'),row(keyA,'2')]);
+  assert.equal((await f.get('/api/pi-sessions')).status,503);
+});
+
+// @relation(RF-SWT-NOC-035, scope=line, role=Test)
+test('a saved cursor cannot replay a purged preview', async t => {
+  const f = await fixture(t), stream = await f.stream(), {cursor} = start(await stream.next());
+  await f.set([row(keyA,'2')]); assert.equal((await stream.next()).event,'change');
+  await f.set([]); assert.deepEqual((await stream.next()).data.removals,[keyA]);
+  const again = await f.stream({cursor});
+  assert.equal((await again.next()).event,'reset'); assert.deepEqual((await again.next()).data.sessions,[]);
 });
 
 // @relation(RF-SYST-035, RF-SWT-NOC-012, scope=line, role=Test)

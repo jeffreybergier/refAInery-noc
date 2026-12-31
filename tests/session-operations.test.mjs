@@ -15,6 +15,22 @@ const bearer = value => ({ Authorization: `Bearer ${value}` });
 const sessionKey = 'a'.repeat(64);
 const route = `/api/pi-sessions/${sessionKey}/prompt`;
 
+// @relation(RF-SWT-NOC-035, scope=line, role=Test)
+test('retention is an authorized explicit setting, not a toggle or delete command', async t => {
+  const f = await webFixture(t), url = `/api/pi-sessions/${sessionKey}/retention`;
+  const send = (data, extra={}) => f.ask(url,{ method:'POST', headers:{...bearer(pat), Origin:f.base,
+    'Content-Type':'application/json','X-RefAInery-Request':'retention',...extra},body:JSON.stringify(data) });
+  assert.equal((await send({keepForever:true},{Authorization:''})).status,401);
+  assert.equal((await send({keepForever:true},{Origin:'https://other.example'})).status,403);
+  assert.equal((await send({keepForever:'false'})).status,400);
+  assert.equal((await send({keepForever:false,delete:true})).status,400);
+  assert.equal(f.calls.length,0);
+  f.setReply(() => ({result:{keepForever:true}}));
+  assert.equal((await send({keepForever:true})).body.keepForever,true);
+  assert.deepEqual(f.calls[0],['floor.sessionOperation',{op:'retention',key:sessionKey,keepForever:true}]);
+  f.setReply(() => ({status:503})); assert.equal((await send({keepForever:false})).status,503);
+});
+
 async function webFixture(t, { connected = true } = {}) {
   const calls = [];
   let handler = () => ({ result: { accepted: true } });

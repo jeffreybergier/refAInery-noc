@@ -260,6 +260,14 @@ replay a v2 receipt; inspect the existing request before resubmitting.
 
 ## Session HTTP and synchronization
 
+Session summaries carry FLOOR's `expiringSince` and `deleteAt` (Unix milliseconds
+or null), and `keepForever`. Set protection explicitly with
+`POST /api/pi-sessions/:key/retention`, `X-RefAInery-Request: retention` and
+JSON `{ "keepForever": true }` or `{ "keepForever": false }`. A successful
+response carries the committed state for the session or its whole managed goal.
+FLOOR alone schedules deletion. The sync feed drops older replay frames on
+removal; clients with stale cursors receive a reset and current snapshot.
+
 The PAT-gated `/api/pi-sessions` returns saved session summaries. Detail at
 `/api/pi-sessions/:key` supports `tip`, `offset`, `tier`, `order`, `errors`,
 `usage`, and the branch-specific `after` cursor. Hidden tiers are filtered in

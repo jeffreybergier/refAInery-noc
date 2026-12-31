@@ -19,7 +19,7 @@ import { syncPath as bunkSyncPath } from './bunk/wire.js';
 
 const html = 'text/html; charset=utf-8';
 const routes = new Map([['/api/status', 'status'], ['/api/roots', 'roots'], ['/api/requests', 'requests']]);
-const sessionRoute = /^\/api\/pi-sessions\/([a-f0-9]{64})(?:\/(statistics(?:\/responses)?|read|prompt|reply))?$/;
+const sessionRoute = /^\/api\/pi-sessions\/([a-f0-9]{64})(?:\/(statistics(?:\/responses)?|read|prompt|reply|retention))?$/;
 const mailPath = '/api/mess/mail';
 const mailReads = new Map([
   ['sync', ['since', 'page', 'bodies']],
@@ -383,6 +383,23 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         if (!authenticate()) return reject(401);
         return answer.result ? send(200, answer.result) : reject(answer.status ?? 503);
       }
+      // @relation(RF-SW-NOC-031, scope=range_start, role=Implementation)
+      if (session?.[2] === 'retention') {
+        if (req.method !== 'POST') return reject(405);
+        if (!sameOrigin || req.headers['x-refainery-request'] !== 'retention') return reject(403);
+        if (req.headers['content-type'] !== 'application/json') return reject(415);
+        let data;
+        try { data = JSON.parse(await body(128)); } catch (e) { return reject(e.status ?? 400); }
+        if (query || typeof data?.keepForever !== 'boolean' || Object.keys(data).length !== 1) return reject(400);
+        if (!authenticate()) return reject(401);
+        const { result, status } = await hub.call('floor.sessionOperation', {
+          op: 'retention', key: session[1], keepForever: data.keepForever,
+        });
+        if (!authenticate()) return reject(401);
+        if (status || result?.keepForever !== data.keepForever) return reject(status ?? 502);
+        return send(200, result);
+      }
+      // @relation(RF-SW-NOC-031, scope=range_end)
       const readReceipt = path === '/api/pi-sessions/read' || session?.[2] === 'read';
       // @relation(RF-SW-NOC-025, scope=line, role=Implementation)
       const reply = session?.[2] === 'reply';
