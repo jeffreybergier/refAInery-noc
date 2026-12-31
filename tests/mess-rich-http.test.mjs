@@ -16,7 +16,7 @@ test('rich Matrix routes use listener authorization and serve only safe inline m
   t.after(pats.close);
   const hub = { async callModule(role, method, args) {
     calls.push([role, method, args]);
-    return { result: method === 'mess.media' ? { data: 'YWJj', mime, kind: 'image', name: 'name".png' } : { id: args.event } };
+    return { result: method === 'mess.media' || args.action === 'media' ? { data: 'YWJj', mime, kind: 'image', name: 'name".png' } : { id: args.event } };
   } };
   const web = await listenForWebListeners({ hub, pats, port: 0, localPort: 0 });
   t.after(web.close);
@@ -48,6 +48,17 @@ test('rich Matrix routes use listener authorization and serve only safe inline m
 
   const packs = '/api/mess/line-packs', id = '!room:matrix.test', pack = 'sticker-123';
   assert.equal((await fetch(remote + `${packs}?id=${encodeURIComponent(id)}`)).status, 401);
+  const display = '&rendition=helm-v1';
+  assert.equal((await fetch(remote + path + display)).status,401);
+  assert.equal((await fetch(local + path + display)).status,200);
+  assert.deepEqual(calls.at(-1)[2],{id,event:'$one',rendition:'helm-v1'});
+  assert.equal((await fetch(local + packs + `/media?id=${id}&pack=${pack}&asset=x` + display)).status,200);
+  assert.deepEqual(calls.at(-1)[2],{action:'media',id,pack,asset:'x',rendition:'helm-v1'});
+  mime = 'image/avif';
+  assert.equal((await fetch(local + path + display)).status,503);
+  assert.equal((await fetch(local + path + display + '&download=1')).status,400);
+  assert.equal((await fetch(local + path + '&rendition=bad')).status,400);
+  assert.equal((await fetch(local + packs + `/media?id=${id}&pack=${pack}&asset=x&rendition=bad`)).status,400);
   const post = { method: 'POST', body: JSON.stringify({ id, pack }), headers: { ...headers, 'Content-Type': 'application/json' } };
   const before = calls.length;
   assert.equal((await fetch(remote + packs, post)).status, 403);

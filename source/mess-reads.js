@@ -9,7 +9,7 @@ export const packsPath = '/api/mess/line-packs';
 export const packMediaPath = `${packsPath}/media`;
 const richReads = new Map([[mediaPath, 'mess.media'], ['/api/mess/event', 'mess.event'], ['/api/mess/relations', 'mess.relations']]);
 export const messReadQueries = [[conversationPath, ['after']], ['/api/mess/history', ['id', 'from']], [statusPath, ['operationId']],
-  [packsPath, ['id', 'pack']], [packMediaPath, ['id', 'pack', 'asset']], [mediaPath, ['id', 'event', 'download', 'part']], ['/api/mess/event', ['id', 'event']], ['/api/mess/relations', ['id', 'event', 'kind', 'from']]];
+  [packsPath, ['id', 'pack']], [packMediaPath, ['id', 'pack', 'asset', 'rendition']], [mediaPath, ['id', 'event', 'download', 'part', 'rendition']], ['/api/mess/event', ['id', 'event']], ['/api/mess/relations', ['id', 'event', 'kind', 'from']]];
 const matrixRoom = value => typeof value === 'string' && /^![^\s/]{1,500}$/u.test(value);
 const cursorOK = value => typeof value === 'string' && value.length > 0 && value.length <= 1024 && !/[\x00-\x1f\x7f]/u.test(value);
 const operationOK = value => typeof value === 'string' && /^[0-9]{13}-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(value);
@@ -30,19 +30,22 @@ export async function sendMess(hub, message) {
   return await hub.callModule?.('mess', 'mess.send', { id, text, operationId, provider, account, ...(artwork !== undefined && { artwork }) }) ?? { status: 503 };
 }
 
-export async function packMess(hub, action, { id, pack, asset } = {}) {
+export async function packMess(hub, action, { id, pack, asset } = {}, rendition) {
   const account = typeof id === 'string' && /^line-[a-f0-9]{64}$/u.test(id);
   if ((!matrixRoom(id) && (!account || action === 'import')) || (action !== 'list' && (typeof pack !== 'string' ||
       !/^(?:sticker-[0-9]{1,20}|emoji-[a-zA-Z0-9]{1,64})$/u.test(pack))) ||
       (action === 'media' && (typeof asset !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/u.test(asset)))) return { status: 400 };
-  return await hub.callModule?.('mess', 'mess.packs', { action, id, pack, asset }) ?? { status: 503 };
+  return await hub.callModule?.('mess', 'mess.packs', { action, id, pack, asset, ...(rendition && { rendition }) }) ?? { status: 503 };
 }
 
 export async function readMess(hub, path, params) {
+  const rendition = params.get('rendition');
+  if (rendition !== null && (rendition !== 'helm-v1' || params.has('download') ||
+      (path !== mediaPath && path !== packMediaPath))) return { status: 400 };
   if (path === packsPath || path === packMediaPath) {
     const pack = params.get('pack');
     return packMess(hub, path === packMediaPath ? 'media' : pack === null ? 'list' : 'assets',
-      { id: params.get('id'), pack, asset: params.get('asset') });
+      { id: params.get('id'), pack, asset: params.get('asset') }, rendition);
   }
   if (path === statusPath) {
     const operationId = params.get('operationId');
@@ -69,7 +72,7 @@ export async function readMess(hub, path, params) {
         (part !== null && (!/^(0|[1-9]\d?)$/u.test(part) || Number(part) >= 64)) ||
         (params.has('download') && params.get('download') !== '1')) return { status: 400 };
     return await hub.callModule?.('mess', rich, { id, event, ...(kind ? { kind } : {}), ...(from ? { from } : {}),
-      ...(part !== null ? { part: Number(part) } : {}) }) ?? { status: 503 };
+      ...(rendition && { rendition }), ...(part !== null ? { part: Number(part) } : {}) }) ?? { status: 503 };
   }
   if (list ? after !== null && !matrixRoom(after) : !matrixRoom(id) || (from !== null && !cursorOK(from))) return { status: 400 };
   return await hub.callModule?.('mess', list ? 'mess.conversations' : 'mess.history',

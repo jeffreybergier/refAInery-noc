@@ -300,6 +300,10 @@ browser is open. For a separate client with local storage, use
   session and active-goal projections, not every raw Pi event or transient
   coordinator state between reconciliations.
 
+## Chat display images
+
+`GET /api/mess/media` and `GET /api/mess/line-packs/media` accept `rendition=helm-v1` in addition to the usual event/part or account/pack/asset selectors. MESS prepares a bounded JPEG or static PNG behind the same authorization checks. This is a display-only request: never combine it with `download=1`. Without the selector, clients continue to retrieve the original. Display reads can return 413 (source too large) or 422 (unsupported or invalid image); service failures remain retryable. No URL or file path is accepted.
+
 ## Document reads (`doc-v1`)
 
 Use `format=doc-v1` on REC `sync` and `bodies`, MESS Mail `read`, `thread`,

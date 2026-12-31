@@ -290,7 +290,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
           if (!authenticate()) return reject(401);
           if ((path === mediaPath || path === packMediaPath) && answer.result) {
             const media = messMediaResponse(answer.result, params.has('download'));
-            if (!media) return reject(503);
+            if (!media || (params.has('rendition') && !['image/jpeg','image/png'].includes(media.mime))) return reject(503);
             res.setHeader('Content-Disposition', media.disposition);
             res.setHeader('Content-Length', media.bytes.length);
             return send(200, media.bytes, media.mime);

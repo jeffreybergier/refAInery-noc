@@ -53,6 +53,23 @@ export async function openPeer(t, h, { protocol: offered = protocol, authorizati
   return outcome === 'open' ? peer : { refused: outcome };
 }
 
+test('only chat display reads forward conversion and image limit failures', async t => {
+  const mess = 'e'.repeat(64);
+  const h = await hub(t,{modules:{mess}});
+  const peer = await register(t,h,{role:'mess',authorization:`Bearer ${mess}`});
+  for (const [method,params,status,expected] of [
+    ['mess.media',{rendition:'helm-v1'},422,422],
+    ['mess.packs',{action:'media',rendition:'helm-v1'},413,413],
+    ['mess.media',{},422,502],
+    ['mess.packs',{action:'list'},422,502],
+  ]) {
+    const reply = h.callModule('mess',method,params);
+    const {id} = await peer.next();
+    peer.send({jsonrpc:'2.0',id,error:{code:-32000,message:'Unavailable',data:{status}}});
+    assert.deepEqual(await reply,{status:expected});
+  }
+});
+
 /** Complete the handshake required before any module operation is applied. */
 async function register(t, h, options) {
   const peer = await openPeer(t, h, options);
