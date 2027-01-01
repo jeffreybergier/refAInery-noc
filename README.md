@@ -308,6 +308,48 @@ browser is open. For a separate client with local storage, use
   session and active-goal projections, not every raw Pi event or transient
   coordinator state between reconciliations.
 
+## Send a local image to a MESS chat
+
+Enable `sendImage` on the verified writable account in MESS first (see its
+README). From this checkout use the executable directly, or use the package
+bin `mess-send-image` if installed. Select the exact Matrix room ID from
+`GET /api/mess/conversations` with `sendImage: true`; do not use the title.
+The send command immediately submits one local JPEG, PNG or HEIC still
+(1 byte to 8 MiB). It does not prompt or open HELM.
+
+```sh
+# Default: dedicated NOC listener at http://127.0.0.1:8000
+./source/mess-send-image.js --room '!ROOM:example.org' --file '/path/to/photo.jpg'
+./source/mess-send-image.js --status OPERATION_ID
+
+# Protected listener: use the same origin and PAT file for send and status.
+./source/mess-send-image.js --origin https://noc.example.org --pat-file /path/to/private-pat \
+  --room '!ROOM:example.org' --file '/path/to/photo.jpg'
+```
+
+Use an owner-only PAT file, never a token on the command line. HTTP origins
+are allowed only on 127.0.0.1. No redirects or automatic retries. The CLI
+prints the operation ID to stderr before dispatch and the JSON receipt to
+stdout. `--operation-id ID` supplies an existing send-format ID (Unix epoch
+milliseconds, a hyphen and a lowercase UUIDv4). A send exits 0 only for
+`matrix-accepted`, **not** confirmed provider delivery. Exit 1 indicates an
+error or failure; exit 2 indicates pending or uncertain outcome. If interrupted
+or uncertain, check `--status` with the same origin and credentials. Do not
+start a new operation. Receipts expire after seven days.
+
+`POST /api/mess/send-image` requires matching Origin, `Content-Type: application/json`
+and `X-RefAInery-Request: mess-send-image`. The only fields are `id`, `operationId`
+and `image` (canonical standard Base64; no URL prefix, path, filename or caption).
+Use `GET /api/mess/send-status?operationId=ID` for status. NOC shares two image
+slots across listeners, limits the HTTP body and MESS frame to 12 MiB each,
+and retains the 10-second HTTP request intake deadline. The `mess.sendImage`
+RPC requires a MESS peer registering `imageSend: 1`. It times out independently
+after 32 seconds; the HTTP socket timeout is 45 seconds and CLI deadline 60
+seconds. The existing 16 KiB text and read-marker limits do not change.
+
+Run `node --test tests/mess-image.system.mjs` with the sibling MESS checkout
+and its codec tools for the isolated end-to-end check. It sends nothing live.
+
 ## Chat display images
 
 `GET /api/mess/media` and `GET /api/mess/line-packs/media` accept `rendition=helm-v1` in addition to the usual event/part or account/pack/asset selectors. MESS prepares a bounded JPEG or static PNG behind the same authorization checks. This is a display-only request: never combine it with `download=1`. Without the selector, clients continue to retrieve the original. Display reads can return 413 (source too large) or 422 (unsupported or invalid image); service failures remain retryable. No URL or file path is accepted.

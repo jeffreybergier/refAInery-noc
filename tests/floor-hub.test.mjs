@@ -53,7 +53,34 @@ export async function openPeer(t, h, { protocol: offered = protocol, authorizati
   return outcome === 'open' ? peer : { refused: outcome };
 }
 
-test('only chat display reads forward conversion and image limit failures', async t => {
+// @relation(RF-SWT-NOC-036, scope=range_start, role=Test)
+test('a late image receipt never disconnects the shared MESS peer', {timeout:3000}, async t => {
+  const mess = 'e'.repeat(64);
+  const h = await hub(t, {modules:{mess}, imageTimeout:50, heartbeat:1000});
+  const peer = await openPeer(t,h,{role:'mess',authorization:`Bearer ${mess}`});
+  peer.send({jsonrpc:'2.0',id:'register',method:'noc.register',imageSend:1});
+  assert.ok((await peer.next()).result.registered);
+  const image = h.callModule('mess','mess.sendImage',{});
+  const upload = await peer.next();
+  const list = h.callModule('mess','mess.conversations',{});
+  respond(peer,await peer.next(),{conversations:[]});
+  assert.deepEqual(await list,{result:{conversations:[]}});
+  assert.deepEqual(await image,{status:504});
+  respond(peer,upload,{status:'matrix-accepted'});
+  const status = h.callModule('mess','mess.sendStatus',{});
+  respond(peer,await peer.next(),{status:'matrix-accepted'});
+  assert.deepEqual(await status,{result:{status:'matrix-accepted'}});
+});
+
+test('a legacy MESS peer never receives an oversized image request', async t => {
+  const mess = 'e'.repeat(64);
+  const h = await hub(t,{modules:{mess}});
+  await register(t,h,{role:'mess',authorization:`Bearer ${mess}`});
+  assert.deepEqual(await h.callModule('mess','mess.sendImage',{image:'a'.repeat(20000)}),{status:503});
+});
+// @relation(RF-SWT-NOC-036, scope=range_end, role=Test)
+
+test('chat display reads forward conversion and image limit failures', async t => {
   const mess = 'e'.repeat(64);
   const h = await hub(t,{modules:{mess}});
   const peer = await register(t,h,{role:'mess',authorization:`Bearer ${mess}`});

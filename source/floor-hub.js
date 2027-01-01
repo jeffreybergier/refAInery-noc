@@ -45,7 +45,7 @@ const validReplyReceipt = result => result?.replyAccepted === true &&
   matches(/^request-[\w-]+$/, result.requestId) && matches(/^run-[\w-]+$/, result.runId);
 
 /** Internal listener. Each module gets a distinct credential; inter-module routes default to deny. */
-export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout = 6000, modules = {}, routes = [] }) {
+export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout = 6000, imageTimeout = 32000, modules = {}, routes = [] }) {
   // @relation(RF-SW-NOC-015, scope=range_start, role=Implementation)
   const credentials = new Map(Object.entries({ floor: key, ...modules }).map(([role, credential]) => {
     // BUNK is in-process only and cannot participate in module RPC or grants.
@@ -142,6 +142,8 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
           if (typeof id !== 'string' || method !== 'noc.register' || 'params' in message) return disconnect(peer);
           send({ id, result: { registered: true, notifications: true } });
           peer.registered = true;
+          // Older MESS peers disconnect on any frame over 16 KiB.
+          if (role === 'mess' && message.imageSend === 1) peer.imageSequence = 0;
           clearTimeout(registration);
           if (role === 'floor') events.emit('floorChanged', 'connect');
           if (role === 'mess') events.emit('messChanged', {});
@@ -165,8 +167,9 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
           } else if (method === 'noc.call') {
             if (!matches(rolePattern, params?.to) || !matches(namePattern, params?.method)) return send({ id, ...error(-32602, 'Invalid route', 400) });
             // @relation(RF-SW-NOC-014, RF-SW-NOC-POD-001, scope=range_start, role=Implementation)
-            // Podcast RPCs are only reachable through NOC's HELM boundary.
-            if (params.to === 'rec' && podcastMethods.has(params.method) || !allowed(role, params.to, 'methods', params.method)) {
+            // These mutations and transfers require NOC's dedicated client checks.
+            if (params.to === 'mess' && params.method === 'mess.sendImage' ||
+                params.to === 'rec' && podcastMethods.has(params.method) || !allowed(role, params.to, 'methods', params.method)) {
               return send({ id, ...error(-32000, 'Route denied', 403) });
             }
             // @relation(RF-SW-NOC-014, RF-SW-NOC-POD-001, scope=range_end)
@@ -185,6 +188,8 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
           else if (request?.media) request.fail(502);
           else if (!request && wasMediaCall(peer, id)) return;
           // @relation(RF-SW-MEDIA-NOC-005, scope=range_end)
+          // @relation(RF-SW-NOC-034, scope=line, role=Implementation)
+          else if (!request && typeof id === 'string' && /^noc-image-[1-9]\d*$/.test(id) && Number(id.slice('noc-image-'.length)) <= peer.imageSequence) return;
           else disconnect(peer);
         }
       });
@@ -254,23 +259,28 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
     if (!peer?.registered || peer.pending.size >= 64 || peer.ws.bufferedAmount > 512 * 1024) return Promise.resolve({ status: 503 });
     // @relation(RF-SW-NOC-POD-001, scope=line, role=Implementation)
     if (role === 'rec' && (mediaMethods.has(method) || podcastMethods.has(method))) return callBoundedRec(peer, method, params, signal);
-    const id = `noc-${++sequence}`;
+    // @relation(RF-SW-NOC-034, scope=range_start, role=Implementation)
+    const image = role === 'mess' && method === 'mess.sendImage';
+    if (image && peer.imageSequence === undefined) return Promise.resolve({ status: 503 });
+    const id = image ? `noc-image-${++peer.imageSequence}` : `noc-${++sequence}`;
     const { promise, resolve } = Promise.withResolvers();
     const session = role === 'floor' && ['floor.sessionSnapshot', 'floor.sessionOperation'].includes(method);
     const display = role === 'mess' && params?.rendition === 'helm-v1' &&
       (method === 'mess.media' || (method === 'mess.packs' && params.action === 'media'));
-    const timeout = setTimeout(() => disconnect(peer), display ? 24000 : session ? (params?.op === 'config' ? 40000 : 15000) :
+    const timeout = image ? setTimeout(() => finish({ status:504 }), imageTimeout) :
+      setTimeout(() => disconnect(peer), display ? 24000 : session ? (params?.op === 'config' ? 40000 : 15000) :
       role === 'rec' ? (method === 'rec.media' ? 15000 : 6000) :
       role === 'mess' && method === 'mess.mail' ? 26000 :
       role === 'mess' && method === 'mess.packs' ? (['import', 'list'].includes(params?.action) ? 74000 : 18000) :
       role === 'mess' && (method === 'mess.read' || method === 'mess.media' || method === 'mess.send' && params?.artwork) ? 15000 :
       role === 'mess' && ['mess.history', 'mess.send', 'mess.event', 'mess.relations'].includes(method) ? 6000 : 2000);
     const finish = value => { clearTimeout(timeout); peer.pending.delete(id); resolve(value); };
+    // @relation(RF-SW-NOC-034, scope=range_end)
     // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
     const sessionOperation = role === 'floor' && method === 'floor.sessionOperation';
     const check = sessionOperation && params?.op === 'reply' ? validReplyReceipt :
       role === 'floor' && Object.hasOwn(validReceipt, method) ? validReceipt[method] : undefined;
-    const mutation = check || (sessionOperation && params?.op === 'prompt') || (role === 'rec' && (method === 'rec.read' || method === 'rec.purge'));
+    const mutation = image || check || (sessionOperation && params?.op === 'prompt') || (role === 'rec' && (method === 'rec.read' || method === 'rec.purge'));
     // @relation(RF-SW-NOC-007, scope=range_start, role=Implementation)
     peer.pending.set(id, {
       // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
@@ -282,7 +292,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
         if (failure === undefined && check && !check(result, params)) { disconnect(peer); return; }
         const status = failure?.data?.status;
         const detail = method === 'floor.sessionOperation' && typeof failure?.data?.detail === 'string' ? failure.data.detail.slice(0, 256) : undefined;
-        const allowedStatuses = display || (role === 'mess' && method === 'mess.mail') ? mailStatuses : statuses;
+        const allowedStatuses = image || display || (role === 'mess' && method === 'mess.mail') ? mailStatuses : statuses;
         // @relation(RF-SW-DOC-006, scope=line, role=Implementation)
         const allowedStatus = allowedStatuses.includes(status) || [401,413].includes(status) && documentRead(role,method,params);
         finish(failure === undefined ? { result } : { status: allowedStatus ? status : mutation ? 504 : 502, ...(detail && { detail }) });

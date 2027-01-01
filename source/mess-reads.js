@@ -2,6 +2,7 @@ import { docFormat, selectorsOK } from './document-wire.js';
 
 const conversationPath = '/api/mess/conversations';
 export const sendPath = '/api/mess/send';
+export const imagePath = '/api/mess/send-image';
 export const receiptPath = '/api/mess/read';
 export const statusPath = '/api/mess/send-status';
 export const mediaPath = '/api/mess/media';
@@ -21,7 +22,33 @@ export async function markMessRead(hub, message) {
   return await hub.callModule?.('mess', 'mess.read', { id, event }) ?? { status: 503 };
 }
 
+// @relation(RF-SW-NOC-033, RF-SW-NOC-034, scope=range_start, role=Implementation)
+export function imageSender(hub) {
+  let active = 0;
+  return async (body, authorized) => {
+    if (active >= 2) return { status:503 };
+    active++;
+    try {
+      let message;
+      try { message = JSON.parse(await body(12 * 1024 * 1024)); }
+      catch (error) { return {status:error.status ?? 400}; }
+      if (!authorized()) return {status:401};
+      const { id, operationId, image } = message ?? {};
+      if (!matrixRoom(id) || !id.isWellFormed() || !operationOK(operationId) || typeof image !== 'string' ||
+          !image || Object.keys(message).length !== 3) return {status:400};
+      const limit = 8 * 1024 * 1024;
+      if (image.length > Math.ceil(limit / 3) * 4) return {status:413};
+      const data = Buffer.from(image,'base64');
+      if (data.length > limit) return {status:413};
+      if (data.toString('base64') !== image) return {status:400};
+      return await hub.callModule?.('mess','mess.sendImage',{ id, operationId, image }) ?? {status:503};
+    } finally { active--; }
+  };
+}
+// @relation(RF-SW-NOC-033, RF-SW-NOC-034, scope=range_end)
+
 export async function sendMess(hub, message) {
+  if (Object.hasOwn(message ?? {}, 'image')) return {status:400};
   const { id, text, operationId, provider, account, artwork } = message ?? {};
   if (!matrixRoom(id) || !operationOK(operationId) || typeof text !== 'string' || (!text.trim() && artwork === undefined) ||
       (artwork !== undefined && (!Array.isArray(artwork) || !artwork.length || artwork.length > 16)) ||

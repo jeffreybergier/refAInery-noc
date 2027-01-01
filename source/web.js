@@ -5,7 +5,7 @@ import { createServer as createSecureServer } from 'node:https';
 import { bodyLimit, failure, intake } from './intake.js';
 import { createSessionFeed, cursorPattern, sessionKey } from './session-feed.js';
 import { createMessFeed } from './mess-feed.js';
-import { markMessRead, mediaPath, messReadQueries, packMediaPath, packMess, packsPath, readMess, receiptPath, sendMess, sendPath } from './mess-reads.js';
+import { imagePath, imageSender, markMessRead, mediaPath, messReadQueries, packMediaPath, packMess, packsPath, readMess, receiptPath, sendMess, sendPath } from './mess-reads.js';
 import { messMediaResponse } from './mess-media.js';
 import { helmHeaders, loadHelm } from './helm.js';
 import { createMediaHandler } from './rec-media.js';
@@ -67,17 +67,18 @@ export async function listenForWebListeners({ localPort, ...options }) {
     const podcast = createPodcastHandler(options.hub, options.pats);
     // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
     const bunk = createBunk(options.bunk);
-    const web = await listen(options, feed, false, helm, media, podcast, bunk);
+    const images = imageSender(options.hub);
+    const web = await listen(options, feed, false, helm, media, podcast, bunk, images);
     listeners.push(web);
     // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort }, feed, true, helm, media, podcast, bunk);
+    const local = await listen({ hub: options.hub, pats: options.pats, port: localPort }, feed, true, helm, media, podcast, bunk, images);
     listeners.push(local);
     return { web, local, close };
   } catch (error) { await close(); throw error; }
 }
 
 // @relation(RF-SW-NOC-001, scope=line, role=Implementation)
-async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }, feed, localOnly, helm, media, podcast, bunk) {
+async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }, feed, localOnly, helm, media, podcast, bunk, images = imageSender(hub)) {
   const origin = publicOrigin ? new URL(publicOrigin) : undefined;
   if (origin && (origin.protocol !== 'https:' || origin.origin !== publicOrigin)) throw new Error('Expected an HTTPS public origin.');
   if (host === 'localhost') host = '127.0.0.1';
@@ -371,6 +372,18 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         if (!authenticate()) return reject(401);
         return answer.result ? send(200, answer.result) : reject(answer.status ?? 503);
       }
+      // @relation(RF-SW-NOC-033, scope=range_start, role=Implementation)
+      if (path === imagePath && req.method === 'POST') {
+        if (!sameOrigin || req.headers['x-refainery-request'] !== 'mess-send-image') return reject(403);
+        if (req.headers['content-type'] !== 'application/json') return reject(415);
+        if (query) return reject(400);
+        res.setTimeout(45000);
+        const authorized = () => authenticate() === identity;
+        const answer = await images(body, authorized);
+        if (!authorized()) return reject(401);
+        return answer.result ? send(200, answer.result) : reject(answer.status ?? 503);
+      }
+      // @relation(RF-SW-NOC-033, scope=range_end)
       if ((path === sendPath || path === receiptPath) && req.method === 'POST') {
         const receipt = path === receiptPath;
         if (!sameOrigin || req.headers['x-refainery-request'] !== (receipt ? 'mess-read' : 'mess-send')) return reject(403);

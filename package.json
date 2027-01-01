@@ -2,6 +2,9 @@
   "name": "refainery-noc",
   "version": "0.1.0",
   "description": "refAInery NOC: the user-facing web, CLI, and internal module hub.",
+  "bin": {
+    "mess-send-image": "source/mess-send-image.js"
+  },
   "scripts": {
     "test": "node --test",
     "start": "node source/main.js"
