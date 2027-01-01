@@ -80,6 +80,17 @@ test('a legacy MESS peer never receives an oversized image request', async t => 
 });
 // @relation(RF-SWT-NOC-036, scope=range_end, role=Test)
 
+test('a complete 25 MiB mail attachment crosses the base64 module boundary', async t => {
+  const mess = 'e'.repeat(64);
+  const h = await hub(t,{modules:{mess}});
+  const peer = await register(t,h,{role:'mess',authorization:`Bearer ${mess}`});
+  const pending = h.callModule('mess','mess.mail',{action:'attachment'});
+  const {id} = await peer.next();
+  const size = 25 * 1024 * 1024;
+  peer.send({jsonrpc:'2.0',id,result:{name:'photo.jpg',data:Buffer.alloc(size).toString('base64')}});
+  assert.equal(Buffer.byteLength((await pending).result.data,'base64'),size);
+});
+
 test('chat display reads forward conversion and image limit failures', async t => {
   const mess = 'e'.repeat(64);
   const h = await hub(t,{modules:{mess}});

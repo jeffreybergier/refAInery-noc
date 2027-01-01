@@ -344,7 +344,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         // @relation(RF-SW-MAIL-005, scope=line, role=Implementation)
         if (action === 'attachment') {
           const { name, data } = answer.result;
-          const limit = 4 * 1024 * 1024;
+          const limit = 25 * 1024 * 1024;
           if (typeof data !== 'string' || data.length > Math.ceil(limit / 3) * 4) return reject(502);
           const bytes = Buffer.from(data, 'base64');
           if (bytes.length > limit || bytes.toString('base64') !== data) return reject(502);

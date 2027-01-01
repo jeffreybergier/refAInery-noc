@@ -66,6 +66,14 @@ test('mail attachments are authorized binary downloads and triage requires same-
   assert.equal(res.headers.get('injected'), null);
   assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [0, 1, 2]);
   assert.deepEqual(calls[0], { action: 'attachment', input: { account: 'a', mailbox: 'm', id: 'i', part: '2' } });
+  const limit = 25 * 1024 * 1024;
+  let size = limit;
+  hub.callModule = async () => ({ result: { name: 'large.dat', data: Buffer.alloc(size).toString('base64') } });
+  const large = await fetch(origin + download);
+  assert.equal(large.status, 200);
+  assert.equal((await large.arrayBuffer()).byteLength, limit);
+  size++;
+  assert.equal((await fetch(origin + download)).status, 502);
   assert.equal((await write(origin)).status, 200);
 });
 

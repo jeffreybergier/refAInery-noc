@@ -69,7 +69,9 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
     (_request, response) => response.writeHead(404, { Connection: 'close' }).end());
   server.setTimeout(5000, socket => socket.destroy());
   // Transcript pages can include inline media. Incoming operation params are much smaller.
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 * 1024, perMessageDeflate: false,
+  // A 25 MiB part expands to 33⅓ MiB in a base64 JSON reply.
+  const normalFrame = 32 * 1024 * 1024, attachmentFrame = 34 * 1024 * 1024;
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: attachmentFrame, perMessageDeflate: false,
     handleProtocols: () => protocol });
   const peers = new Map(), events = new EventEmitter();
   let statusRequest, sequence = 0;
@@ -133,6 +135,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
       ws.on('error', () => disconnect(peer));
       ws.on('close', () => { clearTimeout(registration); clearInterval(ping); disconnect(peer); });
       ws.on('message', (raw, binary) => {
+        if (raw.length > normalFrame && (role !== 'mess' || !peer.registered)) return disconnect(peer);
         let message;
         try { if (!binary) message = JSON.parse(raw.toString()); } catch { /* Reject malformed input. */ }
         if (!message || message.jsonrpc !== '2.0') return disconnect(peer);
@@ -183,7 +186,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
         } else {
           const request = peer.pending.get(id);
           const validReply = Object.hasOwn(message, 'result') !== Object.hasOwn(message, 'error');
-          if (request && validReply && raw.length <= (request.responseLimit ?? Infinity)) request.receive(message);
+          if (request && validReply && raw.length <= Math.min(request.responseLimit ?? normalFrame, attachmentFrame)) request.receive(message);
           // @relation(RF-SW-MEDIA-NOC-005, scope=range_start, role=Implementation)
           else if (request?.media) request.fail(502);
           else if (!request && wasMediaCall(peer, id)) return;
@@ -283,6 +286,7 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
     const mutation = image || check || (sessionOperation && params?.op === 'prompt') || (role === 'rec' && (method === 'rec.read' || method === 'rec.purge'));
     // @relation(RF-SW-NOC-007, scope=range_start, role=Implementation)
     peer.pending.set(id, {
+      responseLimit: role === 'mess' && method === 'mess.mail' && params?.action === 'attachment' ? attachmentFrame : normalFrame,
       // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
       fail: () => finish({ status: mutation ? 504 : 503 }),
       receive({ result, error: failure }) {
