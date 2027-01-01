@@ -132,6 +132,23 @@ const start = ({ event, data }) => {
   return { cursor: data.cursor, rows: new Map(data.sessions.map(({ session }) => [session.key, session])) };
 };
 
+// @relation(RF-SWT-NOC-003, scope=line, role=Test)
+test('a one-shot FLOOR sync closes after the initial reset, snapshot and ready cursor', async t => {
+  const f = await fixture(t);
+  const stale = '00000000-0000-0000-0000-000000000000:0';
+  const first = await f.stream({ path: `/api/sync?once=1&cursor=${encodeURIComponent(stale)}` });
+  assert.equal((await first.next()).event, 'reset');
+  const {cursor, rows} = start(await first.next());
+  assert.equal(rows.size, 2);
+  assert.deepEqual(await first.next(), {event: 'ready', data: {cursor}});
+  assert.equal(await first.next(), null);
+  const next = await f.stream({ path: `/api/sync?once=1&cursor=${encodeURIComponent(cursor)}` });
+  assert.deepEqual(await next.next(), {event: 'ready', data: {cursor}});
+  assert.equal(await next.next(), null);
+  assert.equal((await f.get('/api/sync?once=0')).status, 400);
+  assert.equal((await f.get('/api/sync?once=1', {})).status, 401);
+});
+
 // @relation(RF-SYST-038, scope=line, role=Test)
 test('browser monitoring stops with the last viewer and returns a fresh baseline', async t => {
   const f = await fixture(t);

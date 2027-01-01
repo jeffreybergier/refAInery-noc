@@ -171,7 +171,7 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
     // @relation(RF-SW-NOC-008, scope=range_end)
     },
     // @relation(RF-SW-NOC-002, RF-SW-NOC-008, RF-SW-NOC-011, scope=range_start, role=Implementation)
-    async connect(res, authenticate, { kind, key, saved, ready }) {
+    async connect(res, authenticate, { kind, key, saved, ready, once }) {
       if (clients.size >= 64 || !await load()) return 503;
       if (!current || clients.size >= 64 || stopped) return 503;
       // @relation(RF-SW-NOC-002, scope=line, role=Implementation)
@@ -179,10 +179,10 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
       if (res.destroyed) return;
       // @relation(RF-SW-NOC-011, scope=line, role=Implementation)
       const client = { res, authenticate, kind, key };
-      clients.add(client);
+      if (!once) clients.add(client);
       if (kind === 'sync') syncStarted = true;
       // @relation(RF-SW-NOC-011, scope=line, role=Implementation)
-      res.on('close', () => { clients.delete(client); updateMonitoring(); });
+      if (!once) res.on('close', () => { clients.delete(client); updateMonitoring(); });
       updateMonitoring();
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
@@ -200,13 +200,14 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
           initial += frame('snapshot', snapshot());
         // @relation(RF-SW-NOC-009, RF-SW-NOC-010, scope=range_end)
         }
-        if (ready) initial += frame('ready', { cursor: cursor() });
+        if (ready || once) initial += frame('ready', { cursor: cursor() });
       } else if (key) initial += frame('session', { available: current.rows.has(key) });
       // @relation(RF-SW-NOC-008, scope=line, role=Implementation)
       else initial += frame('snapshot', { sessions: [...current.rows.values()].map(row => row.session), requests: current.requests });
       // Replay and live registration are synchronous: no commit can interleave.
       // @relation(RF-SW-NOC-010, scope=line, role=Implementation)
-      write(client, initial);
+      if (once) res.end(initial);
+      else write(client, initial);
     },
     // @relation(RF-SW-NOC-002, RF-SW-NOC-008, RF-SW-NOC-011, scope=range_end)
     close() {

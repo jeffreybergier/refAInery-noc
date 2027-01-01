@@ -31,7 +31,7 @@ const mailReads = new Map([
 ].map(([action, fields]) => [`${mailPath}/${action}`, fields]));
 const queryKeys = new Map([
   ...messReadQueries, ...mailReads, ...recQueries,
-  ['/api/config', []], ['/api/pi-sessions/events', ['key']], ['/api/sync', ['cursor', 'ready']],
+  ['/api/config', []], ['/api/pi-sessions/events', ['key']], ['/api/sync', ['cursor', 'ready', 'once']],
   ['detail', ['offset', 'tip', 'tier', 'order', 'errors', 'usage', 'after', 'format']], ['statistics/responses', ['offset']],
 ]);
 
@@ -89,7 +89,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
   const loginHash = createHash('sha256').update(loginStyle).digest('base64');
   const login = loginTemplate.replace('<!--LOGIN_STYLES-->', () => loginStyle);
   let messFeed;
-  const server = (tls ? createSecureServer : createServer)({ ...tls, requestTimeout: 10000, headersTimeout: 5000,
+  const server = (tls ? createSecureServer : createServer)({ ...tls, requestTimeout: 45000, headersTimeout: 5000,
     maxHeaderSize: 8192 }, (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -301,14 +301,15 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         // @relation(RF-SW-NOC-008, scope=range_start, role=Implementation)
         if (path === '/api/pi-sessions/events' || path === '/api/sync') {
           // @relation(RF-SW-NOC-010, scope=line, role=Implementation)
-          const key = params.get('key'), saved = params.get('cursor'), ready = params.get('ready');
+          const key = params.get('key'), saved = params.get('cursor'), ready = params.get('ready'), once = params.get('once');
           if ((key !== null && !sessionKey.test(key)) || (saved !== null && !cursorPattern.test(saved)) ||
-              (ready !== null && ready !== '1')) return reject(400);
+              (ready !== null && ready !== '1') || (once !== null && once !== '1')) return reject(400);
           // @relation(RF-SW-NOC-008, scope=line, role=Implementation)
           if (req.method === 'HEAD') return hub.floorConnected?.() ? send(200, '', 'text/event-stream; charset=utf-8') : reject(503);
           // @relation(RF-SW-NOC-008, scope=range_end)
           // @relation(RF-SW-NOC-011, scope=line, role=Implementation)
-          const status = await feed.connect(res, authenticate, { kind: path === '/api/sync' ? 'sync' : 'browser', key, saved, ready: ready === '1' });
+          const status = await feed.connect(res, authenticate, { kind: path === '/api/sync' ? 'sync' : 'browser',
+            key, saved, ready: ready === '1', once: once === '1' });
           // @relation(RF-SW-NOC-008, scope=line, role=Implementation)
           if (status) return reject(status);
           return;
@@ -512,7 +513,9 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
     }
     void handle().catch(error => { if (!res.headersSent && !res.destroyed) reject(error.status ?? 500); });
   });
-  server.setTimeout(20000, socket => socket.destroy());
+  // Let HELM's 30-second deadline fire before dropping an ordinary response.
+  // A browser may otherwise transparently replay a POST on a lost connection.
+  server.setTimeout(35000, socket => socket.destroy());
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, host, resolve); });
   return { host, port: server.address().port, close: () => new Promise(resolve => {
     messFeed?.close();

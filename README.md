@@ -303,6 +303,9 @@ browser is open. For a separate client with local storage, use
   event carries `{ cursor, upserts, removals, requests? }`: apply session
   upserts by key, delete removals, and replace the full active list if
   `requests` is present. Sort sessions by `modified` (descending) then `key`.
+- Polling clients can pass `once=1` with or without `cursor`. NOC sends the
+  same initial snapshot or replay, emits `ready` with the current cursor, and
+  ends the response. It does not hold a live subscriber slot.
 - Commit the local projection and cursor together. On interruption, reconnect
   with the cursor from local storage, not the last event you received. NOC
   deliberately does not use an EventSource `Last-Event-ID` as proof of a
