@@ -165,9 +165,13 @@ test('read receipts mark one session or every listed session and keep the mutati
   assert.equal(anonymous.status, 401);
   assert.deepEqual(anonymous.body, { error: 'A valid PAT is required.' });
   assert.equal(calls.length, 2, 'no guarded read receipt reached FLOOR');
+  const at='a'.repeat(43);
+  assert.equal((await post(`/api/pi-sessions/${sessionKey}/read?at=${at}`)).status,200);
+  assert.equal(calls.at(-1)[1].query, `at=${at}`);
+  assert.equal((await post(`/api/pi-sessions/${sessionKey}/read?at=bad`)).status,400);
 
   assert.equal((await read(`/api/pi-sessions/${sessionKey}/read`)).status, 404, 'a read receipt is not a read-only route');
-  assert.equal(calls.length, 2, 'and it still dispatches nothing');
+  assert.equal(calls.length, 3, 'and it still dispatches nothing');
 });
 
 test('the settings view probes FLOOR availability and relays the live configuration', async t => {

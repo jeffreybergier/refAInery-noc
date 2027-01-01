@@ -145,7 +145,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       const session = sessionRoute.exec(path);
       const params = new URLSearchParams(query);
       const route = session ? session[2] ?? 'detail' : path;
-      const allowed = boundedRoute?.keys ?? queryKeys.get(route) ?? [];
+      const allowed = session?.[2] === 'read' ? ['at'] : boundedRoute?.keys ?? queryKeys.get(route) ?? [];
       const documentKeys = boundedRoute ? undefined : documentQueries.get(route);
       const v1 = !boundedRoute && params.get('format') === docFormat;
       if ([...params].some(([name, value]) => /rfn_[a-f0-9]{64}/i.test(name) || /rfn_[a-f0-9]{64}/i.test(value))) return reject(401);
@@ -444,7 +444,10 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
               prompt = data.prompt;
             }
           // @relation(RF-SW-NOC-003, RF-SW-NOC-012, scope=range_end)
-          } else req.resume();
+          } else {
+            if (params.has('at') && !/^[\w-]{43}$/.test(params.get('at'))) return reject(400);
+            req.resume();
+          }
         // @relation(RF-SW-NOC-003, scope=range_end)
         }
         // @relation(RF-SW-NOC-002, RF-SW-NOC-012, scope=line, role=Implementation)

@@ -280,6 +280,13 @@ use `X-RefAInery-Request: read` for `/api/pi-sessions[/<key>]/read`, or
 `/api/pi-sessions/:key/prompt`. If a follow-up reply is lost, check its session
 before trying again. All durable transcript and read state lives in FLOOR.
 
+Live detail can supply a `readToken`. POST `/api/pi-sessions/:key/read?at=<readToken>`
+with the normal read header to reject a changed transcript (409) instead of
+marking unseen additions. The token is a version check, not authorization.
+`seenLine` and `seenKind` identify a saved personal chat position when known.
+`confirmations` lists steering lines with their request and operation IDs and
+only targets confirmed in model context. It does not imply provider success.
+
 The browser's `/api/pi-sessions/events` (or `?key=<session key>`) starts with
 a fresh baseline each time. Browser monitoring stops after the last viewer
 leaves. Once a sync client has opened a feed, that feed needs its own
