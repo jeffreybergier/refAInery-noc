@@ -60,10 +60,10 @@ Local and PAT-backed caches remain separate. A context response without `bunk: t
 (including on older servers) leaves browser BUNK unavailable; other modules
 keep using the existing cache scope.
 
-For the browser client, `/api/sync?ready=1` emits a `ready` event with the
-current cursor after the initial snapshot or replay; existing sync callers
-need not opt in. The FLOOR transcript read accepts `format=text` for clients
-that render saved content as inert text.
+HELM polls `/api/sync?once=1` for the initial snapshot or replay and current
+cursor, then the response ends. Live subscribers can still request a `ready`
+event after the initial data with `/api/sync?ready=1`. The FLOOR transcript
+read accepts `format=text` for clients that render saved content as inert text.
 
 ### BUNK V1 (read-only Contacts and Calendar)
 
