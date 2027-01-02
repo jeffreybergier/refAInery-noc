@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { submitDeadlineMs } from './intake.js';
 
 try {
   // @relation(RF-SW-NOC-005, RF-SW-NOC-006, scope=range_start, role=Implementation)
@@ -22,7 +23,7 @@ try {
   // @relation(RF-SW-NOC-005, scope=line, role=Implementation)
   const socket = connect(process.env.REFAINERY_NOC_CONTROL_SOCKET ?? join(process.env.XDG_RUNTIME_DIR ?? '', 'refainery-noc', 'control.sock'));
   socket.setEncoding('utf8');
-  socket.setTimeout(7000, () => socket.destroy(new Error('Timeout')));
+  socket.setTimeout(type === 'submit' ? submitDeadlineMs + 2000 : 7000, () => socket.destroy(new Error('Timeout')));
   const result = await new Promise((resolve, reject) => {
     let reply = '';
     socket.on('error', reject);

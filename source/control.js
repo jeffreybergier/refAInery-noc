@@ -1,7 +1,7 @@
 import { chmod, lstat, mkdir } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { dirname, isAbsolute } from 'node:path';
-import { bodyLimit, failure, intake } from './intake.js';
+import { bodyLimit, failure, intake, submitDeadlineMs } from './intake.js';
 
 export async function listenForControl({ path, hub, pats }) {
   // @relation(RF-SW-NOC-004, scope=range_start, role=Implementation)
@@ -33,6 +33,7 @@ export async function listenForControl({ path, hub, pats }) {
       try { message = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
       catch { reply(failure(401)); return; }
       if (!pats.authenticate(message?.pat)) { reply(failure(401)); return; }
+      if (message.type === 'submit') socket.setTimeout(submitDeadlineMs + 1000);
       void intake(hub, message.type, message, 'cli').then(reply, () => reply(failure(500)));
     });
   // @relation(RF-SW-NOC-004, RF-SW-NOC-005, scope=range_end)

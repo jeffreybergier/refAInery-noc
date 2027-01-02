@@ -4,6 +4,7 @@ import { EventEmitter } from 'node:events';
 import { WebSocketServer } from 'ws';
 import { mediaMethods } from './rec-media-wire.js';
 import { mediaCapacity } from './rec-media.js';
+import { submitDeadlineMs } from './intake.js';
 import { podcastMethods, podcastStatus, podcastReplyLimit } from './rec-podcast-wire.js';
 
 // @relation(RF-SW-NOC-013, scope=line, role=Implementation)
@@ -268,10 +269,11 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
     const id = image ? `noc-image-${++peer.imageSequence}` : `noc-${++sequence}`;
     const { promise, resolve } = Promise.withResolvers();
     const session = role === 'floor' && ['floor.sessionSnapshot', 'floor.sessionOperation'].includes(method);
+    const submit = role === 'floor' && method === 'floor.submit';
     const display = role === 'mess' && params?.rendition === 'helm-v1' &&
       (method === 'mess.media' || (method === 'mess.packs' && params.action === 'media'));
     const timeout = image ? setTimeout(() => finish({ status:504 }), imageTimeout) :
-      setTimeout(() => disconnect(peer), display ? 24000 : session ? (params?.op === 'config' ? 40000 : 15000) :
+      setTimeout(() => disconnect(peer), submit ? submitDeadlineMs : display ? 24000 : session ? (params?.op === 'config' ? 40000 : 15000) :
       role === 'rec' ? (method === 'rec.media' ? 15000 : 6000) :
       role === 'mess' && method === 'mess.mail' ? 26000 :
       role === 'mess' && method === 'mess.packs' ? (['import', 'list'].includes(params?.action) ? 74000 : 18000) :
@@ -295,7 +297,8 @@ export async function listenForFloor({ port, key, heartbeat = 5000, mediaTimeout
         }
         if (failure === undefined && check && !check(result, params)) { disconnect(peer); return; }
         const status = failure?.data?.status;
-        const detail = method === 'floor.sessionOperation' && typeof failure?.data?.detail === 'string' ? failure.data.detail.slice(0, 256) : undefined;
+        const detail = (submit || method === 'floor.sessionOperation') && typeof failure?.data?.detail === 'string'
+          ? failure.data.detail.slice(0, 256) : undefined;
         const allowedStatuses = image || display || (role === 'mess' && method === 'mess.mail') ? mailStatuses : statuses;
         // @relation(RF-SW-DOC-006, scope=line, role=Implementation)
         const allowedStatus = allowedStatuses.includes(status) || [401,413].includes(status) && documentRead(role,method,params);

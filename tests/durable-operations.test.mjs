@@ -83,7 +83,7 @@ async function connectFloor(t, h, view) {
   assert.deepEqual((await next())?.result, { registered: true, notifications: true },
     'NOC registers the fixture FLOOR before applying any command');
   return {
-    ws, next, durable,
+    ws, next, durable, send,
     /** Withhold answers: the connection stays open but nothing comes back. */
     silence: what => { quiet[what] = true; },
     /** Resolve repeated operation identifiers the way RF-SYS-049 obliges FLOOR to. */
@@ -240,6 +240,22 @@ test('a retry after a FLOOR outage keeps the same operation id and NOC acknowled
   assert.deepEqual(retry.body, { requestId: 'request-durable', runId: null, status: 'queued' });
   assert.deepEqual(replacement.durable, f.peer.durable,
     'the retry is dispatched unchanged with the original operation identifier, so FLOOR resolves it once');
+});
+
+// @relation(RF-SWT-FLOOR-188, scope=line, role=Test)
+test('submit allows a slow preflight and relays its safe rejection without a receipt', async t => {
+  const f = await webFixture(t);
+  f.peer.silence('durable');
+  const response = post(`${f.base}/api/requests`, 'submit', { goal: 'Configured goal', operationId: 'preflight' });
+  let request;
+  do { request = await f.peer.next(); } while (request && request.method !== 'floor.submit');
+  assert.ok(request?.id);
+  await delay(2300); // Longer than the ordinary FLOOR module deadline.
+  const detail = 'worker: unavailable configured tool: gufo_video.';
+  f.peer.send({ id: request.id, error: { code: -32602, message: 'FLOOR operation failed', data: { status: 400, detail } } });
+  assert.deepEqual(await response, { status: 400, body: { error: detail } });
+  assert.equal(f.floorConnected(), true);
+  assert.equal(f.peer.durable.length, 1);
 });
 
 // @relation(RF-SWT-NOC-008, RF-SYST-027, scope=line, role=Test)

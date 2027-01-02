@@ -1,3 +1,6 @@
+// Leave time for FLOOR's ten-second preflight and worker cleanup.
+export const submitDeadlineMs = 18_000;
+
 const errors = {
   400: 'Invalid request or ineligible root.', 401: 'A valid PAT is required.', 404: 'Not found.',
   // @relation(RF-SW-NOC-006, scope=line, role=Implementation)
@@ -77,8 +80,9 @@ export async function intake(hub, type, params, source) {
   const durable = ['submit', 'cancel', 'steer', 'wrap-up'].includes(type);
   try {
     // @relation(RF-SW-NOC-005, RF-SW-NOC-007, scope=line, role=Implementation)
-    const { status, result } = await hub.call(method, payload);
+    const { status, result, detail } = await hub.call(method, payload);
     // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
+    if (type === 'submit' && [400, 503].includes(status) && detail) return { status, body: { error: detail } };
     return status ? failure(status) : { status: durable ? 202 : 200, body: result };
   } catch (error) {
     // @relation(RF-SW-NOC-007, scope=line, role=Implementation)
