@@ -69,6 +69,10 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
     if (!current) { current = { rows: next, requests }; return; }
     const upserts = [...next.values()].filter(row => row.revision !== current.rows.get(row.session.key)?.revision);
     const removals = [...current.rows.keys()].filter(key => !next.has(key));
+    // Keep only keys, not old receipts. A queued read can cross unrelated
+    // feed updates, but never a change to its observed group or membership.
+    const changedGoals = new Set(upserts.filter(row =>
+      row.goalRevision !== current.rows.get(row.session.key)?.goalRevision).map(row => row.session.key));
     const queue = JSON.stringify(current.requests) !== JSON.stringify(requests);
     const retired = queue && current.requests.some(old => !requests.some(job => job.id === old.id));
     current = { rows: next, requests };
@@ -84,7 +88,7 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
       const change = { cursor: cursor(++seq), upserts, removals, ...(queue && { requests }) };
       wire = frame('change', change);
       const size = Buffer.byteLength(wire);
-      entries.push({ seq, wire, size });
+      entries.push({ seq, wire, size, changedGoals });
       bytes += size;
       while (entries.length && (entries.length > history || bytes > 16 * 1024 * 1024)) bytes -= entries.shift().size;
     // @relation(RF-SW-NOC-010, scope=range_end)
@@ -166,7 +170,10 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
   return {
     // @relation(RF-SW-NOC-008, scope=range_start, role=Implementation)
     goalRevision(key, saved) {
-      if (!syncStarted || !current || saved !== cursor()) return;
+      if (!syncStarted || !current) return;
+      const n = Number(saved?.split(':')[1]);
+      if (!Number.isSafeInteger(n) || saved !== cursor(n) || n > seq || n < (entries[0]?.seq ?? seq + 1) - 1 ||
+          entries.some(entry => entry.seq > n && entry.changedGoals.has(key))) return;
       const token = current.rows.get(key)?.goalRevision;
       if (typeof token === 'string' && sessionKey.test(token)) return token;
     },

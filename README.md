@@ -280,7 +280,7 @@ use `X-RefAInery-Request: read` for `/api/pi-sessions[/<key>]/read`, or
 `/api/pi-sessions/:key/prompt`. If a follow-up reply is lost, check its session
 before trying again. All durable transcript and read state lives in FLOOR.
 
-To acknowledge one managed goal, POST `/api/pi-sessions/:key/read?goal=<sync-cursor>` with the same read header. NOC requires the current `/api/sync` cursor and forwards the selected snapshot row's opaque `goalRevision` as `read-goal` with `at=<goalRevision>`. FLOOR checks membership, transcript revisions and read receipts before recording unread members together. A stale selection returns 409; refresh and reselect rather than retrying with a newer cursor automatically. No goal-wide receipt is stored.
+To acknowledge one managed goal, POST `/api/pi-sessions/:key/read?goal=<sync-cursor>` with the same read header. NOC accepts the observed `/api/sync` cursor if it is current or still replayable and no intervening change touched the selected row's `goalRevision`. Receipt updates to other goals do not invalidate queued operations. A reset, missing history, or changed goal fails closed. NOC forwards the observed opaque revision as `read-goal` with `at=<goalRevision>`. FLOOR checks membership, transcript revisions and read receipts before recording unread members together. A stale selection returns 409; refresh and reselect rather than retrying with a newer cursor automatically. No goal-wide receipt is stored.
 
 To mark a fully read goal unread, POST `/api/pi-sessions/:key/read?unreadGoal=<sync-cursor>` with its root key. The same header, cursor and group revision checks apply. FLOOR accepts `unread-goal` only for a managed root and preserves its read timestamp and anchor. Child receipts do not change.
 

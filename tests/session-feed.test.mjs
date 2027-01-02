@@ -149,10 +149,19 @@ test('goal reads require the observed sync cursor and forward only its trusted g
   const unread=`unreadGoal=${cursor}`;
   assert.equal((await read(keyA,`${unread}&goal=${cursor}`)).status,400);
   assert.equal((await read(keyA,unread)).status,200);
-  await f.set([{...row(keyA,'2'),goalRevision:'c'.repeat(64)}]);
+  // A receipt on B advances the feed, but not the revision observed for A.
+  const changedB={...row(keyB,'2'),goalRevision:'a'.repeat(64)};
+  await f.set([{...row(keyA,'1'),goalRevision},changedB]);
+  assert.equal((await read(keyA,unread)).status,200);
+  assert.equal((await read(keyB,unread)).status,409);
+  assert.equal((await read(keyA,`goal=${cursor.split(':')[0]}:999`)).status,409);
+  await f.set([{...row(keyA,'2'),goalRevision:'c'.repeat(64)},changedB]);
   assert.equal((await read(keyA)).status,409);
   assert.equal((await read(keyA,unread)).status,409);
-  assert.deepEqual(f.operations,['read-goal','unread-goal'].map(op=>({op,key:keyA,query:`at=${goalRevision}`})));
+  // Returning to the old token must not make a stale selection valid again.
+  await f.set([{...row(keyA,'3'),goalRevision},changedB]);
+  assert.equal((await read(keyA,unread)).status,409);
+  assert.deepEqual(f.operations,['read-goal','unread-goal','unread-goal'].map(op=>({op,key:keyA,query:`at=${goalRevision}`})));
 });
 
 test('a one-shot FLOOR sync closes after the initial reset, snapshot and ready cursor', async t => {
