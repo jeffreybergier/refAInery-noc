@@ -165,6 +165,11 @@ export function createSessionFeed(hub, pats, { interval = 5000, history = 256 } 
   }, 4000).unref();
   return {
     // @relation(RF-SW-NOC-008, scope=range_start, role=Implementation)
+    goalRevision(key, saved) {
+      if (!syncStarted || !current || saved !== cursor()) return;
+      const token = current.rows.get(key)?.goalRevision;
+      if (typeof token === 'string' && sessionKey.test(token)) return token;
+    },
     async list() {
       if (!await load() || !current) return undefined;
       return { sessions: [...current.rows.values()].map(row => row.session) };

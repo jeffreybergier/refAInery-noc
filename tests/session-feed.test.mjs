@@ -21,7 +21,9 @@ async function fixture(t) {
   await pats.refresh();
   let scans = 0;
   const monitoring = [];
-  const hub = { setSessionMonitoring(active) { monitoring.push(active); }, call: async method => {
+  const operations=[];
+  const hub = { setSessionMonitoring(active) { monitoring.push(active); }, call: async (method,input) => {
+    if (method==='floor.sessionOperation') { operations.push(input); return {result:{marked:2}}; }
     assert.equal(method, 'floor.sessionSnapshot');
     scans++;
     return view ? { result: view } : { status: 503 };
@@ -53,7 +55,7 @@ async function fixture(t) {
     } };
   }
   const change = (rows, requests = [], flags = {}) => { view = rows ? { rows, requests, ...flags } : undefined; };
-  return { get, stream, change, monitoring, port: web.port, scans: () => scans, async set(rows, requests = []) {
+  return { get, stream, change, monitoring, operations, port: web.port, scans: () => scans, async set(rows, requests = []) {
     change(rows, requests);
     const response = await get('/api/pi-sessions', bearer(patB));
     assert.equal(response.status, rows ? 200 : 503);
@@ -133,6 +135,22 @@ const start = ({ event, data }) => {
 };
 
 // @relation(RF-SWT-NOC-003, scope=line, role=Test)
+test('goal reads require the observed sync cursor and forward only its trusted group revision',async t=>{
+  const f=await fixture(t), goalRevision='b'.repeat(64);
+  f.change([{...row(keyA,'1'),goalRevision},row(keyB,'1')]);
+  const stream=await f.stream({path:'/api/sync?once=1'});
+  const {cursor}=(await stream.next()).data;
+  const base=`http://127.0.0.1:${f.port}`;
+  const read=(key,query=`goal=${cursor}`)=>fetch(`${base}/api/pi-sessions/${key}/read?${query}`,{
+    method:'POST',headers:{...bearer(patA),Origin:base,'X-Refainery-Request':'read'}});
+  assert.equal((await read(keyA,'goal=bad')).status,400);
+  assert.equal((await read(keyB)).status,409);
+  assert.equal((await read(keyA)).status,200);
+  await f.set([{...row(keyA,'2'),goalRevision:'c'.repeat(64)}]);
+  assert.equal((await read(keyA)).status,409);
+  assert.deepEqual(f.operations,[{op:'read-goal',key:keyA,query:`at=${goalRevision}`}]);
+});
+
 test('a one-shot FLOOR sync closes after the initial reset, snapshot and ready cursor', async t => {
   const f = await fixture(t);
   const stale = '00000000-0000-0000-0000-000000000000:0';

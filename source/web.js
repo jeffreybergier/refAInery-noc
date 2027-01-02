@@ -145,7 +145,7 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
       const session = sessionRoute.exec(path);
       const params = new URLSearchParams(query);
       const route = session ? session[2] ?? 'detail' : path;
-      const allowed = session?.[2] === 'read' ? ['at'] : boundedRoute?.keys ?? queryKeys.get(route) ?? [];
+      const allowed = session?.[2] === 'read' ? ['at','goal'] : boundedRoute?.keys ?? queryKeys.get(route) ?? [];
       const documentKeys = boundedRoute ? undefined : documentQueries.get(route);
       const v1 = !boundedRoute && params.get('format') === docFormat;
       if ([...params].some(([name, value]) => /rfn_[a-f0-9]{64}/i.test(name) || /rfn_[a-f0-9]{64}/i.test(value))) return reject(401);
@@ -460,7 +460,15 @@ async function listen({ hub, pats, port, host = '127.0.0.1', publicOrigin, tls }
         // @relation(RF-SW-NOC-008, scope=range_end)
         }
         // @relation(RF-SW-NOC-008, RF-SW-NOC-009, scope=line, role=Implementation)
-        const answer = await hub.call('floor.sessionOperation', reply ? { op, key: session[1], ...replyBody } : { op, key: session?.[1], query, prompt });
+        let operation = reply ? { op, key: session[1], ...replyBody } : { op, key: session?.[1], query, prompt };
+        if (op === 'read' && params.has('goal')) {
+          const saved = params.get('goal');
+          if (!session || params.size !== 1 || !cursorPattern.test(saved)) return reject(400);
+          const revision = feed.goalRevision(session[1],saved);
+          if (!revision) return reject(409);
+          operation = {op:'read-goal',key:session[1],query:`at=${revision}`};
+        }
+        const answer = await hub.call('floor.sessionOperation', operation);
         if (v1) return sendDocument(answer);
         const { result, status, detail } = answer;
         // @relation(RF-SW-NOC-002, scope=line, role=Implementation)
