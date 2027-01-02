@@ -215,7 +215,7 @@ unsatisfiable offsets are errors, not redirects to the publisher.
 | NOC → FLOOR | `floor.sessionOperation` (managed reply) | `{ op: 'reply', key, operationId, message }` → `{ requestId, runId, replyAccepted: true }`. NOC sends this from `POST /api/pi-sessions/:key/reply` with `X-RefAInery-Request: reply` and JSON `{ operationId, message }`. Retry an unknown outcome with the same operation ID and exact text. |
 | NOC → FLOOR | `floor.sessionSnapshot` | No params. Returns `{ rows: [{ session, revision }], requests }` for the current session and active-goal projections. The revision is opaque and changes when the transcript, read receipt, or related job/follow-up/rollup state changes. |
 | NOC → FLOOR | `floor.sessionMonitor` | Boolean: start or stop FLOOR's session-directory watcher. FLOOR also tears the watcher down when NOC disconnects. |
-| NOC → FLOOR | `floor.sessionOperation` | `{ op, key?, query?, prompt? }`; `op` is `detail`, `statistics`, `responses`, `read`, `read-goal`, `prompt`, or `config`. `read` without a key marks all; `prompt` returns `{ accepted: true }` after Pi starts, not a durable receipt. `query` supplies validated branch/filter/page options. Configuration takes no query options. |
+| NOC → FLOOR | `floor.sessionOperation` | `{ op, key?, query?, prompt? }`; `op` is `detail`, `statistics`, `responses`, `read`, `read-goal`, `unread-goal`, `prompt`, or `config`. `read` without a key marks all; `prompt` returns `{ accepted: true }` after Pi starts, not a durable receipt. `query` supplies validated branch/filter/page options. Configuration takes no query options. |
 | FLOOR → NOC | `floor.sessionsChanged` | Notification with no params (if advertised at registration). It requests a fresh snapshot; periodic reconciliation also catches missed notifications. |
 | Module → NOC | `noc.call` | Request `{ to, method, params? }`; NOC relays only granted routes. The result is the recipient's result, or a JSON-RPC error with `data.status` (403 for denied, 503 for unavailable before dispatch, 504 for lost durable replies). |
 | Module → NOC | `noc.publish` | Best-effort notification `{ to, name, data? }`; NOC delivers only granted events. |
@@ -281,6 +281,8 @@ use `X-RefAInery-Request: read` for `/api/pi-sessions[/<key>]/read`, or
 before trying again. All durable transcript and read state lives in FLOOR.
 
 To acknowledge one managed goal, POST `/api/pi-sessions/:key/read?goal=<sync-cursor>` with the same read header. NOC requires the current `/api/sync` cursor and forwards the selected snapshot row's opaque `goalRevision` as `read-goal` with `at=<goalRevision>`. FLOOR checks membership, transcript revisions and read receipts before recording unread members together. A stale selection returns 409; refresh and reselect rather than retrying with a newer cursor automatically. No goal-wide receipt is stored.
+
+To mark a fully read goal unread, POST `/api/pi-sessions/:key/read?unreadGoal=<sync-cursor>` with its root key. The same header, cursor and group revision checks apply. FLOOR accepts `unread-goal` only for a managed root and preserves its read timestamp and anchor. Child receipts do not change.
 
 Live detail can supply a `readToken`. POST `/api/pi-sessions/:key/read?at=<readToken>`
 with the normal read header to reject a changed transcript (409) instead of

@@ -146,9 +146,13 @@ test('goal reads require the observed sync cursor and forward only its trusted g
   assert.equal((await read(keyA,'goal=bad')).status,400);
   assert.equal((await read(keyB)).status,409);
   assert.equal((await read(keyA)).status,200);
+  const unread=`unreadGoal=${cursor}`;
+  assert.equal((await read(keyA,`${unread}&goal=${cursor}`)).status,400);
+  assert.equal((await read(keyA,unread)).status,200);
   await f.set([{...row(keyA,'2'),goalRevision:'c'.repeat(64)}]);
   assert.equal((await read(keyA)).status,409);
-  assert.deepEqual(f.operations,[{op:'read-goal',key:keyA,query:`at=${goalRevision}`}]);
+  assert.equal((await read(keyA,unread)).status,409);
+  assert.deepEqual(f.operations,['read-goal','unread-goal'].map(op=>({op,key:keyA,query:`at=${goalRevision}`})));
 });
 
 test('a one-shot FLOOR sync closes after the initial reset, snapshot and ready cursor', async t => {
